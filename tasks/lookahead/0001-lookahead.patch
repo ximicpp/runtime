@@ -281,7 +281,7 @@ index 7f0e312ee16..9eea7ce2360 100644
  
      CHECK CheckActivated();
 diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
-index 28230397ed9..1262eed732b 100644
+index 28230397ed9..c8e391567c0 100644
 --- a/src/coreclr/vm/multicorejit.cpp
 +++ b/src/coreclr/vm/multicorejit.cpp
 @@ -310,6 +310,7 @@ bool RecorderModuleInfo::SetModule(Module * pMod)
@@ -301,21 +301,26 @@ index 28230397ed9..1262eed732b 100644
              FILETIME ftDueTime;
              ftDueTime.dwLowDateTime = msDelay.u.LowPart;
              ftDueTime.dwHighDateTime = msDelay.u.HighPart;
-@@ -1423,6 +1424,12 @@ MulticoreJitCodeInfo MulticoreJitManager::RequestMethodCode(MethodDesc * pMethod
+@@ -1423,6 +1424,17 @@ MulticoreJitCodeInfo MulticoreJitManager::RequestMethodCode(MethodDesc * pMethod
          return requestedCodeInfo;
      }
  
 +    if (LookaheadJit::IsEnabled())
 +    {
 +        LookaheadJit::WaitForCompile(pMethod);
-+        return m_MulticoreJitCodeStorage.QueryAndRemoveMethodCode(pMethod);
++        MulticoreJitCodeInfo codeInfo = m_MulticoreJitCodeStorage.QueryAndRemoveMethodCode(pMethod);
++        if (!codeInfo.IsNull())
++        {
++            LookaheadJit::MethodCalled(pMethod);
++        }
++        return codeInfo;
 +    }
 +
      return MulticoreJitCodeInfo();
  }
  
 diff --git a/src/coreclr/vm/multicorejit.h b/src/coreclr/vm/multicorejit.h
-index 5c9bc1d1a6e..885f56a074c 100644
+index 5c9bc1d1a6e..1a84db4c842 100644
 --- a/src/coreclr/vm/multicorejit.h
 +++ b/src/coreclr/vm/multicorejit.h
 @@ -78,6 +78,18 @@ struct MulticoreJitPlayerStat
@@ -392,8 +397,8 @@ index 5c9bc1d1a6e..885f56a074c 100644
 +    // The JIT asked for the entry point of a method that the caller calls
 +    static void AddCallee(MethodDesc * pMD, PrepareCodeConfig * pCallerConfig);
 +
-+    // A thread of the application compiles this method now
-+    static void CompileStarted(MethodDesc * pMD);
++    // The application calls this method for the first time. It takes our code, or compiles the method now.
++    static void MethodCalled(MethodDesc * pMD);
 +
 +    // Waits a short time when one of our threads compiles this method
 +    static void WaitForCompile(MethodDesc * pMD);
@@ -409,7 +414,7 @@ index 5c9bc1d1a6e..885f56a074c 100644
 +    static DWORD s_threads;
 +    static DWORD s_depth;
 +
-+    static MethodDesc * GetNext(DWORD * pDepth);
++    static MethodDesc * GetNext();
 +    static void StartThreads();
 +    static DWORD WINAPI ThreadProc(void * args);
 +    static void CompileMethods();
@@ -472,7 +477,7 @@ index 07a3a22ff7b..dd84a75064b 100644
      HRESULT PlayProfile();
  
 diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
-index 7c7a2cc8447..389e92e025f 100644
+index 7c7a2cc8447..ca14a4f189b 100644
 --- a/src/coreclr/vm/multicorejitplayer.cpp
 +++ b/src/coreclr/vm/multicorejitplayer.cpp
 @@ -65,15 +65,15 @@ MulticoreJitCodeStorage::~MulticoreJitCodeStorage()
@@ -531,7 +536,7 @@ index 7c7a2cc8447..389e92e025f 100644
      if (! fMethodJit)
      {
          if (ModuleHasNoCode(pModule))
-@@ -473,6 +477,444 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+@@ -473,6 +477,517 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
  
  
  
@@ -609,26 +614,34 @@ index 7c7a2cc8447..389e92e025f 100644
 +//
 +///////////////////////////////////////////////////////////////////////////////////
 +
-+// The callees of one caller, in the order in which the JIT saw them
-+struct LookaheadGroup
++// What LookaheadJit knows about a method
++struct LookaheadMethod
 +{
-+    struct Item
++    enum State : BYTE
 +    {
-+        MethodDesc * m_pMD;
-+        Item *       m_pNext;
++        Queued,  // waits for its compilation, when m_distance is not too large
++        Taken,   // compiled by us
++        Started  // called by the application
 +    };
 +
-+    MethodDesc *     m_pCaller;
-+    DWORD            m_depth;
-+    Item *           m_pHead;
-+    Item *           m_pTail;
-+    LookaheadGroup * m_pNext;
++    struct Callee
++    {
++        LookaheadMethod * m_pMethod;
++        Callee *          m_pNext;
++    };
++
++    MethodDesc *      m_pMD;
++    State             m_state;
++    DWORD             m_distance;   // number of calls between this method and one that the application called already
++    LookaheadMethod * m_pNext;      // in the queue for m_distance
++    LookaheadMethod * m_pPrevious;
++    Callee *          m_pCallees;   // in the order in which the JIT saw them, until the application calls this method
++    Callee *          m_pLastCallee;
 +};
 +
 +DWORD LookaheadJit::s_threads = 0;
 +DWORD LookaheadJit::s_depth   = 0;
-+static bool s_lookaheadReverse = true;
-+static LONG s_lookaheadLimit   = 0;     // unused methods that may be stored, plus a part of the used ones
++static LONG s_lookaheadLimit   = 0;     // unused methods that may be stored before only direct callees are compiled, plus a part of the used ones
 +static LONG s_lookaheadRatio   = 4;     // the part of the used ones: 1 / ratio
 +static LONG s_lookaheadQueued = 0, s_lookaheadCompiled = 0, s_lookaheadFailed = 0, s_lookaheadPaused = 0; // for the log
 +
@@ -636,9 +649,10 @@ index 7c7a2cc8447..389e92e025f 100644
 +static CLREventStatic             s_lookaheadEvent;
 +static bool                       s_lookaheadStarted = false;
 +static DWORD                      s_lookaheadIdle    = 0;
-+static LookaheadGroup *           s_pLookaheadGroups[2];             // newest first; 0: callers compiled by the application, 1: by us
-+static MapSHashWithRemove<PVOID, bool> * s_pLookaheadMethods = NULL;        // methods that are queued or compiled already
-+static thread_local DWORD         t_lookaheadDepth    = 0;
++static const DWORD                MaxLookaheadDistance = 8;
++static LookaheadMethod *          s_pLookaheadQueues[MaxLookaheadDistance + 1];     // for each distance, newest first
++static MapSHashWithRemove<PVOID, LookaheadMethod *> * s_pLookaheadMethods = NULL;
++static thread_local LookaheadMethod * t_pLookaheadMethod = NULL;                    // what this thread of ours compiles
 +
 +static const DWORD                MaxLookaheadThreads = 16;
 +static const DWORD                MaxLookaheadWait    = 200; // microseconds
@@ -651,33 +665,145 @@ index 7c7a2cc8447..389e92e025f 100644
 +    STANDARD_VM_CONTRACT;
 +
 +    s_threads = min(CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJit), MaxLookaheadThreads);
-+    s_depth   = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitDepth);
++    s_depth   = min(CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitDepth), MaxLookaheadDistance);
 +    s_lookaheadLimit = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitLimit);
 +    if (s_lookaheadLimit > 0xffff)
 +    {
 +        s_lookaheadRatio = s_lookaheadLimit >> 16; // for experiments
 +        s_lookaheadLimit &= 0xffff;
 +    }
-+    s_lookaheadReverse = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitReverse) != 0;
 +    if (s_threads != 0)
 +    {
 +        s_lookaheadLock.Init(CrstMulticoreJitHash);
 +        s_lookaheadEvent.CreateAutoEvent(FALSE);
-+        s_pLookaheadMethods = new MapSHashWithRemove<PVOID, bool>();
++        s_pLookaheadMethods = new MapSHashWithRemove<PVOID, LookaheadMethod *>();
 +    }
 +}
 +
-+void LookaheadJit::CompileStarted(MethodDesc * pMD)
++static LookaheadMethod * GetLookaheadMethod(MethodDesc * pMD)
 +{
 +    STANDARD_VM_CONTRACT;
 +
-+    CrstHolder holder(&s_lookaheadLock);
-+    bool started;
-+    if (s_pLookaheadMethods->Lookup(pMD, &started))
++    LookaheadMethod * pMethod;
++    if (!s_pLookaheadMethods->Lookup(pMD, &pMethod))
 +    {
-+        s_pLookaheadMethods->Remove(pMD);
++        pMethod = new LookaheadMethod { pMD, LookaheadMethod::Queued, MaxLookaheadDistance + 1 };
++        s_pLookaheadMethods->Add(pMD, pMethod);
 +    }
-+    s_pLookaheadMethods->Add(pMD, true);
++    return pMethod;
++}
++
++static void RemoveFromLookaheadQueue(LookaheadMethod * pMethod)
++{
++    LIMITED_METHOD_CONTRACT;
++
++    if (pMethod->m_state != LookaheadMethod::Queued || pMethod->m_distance > MaxLookaheadDistance)
++    {
++        return;
++    }
++
++    if (pMethod->m_pPrevious != NULL)
++    {
++        pMethod->m_pPrevious->m_pNext = pMethod->m_pNext;
++    }
++    else
++    {
++        s_pLookaheadQueues[pMethod->m_distance] = pMethod->m_pNext;
++    }
++    if (pMethod->m_pNext != NULL)
++    {
++        pMethod->m_pNext->m_pPrevious = pMethod->m_pPrevious;
++    }
++    pMethod->m_pNext = pMethod->m_pPrevious = NULL;
++}
++
++// The method is closer to a method that the application called than we knew
++static void SetLookaheadDistance(LookaheadMethod * pMethod, DWORD distance, DWORD maxDistance)
++{
++    LIMITED_METHOD_CONTRACT;
++
++    if (distance >= pMethod->m_distance || distance > maxDistance)
++    {
++        return;
++    }
++
++    RemoveFromLookaheadQueue(pMethod);
++    pMethod->m_distance = distance;
++    if (pMethod->m_state == LookaheadMethod::Queued)
++    {
++        // The last callee comes first in the queue. The application starts with the first one, so both don't need the same method.
++        LookaheadMethod *& pQueue = s_pLookaheadQueues[distance];
++        pMethod->m_pNext = pQueue;
++        if (pQueue != NULL)
++        {
++            pQueue->m_pPrevious = pMethod;
++        }
++        pQueue = pMethod;
++    }
++
++    for (LookaheadMethod::Callee * pCallee = pMethod->m_pCallees; pCallee != NULL; pCallee = pCallee->m_pNext)
++    {
++        SetLookaheadDistance(pCallee->m_pMethod, distance + 1, maxDistance);
++    }
++}
++
++// The next queue to take a method from, or 0
++static DWORD GetLookaheadQueue(DWORD maxDistance)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (s_pLookaheadQueues[1] != NULL)
++    {
++        return 1;
++    }
++
++    for (DWORD i = 2; i <= maxDistance; i++)
++    {
++        if (s_pLookaheadQueues[i] != NULL)
++        {
++            // Code that is never used wastes time and memory, so stop while there is too much of it
++            MulticoreJitCodeStorage & storage = GetAppDomain()->GetMulticoreJitManager().GetMulticoreJitCodeStorage();
++            if (s_lookaheadLimit != 0 && (LONG)storage.GetRemainingMethodCount() > s_lookaheadLimit + (LONG)storage.GetReturned() / s_lookaheadRatio)
++            {
++                s_lookaheadPaused++;
++                return 0;
++            }
++            return i;
++        }
++    }
++    return 0;
++}
++
++void LookaheadJit::MethodCalled(MethodDesc * pMD)
++{
++    STANDARD_VM_CONTRACT;
++
++    bool wake;
++    {
++        CrstHolder holder(&s_lookaheadLock);
++        LookaheadMethod * pMethod = GetLookaheadMethod(pMD);
++        if (pMethod->m_state == LookaheadMethod::Started)
++        {
++            return;
++        }
++
++        RemoveFromLookaheadQueue(pMethod);
++        pMethod->m_state = LookaheadMethod::Started;
++        SetLookaheadDistance(pMethod, 0, s_depth);
++
++        while (pMethod->m_pCallees != NULL)
++        {
++            LookaheadMethod::Callee * pCallee = pMethod->m_pCallees;
++            pMethod->m_pCallees = pCallee->m_pNext;
++            delete pCallee;
++        }
++        wake = s_lookaheadIdle != 0 && GetLookaheadQueue(s_depth) != 0;
++    }
++
++    if (wake)
++    {
++        s_lookaheadEvent.Set();
++    }
 +}
 +
 +bool LookaheadJit::IsOwnThread()
@@ -719,8 +845,8 @@ index 7c7a2cc8447..389e92e025f 100644
 +    STANDARD_VM_CONTRACT;
 +
 +    CrstHolder holder(&s_lookaheadLock);
-+    bool started = false;
-+    if (s_pLookaheadMethods->Lookup(pMD, &started) && started)
++    LookaheadMethod * pMethod;
++    if (s_pLookaheadMethods->Lookup(pMD, &pMethod) && pMethod->m_state == LookaheadMethod::Started)
 +    {
 +        s_lookaheadTooLate++;
 +        return true;
@@ -737,14 +863,9 @@ index 7c7a2cc8447..389e92e025f 100644
 +        return; // not the first compilation
 +    }
 +
-+    DWORD depth = 1;
-+    if (t_isPreparing)
++    if (t_isPreparing && !IsOwnThread())
 +    {
-+        depth = t_lookaheadDepth + 1;
-+        if (t_lookaheadDepth == 0 || depth > s_depth)
-+        {
-+            return;
-+        }
++        return; // playback of a profile
 +    }
 +
 +    if (pMD->IsWrapperStub())
@@ -768,46 +889,34 @@ index 7c7a2cc8447..389e92e025f 100644
 +    {
 +        CrstHolder holder(&s_lookaheadLock);
 +
-+        bool started;
-+        if (s_pLookaheadMethods->Lookup(pMD, &started))
++        LookaheadMethod * pMethod = GetLookaheadMethod(pMD);
++        if (pMethod->m_state == LookaheadMethod::Started)
 +        {
 +            return;
 +        }
-+        s_pLookaheadMethods->Add(pMD, false);
++
++        DWORD distance = 1;
++        if (IsOwnThread())
++        {
++            LookaheadMethod * pCaller = t_pLookaheadMethod;
++            if (pCaller->m_state != LookaheadMethod::Started)
++            {
++                // The distance gets smaller when the application calls the caller
++                LookaheadMethod::Callee * pCallee = new LookaheadMethod::Callee { pMethod, NULL };
++                (pCaller->m_pLastCallee == NULL ? pCaller->m_pCallees : pCaller->m_pLastCallee->m_pNext) = pCallee;
++                pCaller->m_pLastCallee = pCallee;
++            }
++            distance = pCaller->m_distance + 1;
++        }
++
++        SetLookaheadDistance(pMethod, distance, s_depth);
 +        s_lookaheadQueued++;
-+
-+        LookaheadGroup ** ppGroups = &s_pLookaheadGroups[depth == 1 ? 0 : 1];
-+        MethodDesc * pCaller = pCallerConfig->GetMethodDesc();
-+        LookaheadGroup * pGroup = *ppGroups;
-+        if (pGroup == NULL || pGroup->m_pCaller != pCaller)
-+        {
-+            pGroup = new LookaheadGroup { pCaller, depth, NULL, NULL, *ppGroups };
-+            *ppGroups = pGroup;
-+        }
-+
-+        LookaheadGroup::Item * pItem = new LookaheadGroup::Item { pMD, NULL };
-+        if (pGroup->m_pTail == NULL)
-+        {
-+            pGroup->m_pHead = pItem;
-+        }
-+        else if (s_lookaheadReverse)
-+        {
-+            // The application starts with the first callee. Start with the last one, so that both don't need the same method.
-+            pItem->m_pNext = pGroup->m_pHead;
-+            pGroup->m_pHead = pItem;
-+            pItem = pGroup->m_pTail;
-+        }
-+        else
-+        {
-+            pGroup->m_pTail->m_pNext = pItem;
-+        }
-+        pGroup->m_pTail = pItem;
 +
 +        if (!s_lookaheadStarted)
 +        {
 +            s_lookaheadStarted = start = true;
 +        }
-+        wake = s_lookaheadIdle != 0;
++        wake = s_lookaheadIdle != 0 && GetLookaheadQueue(s_depth) != 0;
 +    }
 +
 +    if (start)
@@ -820,46 +929,23 @@ index 7c7a2cc8447..389e92e025f 100644
 +    }
 +}
 +
-+MethodDesc * LookaheadJit::GetNext(DWORD * pDepth)
++MethodDesc * LookaheadJit::GetNext()
 +{
 +    STANDARD_VM_CONTRACT;
 +
 +    CrstHolder holder(&s_lookaheadLock);
-+    for (LookaheadGroup *& pGroups : s_pLookaheadGroups)
++    DWORD distance = GetLookaheadQueue(s_depth);
++    if (distance == 0)
 +    {
-+        while (pGroups != NULL)
-+        {
-+            LookaheadGroup * pGroup = pGroups;
-+            LookaheadGroup::Item * pItem = pGroup->m_pHead;
-+            if (pItem == NULL)
-+            {
-+                pGroups = pGroup->m_pNext;
-+                delete pGroup;
-+                continue;
-+            }
-+
-+            pGroup->m_pHead = pItem->m_pNext;
-+            if (pGroup->m_pHead == NULL)
-+            {
-+                pGroup->m_pTail = NULL;
-+            }
-+
-+            MethodDesc * pMD = pItem->m_pMD;
-+            delete pItem;
-+
-+            bool started = false;
-+            if (s_pLookaheadMethods->Lookup(pMD, &started) && started)
-+            {
-+                continue;
-+            }
-+
-+            *pDepth = pGroup->m_depth;
-+            s_lookaheadCurrent[t_lookaheadThread - 1] = pMD;
-+            return pMD;
-+        }
++        return NULL;
 +    }
 +
-+    return NULL;
++    LookaheadMethod * pMethod = s_pLookaheadQueues[distance];
++    RemoveFromLookaheadQueue(pMethod);
++    pMethod->m_state = LookaheadMethod::Taken;
++    t_pLookaheadMethod = pMethod;
++    s_lookaheadCurrent[t_lookaheadThread - 1] = pMethod->m_pMD;
++    return pMethod->m_pMD;
 +}
 +
 +void LookaheadJit::StartThreads()
@@ -911,23 +997,15 @@ index 7c7a2cc8447..389e92e025f 100644
 +{
 +    STANDARD_VM_CONTRACT;
 +
-+    MulticoreJitCodeStorage & storage = GetAppDomain()->GetMulticoreJitManager().GetMulticoreJitCodeStorage();
 +    t_lookaheadThread = (DWORD)InterlockedIncrement(&s_lookaheadStartedThreads);
 +
 +    while (true)
 +    {
-+        // Code that is never used wastes memory, so stop while there is too much of it
-+        while (s_lookaheadLimit != 0 && (LONG)storage.GetRemainingMethodCount() > s_lookaheadLimit + (LONG)storage.GetReturned() / s_lookaheadRatio)
-+        {
-+            InterlockedIncrement(&s_lookaheadPaused);
-+            s_lookaheadEvent.Wait(5, FALSE);
-+        }
-+
-+        MethodDesc * pMD = GetNext(&t_lookaheadDepth);
++        MethodDesc * pMD = GetNext();
 +        if (pMD == NULL)
 +        {
 +            InterlockedIncrement((LONG *)&s_lookaheadIdle);
-+            pMD = GetNext(&t_lookaheadDepth);
++            pMD = GetNext();
 +            if (pMD == NULL)
 +            {
 +                s_lookaheadEvent.Wait(INFINITE, FALSE);
@@ -976,7 +1054,7 @@ index 7c7a2cc8447..389e92e025f 100644
  // static
  Module * MulticoreJitManager::DecodeModuleFromIndex(void * pModuleContext, DWORD ix)
  {
-@@ -512,7 +954,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleRecord(const ModuleRecord * pMod)
+@@ -512,7 +1027,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleRecord(const ModuleRecord * pMod)
  MulticoreJitPrepareCodeConfig::MulticoreJitPrepareCodeConfig(MethodDesc* pMethod) :
      // Method code that was pregenerated and loaded is recorded in the multi-core JIT profile, so enable multi-core JIT to also
      // look up pregenerated code to help parallelize the work
@@ -985,7 +1063,7 @@ index 7c7a2cc8447..389e92e025f 100644
  {
      WRAPPER_NO_CONTRACT;
  
-@@ -525,15 +967,112 @@ BOOL MulticoreJitPrepareCodeConfig::SetNativeCode(PCODE pCode, PCODE * ppAlterna
+@@ -525,15 +1040,112 @@ BOOL MulticoreJitPrepareCodeConfig::SetNativeCode(PCODE pCode, PCODE * ppAlterna
  {
      WRAPPER_NO_CONTRACT;
  
@@ -1099,7 +1177,7 @@ index 7c7a2cc8447..389e92e025f 100644
      m_entryPointAndTierInfo = PCODEToPINSTR(entryPoint);
      _ASSERTE(m_entryPointAndTierInfo != (TADDR)NULL);
      _ASSERTE((m_entryPointAndTierInfo & (TADDR)TierInfo::Mask) == 0);
-@@ -621,6 +1160,11 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+@@ -621,6 +1233,11 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
  
      HRESULT hr = S_OK;
  
@@ -1111,7 +1189,7 @@ index 7c7a2cc8447..389e92e025f 100644
      // Check if already matched
      for (unsigned i = 0; i < m_moduleCount; i ++)
      {
-@@ -771,6 +1315,14 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+@@ -771,6 +1388,14 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
              MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
              moduleEnumerator.EnumerateLoadedModules(pAppDomain);
  
@@ -1126,7 +1204,7 @@ index 7c7a2cc8447..389e92e025f 100644
              if (!mod.m_pModule)
              {
                  // Get the assembly name.
-@@ -842,6 +1394,56 @@ Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
+@@ -842,6 +1467,56 @@ Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
          FALSE); // Don't throw on FileNotFound.
  }
  
@@ -1183,7 +1261,7 @@ index 7c7a2cc8447..389e92e025f 100644
  HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned moduleIndex, unsigned token)
  {
      STANDARD_VM_CONTRACT;
-@@ -864,19 +1466,22 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
+@@ -864,19 +1539,22 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
          {
              Module * pModule = mod.m_pModule;
  
@@ -1191,12 +1269,12 @@ index 7c7a2cc8447..389e92e025f 100644
 -            // except it calls GetMethodDescFromMemberDefOrRefOrSpec with strictMetadataChecks=FALSE to allow generic instantiation
 -            MethodDesc * pMethod = NULL;
 -            EX_TRY
--            {
++            PrepareMethodRecord([&]()
+             {
 -                pMethod = MemberLoader::GetMethodDescFromMemberDefOrRefOrSpec(pModule, token, NULL, FALSE, FALSE);
 -            }
 -            EX_CATCH
-+            PrepareMethodRecord([&]()
-             {
+-            {
 -            }
 -            EX_END_CATCH
 +                // Similar to Module::FindMethod + Module::FindMethodThrowing,
@@ -1217,7 +1295,7 @@ index 7c7a2cc8447..389e92e025f 100644
          }
          else
          {
-@@ -918,19 +1523,22 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
+@@ -918,19 +1596,22 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
          {
              Module * pModule = mod.m_pModule;
  
@@ -1271,7 +1349,7 @@ index 8c7c146abf6..00998d5755e 100644
      // we already know the HRESULT so if we can't store
      // the details - so be it
 diff --git a/src/coreclr/vm/prestub.cpp b/src/coreclr/vm/prestub.cpp
-index ab0c5186f4f..97dd8aa6de5 100644
+index ab0c5186f4f..82728ca0c48 100644
 --- a/src/coreclr/vm/prestub.cpp
 +++ b/src/coreclr/vm/prestub.cpp
 @@ -613,11 +613,12 @@ PCODE MethodDesc::GetMulticoreJitCode(PrepareCodeConfig* pConfig, bool* pWasTier
@@ -1318,7 +1396,7 @@ index ab0c5186f4f..97dd8aa6de5 100644
 +#ifdef FEATURE_MULTICOREJIT
 +            if (LookaheadJit::IsEnabled() && !pConfig->IsForMulticoreJit())
 +            {
-+                LookaheadJit::CompileStarted(this);
++                LookaheadJit::MethodCalled(this);
 +            }
 +#endif
 +

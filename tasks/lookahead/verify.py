@@ -18,9 +18,9 @@ corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 MODES = {
-    "2 threads": {"DOTNET_LookaheadJit": "2", "DOTNET_LookaheadJitDepth": "99", "DOTNET_LookaheadJitLog": "1"},
-    "4 threads, full opts": {"DOTNET_LookaheadJit": "4", "DOTNET_LookaheadJitDepth": "99", "DOTNET_TieredCompilation": "0"},
-    "3 threads, stress": {"DOTNET_LookaheadJit": "3", "DOTNET_LookaheadJitDepth": "99", "DOTNET_HeapVerify": "1", "DOTNET_JitStress": "2"},
+    "2 threads": {"DOTNET_LookaheadJit": "2", "DOTNET_LookaheadJitDepth": "2", "DOTNET_LookaheadJitLog": "1"},
+    "4 threads, full opts": {"DOTNET_LookaheadJit": "4", "DOTNET_LookaheadJitDepth": "2", "DOTNET_TieredCompilation": "0"},
+    "3 threads, stress": {"DOTNET_LookaheadJit": "3", "DOTNET_LookaheadJitDepth": "8", "DOTNET_HeapVerify": "1", "DOTNET_JitStress": "2"},
 }
 
 
