@@ -1,11 +1,12 @@
 """run.py source|build-before|check-before|build-after|check-after|result <task> <x64|arm64>"""
-import json, os, pathlib, shutil, subprocess, sys
+import json, os, pathlib, re, shutil, subprocess, sys
 
 step, task, arch = sys.argv[1:]
 kit = pathlib.Path(__file__).resolve().parent
 config = json.loads((kit / "tasks.json").read_text())
 settings = config[task]
 base = settings.get("base", config["base"])
+directory = kit / "tasks" / settings.get("directory", task)
 LINUX = sys.platform == "linux"
 system = "linux" if LINUX else "windows"
 repo = pathlib.Path(os.environ.get("REPO", r"C:\r"))
@@ -45,7 +46,7 @@ def copy_runtime():
 
 def check(phase):
     results.mkdir(parents=True, exist_ok=True)
-    verify = kit / "tasks" / task / "verify.py"
+    verify = directory / "verify.py"
     command = [sys.executable, "-u", str(verify), "--repo", str(repo), "--phase", phase, "--out", str(results),
                "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout)]
     # The scripts of the crossgen tests start R2RDump with this .NET, the one of the machine is too old
@@ -62,25 +63,46 @@ def check(phase):
     shutil.rmtree(results / phase / "work", ignore_errors=True)
 
 
-def release():
-    """A task with a Release build of the runtime only. Its script does everything else"""
-    subset, extra = settings["release"], settings.get("arguments", "")
-    command = f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build /p:Subset={subset} /p:Configuration=Release /p:TargetArchitecture={arch} {extra}; exit $LASTEXITCODE"
-    code = run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command", command, check=False)
+def build_tests():
+    for tests in settings["tests"]:
+        environment = {"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None
+        kind = "tree" if tests.get("tree") else "dir"
+        if LINUX:
+            run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests["dirs"]), env=environment)
+            continue
+        directories = [a for d in tests["dirs"] for a in (kind, d.replace("/", "\\"))]
+        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, env=environment)
+    disk("with the tests")
+
+
+def single_build():
+    """A task with one build only. Its script does everything else"""
+    configuration = settings.get("configuration", "Release")
+    properties = f"/p:Subset={settings['release']} /p:Configuration=Release /p:RuntimeConfiguration={configuration} /p:TargetArchitecture={arch} {settings.get('arguments', '')}"
+    if LINUX:
+        code = run("./build.sh", "-s", settings["release"], "-c", "Release", "-rc", configuration, "-arch", arch, *settings.get("arguments", "").split(), check=False)
+    else:
+        code = run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
+                   f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build {properties}; exit $LASTEXITCODE", check=False)
     disk("after the build")
-    objects = repo / f"artifacts/obj/coreclr/windows.{arch}.Release"
+    objects = repo / f"artifacts/obj/coreclr/{system}.{arch}.{configuration}"
     if code and (objects / "build.ninja").exists():
         # All errors of the native code in one run, not only the first ones
         results.mkdir(parents=True, exist_ok=True)
-        script = repo / "artifacts/errors.cmd"
-        script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" -k 0\n')
-        text = subprocess.run(["cmd", "/d", "/c", str(script)], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+        command = ["ninja", "-C", str(objects), "-k", "0"]
+        if not LINUX:
+            script = repo / "artifacts/errors.cmd"
+            script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" -k 0\n')
+            command = ["cmd", "/d", "/c", str(script)]
+        text = subprocess.run(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
         (results / "ninja.log").write_text(text, encoding="utf-8")
-        errors = list(dict.fromkeys(l.strip() for l in text.splitlines() if ": error " in l or ": fatal error " in l))
+        errors = list(dict.fromkeys(l.strip() for l in text.splitlines() if re.search(r": (fatal )?error[ :]|undefined reference|undefined symbol", l)))
         (results / "errors.txt").write_text("\n".join(errors) + "\n", encoding="utf-8")
         print(f"{len(errors)} errors", *errors[:200], sep="\n", flush=True)
     if code:
         sys.exit(f"Failed with exit code {code}")
+    if "tests" in settings:
+        build_tests()
 
 
 if step == "source":
@@ -88,28 +110,23 @@ if step == "source":
     run("git", "init", "-q")
     run("git", "config", "core.autocrlf", "false")
     run("git", "config", "core.longpaths", "true")
-    run("git", "fetch", "-q", "--depth", "1", "https://github.com/dotnet/runtime.git", base)
+    run("git", "fetch", "-q", "--depth", "1", settings.get("source", "https://github.com/dotnet/runtime.git"), base)
     run("git", "checkout", "-q", "FETCH_HEAD")
-    run("git", "apply", "--index", *sorted((kit / "tasks" / task).glob("*.patch")))
-    run("git", "-c", "user.name=check", "-c", "user.email=check@localhost", "commit", "-q", "-m", "patched")
+    patches = sorted(directory.glob("*.patch"))
+    if patches:
+        run("git", "apply", "--index", *patches)
+        run("git", "-c", "user.name=check", "-c", "user.email=check@localhost", "commit", "-q", "-m", "patched")
     run("git", "show", "--stat", "--format=")
     disk("with the sources")
 elif step in ("build-before", "check-before") and "release" in settings:
     print("Nothing to do, this task has only one build")
 elif step == "build-after" and "release" in settings:
-    release()
+    single_build()
 elif step == "build-before":
     # The new tests stay, only the runtime goes back
     run("git", "checkout", base, "--", "src/coreclr")
     build("clr+libs")
-    for tests in settings["tests"]:
-        environment = {"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None
-        if LINUX:
-            run("src/tests/build.sh", arch, "checked", *(f"-dir:{d}" for d in tests["dirs"]), env=environment)
-            continue
-        directories = [a for d in tests["dirs"] for a in ("dir", d.replace("/", "\\"))]
-        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, env=environment)
-    disk("with the tests")
+    build_tests()
     copy_runtime()
 elif step == "build-after":
     run("git", "checkout", "HEAD", "--", "src/coreclr")

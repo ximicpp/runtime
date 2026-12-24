@@ -69,5 +69,23 @@
     "release": "clr",
     "arguments": "/p:FeatureInterpreter=true",
     "after": "RESULT: all"
+  },
+  "interp-main-release": {
+    "directory": "interp-main",
+    "source": "https://github.com/ximicpp/runtime.git",
+    "base": "1e1bb3bba38156564a558b75d057ddd4257756e6",
+    "release": "clr",
+    "arguments": "/p:FeatureInterpreter=true",
+    "after": "RESULT: all"
+  },
+  "interp-main-checked": {
+    "directory": "interp-main",
+    "source": "https://github.com/ximicpp/runtime.git",
+    "base": "1e1bb3bba38156564a558b75d057ddd4257756e6",
+    "release": "clr+libs",
+    "configuration": "Checked",
+    "arguments": "/p:LibrariesConfiguration=Release",
+    "tests": [{"dirs": ["JIT/interpreter"]}],
+    "after": "RESULT: all"
   }
 }
