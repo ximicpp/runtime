@@ -2742,8 +2742,13 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
             EmitJump(block->GetTarget());
             break;
         case BBJ_COND:
-        case BBJ_RETURN:
         case BBJ_SWITCH:
+            break;
+        case BBJ_RETURN:
+            if ((block->lastNode() == nullptr) || !block->lastNode()->OperIs(GT_RETURN))
+            {
+                Bailout("end without a return");
+            }
             break;
         case BBJ_THROW:
             if (block->IsLast() || !BasicBlock::sameEHRegion(block, block->Next()))

@@ -11880,11 +11880,13 @@ bool Compiler::impReturnInstruction(int prefixFlags, OPCODE& opcode)
 
         opcode = CEE_RET; // To prevent trying to spill if CALL_SITE_BOUNDARIES
 
+#ifndef TARGET_INTERP // The call can become a normal call or other code. The bytecode generator needs a GT_RETURN then.
         // impImportCall() would have already appended TYP_VOID calls
         if (info.compRetType == TYP_VOID)
         {
             return true;
         }
+#endif // !TARGET_INTERP
     }
 
     impAppendTree(op1, CHECK_SPILL_NONE, impCurStmtDI);
