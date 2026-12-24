@@ -600,7 +600,7 @@ protected:
 #endif // DACCESS_COMPILE
 
 #if defined(TARGET_UNIX) && !defined(DACCESS_COMPILE)
-    ~Frame() noexcept { PopIfChained(); }
+    ~Frame() noexcept { if (m_Next != NULL) PopIfChained(); }
 
     void PopIfChained() noexcept;
 #endif // TARGET_UNIX && !DACCESS_COMPILE
@@ -2285,7 +2285,7 @@ public:
     static TADDR DummyCallerIP;
 
 #ifndef DACCESS_COMPILE
-    InterpreterFrame(TransitionBlock* pTransitionBlock, InterpMethodContextFrame* pContextFrame)
+    InterpreterFrame(TransitionBlock* pTransitionBlock, InterpMethodContextFrame* pContextFrame, Thread* pThread)
         : FramedMethodFrame(FrameIdentifier::InterpreterFrame, pTransitionBlock, NULL),
         m_pTopInterpMethodContextFrame(pContextFrame),
         m_isFaulting(false),
@@ -2296,7 +2296,7 @@ public:
         , m_continuation(NULL)
     {
         WRAPPER_NO_CONTRACT;
-        Push();
+        Push(pThread);
     }
 
     void SetTopInterpMethodContextFrame(InterpMethodContextFrame* pTopInterpMethodContextFrame)

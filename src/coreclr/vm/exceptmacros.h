@@ -137,6 +137,7 @@ typedef UINT_PTR QCallExceptionStatus;
 
 #define INSTALL_UNWIND_AND_CONTINUE_HANDLER_EX
 #define UNINSTALL_UNWIND_AND_CONTINUE_HANDLER_EX
+#define INSTALL_UNWIND_AND_CONTINUE_HANDLER_FOR_THREAD(pCurrentThread)
 #else // DACCESS_COMPILE
 
 constexpr QCallExceptionStatus QCallOutOfMemoryException = 1;
@@ -322,8 +323,13 @@ VOID DECLSPEC_NORETURN DispatchManagedException(PAL_SEHException& ex, bool isHar
 // exception before it hits managed code.
 
 #define INSTALL_UNWIND_AND_CONTINUE_HANDLER_EX                                              \
+    INSTALL_UNWIND_AND_CONTINUE_HANDLER_FOR_THREAD(GET_THREAD())
+
+// For callers that already know the current thread
+#define INSTALL_UNWIND_AND_CONTINUE_HANDLER_FOR_THREAD(pCurrentThread)                      \
     {                                                                                       \
-        MAKE_CURRENT_THREAD_AVAILABLE();                                                    \
+        Thread * __pThread = (pCurrentThread);                                              \
+        MAKE_CURRENT_THREAD_AVAILABLE_EX(__pThread);                                        \
         Exception* __pUnCException  = NULL;                                                 \
         Frame*     __pUnCEntryFrame = CURRENT_THREAD->GetFrame();                           \
         bool       __fExceptionCaught = false;                                              \

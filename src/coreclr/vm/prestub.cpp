@@ -2096,12 +2096,12 @@ static void* ExecuteInterpretedMethodBody(
         InterpMethodContextFrame interpMethodContextFrame = {0};
         InterpreterFrame interpreterFrame;
 
-        Frames(TransitionBlock* pTransitionBlock)
-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
+        Frames(TransitionBlock* pTransitionBlock, Thread* pThread)
+        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame, pThread)
         {
         }
     }
-    frames(pTransitionBlock);
+    frames(pTransitionBlock, threadContext->pThread);
 
     frames.interpMethodContextFrame.startIp = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
     frames.interpMethodContextFrame.pStack = sp;
@@ -2131,7 +2131,7 @@ static void* ExecuteInterpretedMethodBody(
     #error Unsupported architecture
 #endif
 
-    frames.interpreterFrame.Pop();
+    frames.interpreterFrame.Pop(threadContext->pThread);
 
     return frames.interpMethodContextFrame.pRetVal;
 }
@@ -2202,11 +2202,11 @@ NOINLINE static void* ExecuteInterpretedMethodFromUnmanaged(
     return retVal;
 }
 
-extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff)
+// Called by the assembly helpers that have looked up the InterpThreadContext already
+extern "C" void* STDCALL ExecuteInterpretedMethodWithContext(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff, InterpThreadContext* threadContext)
 {
     // Argument registers are in the TransitionBlock
     // The stack arguments are right after the pTransitionBlock
-    InterpThreadContext *threadContext = GetInterpThreadContext();
     int8_t *sp = threadContext->pStackPointer;
 
     InterpByteCodeStart* pInterpreterCode = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
@@ -2217,6 +2217,11 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
     }
 
     return ExecuteInterpretedMethodBody(pTransitionBlock, byteCodeAddr, retBuff, threadContext, sp);
+}
+
+extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff)
+{
+    return ExecuteInterpretedMethodWithContext(pTransitionBlock, byteCodeAddr, retBuff, GetInterpThreadContext());
 }
 
 void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSize, void* retBuff, PCODE callerIp)

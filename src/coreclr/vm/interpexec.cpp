@@ -768,7 +768,8 @@ typedef void (*HELPER_FTN_V_PP)(void*, void*);
 
 #endif // FEATURE_PORTABLE_ENTRYPOINTS
 
-InterpThreadContext::InterpThreadContext()
+InterpThreadContext::InterpThreadContext(Thread* pThread)
+    : pThread(pThread)
 {
     pStackStart = pStackPointer = (int8_t*)VMToOSInterface::AlignedAllocate(INTERP_STACK_SIZE, INTERP_STACK_SIZE);
     pStackEnd = pStackStart + INTERP_STACK_SIZE;
@@ -1299,12 +1300,12 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
         InterpMethodContextFrame interpMethodContextFrame = {0};
         InterpreterFrame interpreterFrame;
 
-        Frames(TransitionBlock* pTransitionBlock)
-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
+        Frames(TransitionBlock* pTransitionBlock, Thread* pThread)
+        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame, pThread)
         {
         }
     }
-    frames(pTransitionBlock);
+    frames(pTransitionBlock, pThread);
 
     CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
     if (contRef == NULL)
@@ -1625,7 +1626,7 @@ MAIN_LOOP:
     try
     {
         INSTALL_MANAGED_EXCEPTION_DISPATCHER;
-        INSTALL_UNWIND_AND_CONTINUE_HANDLER;
+        INSTALL_UNWIND_AND_CONTINUE_HANDLER_FOR_THREAD(pThreadContext->pThread);
         // Opcode dispatch. Control never reaches the end of this block: every handler ends with
         // INTOP_NEXT/INTOP_DISPATCH, which jump straight to the next handler, or leaves via goto, return or throw.
         {
