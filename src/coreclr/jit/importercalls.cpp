@@ -954,6 +954,9 @@ var_types Compiler::impImportCall(OPCODE                  opcode,
     else if ((opcode == CEE_CALLI) && ((sig->callConv & CORINFO_CALLCONV_MASK) != CORINFO_CALLCONV_DEFAULT) &&
              ((sig->callConv & CORINFO_CALLCONV_MASK) != CORINFO_CALLCONV_VARARG))
     {
+#ifdef TARGET_INTERP
+        fatal(CORJIT_SKIPPED); // CORINFO_HELP_PINVOKE_CALLI cannot be called from the bytecode
+#endif // TARGET_INTERP
         void*                pCookie;
         void*                cookie       = info.compCompHnd->GetCookieForPInvokeCalliSig(sig, &pCookie);
         CORINFO_CONST_LOOKUP cookieLookup = eeConvertToLookup(cookie, pCookie);
@@ -7715,6 +7718,17 @@ void Compiler::impCheckForPInvokeCall(
 
         // PInvoke CALLI in IL stubs must be inlined
     }
+#ifdef TARGET_INTERP
+    else if (methHnd == nullptr)
+    {
+        // The interpreter always makes these calls itself, there is no helper for them. The simple interpreter
+        // compiler reports the error for the ones that need marshalling.
+        if (info.compCompHnd->pInvokeMarshalingRequired(nullptr, sig))
+        {
+            fatal(CORJIT_SKIPPED);
+        }
+    }
+#endif // TARGET_INTERP
     else if (opts.jitFlags->IsSet(JitFlags::JIT_FLAG_IL_STUB) && IsReadyToRun())
     {
         // The raw PInvoke call that is inside the no marshalling R2R compiled pinvoke ILStub must
