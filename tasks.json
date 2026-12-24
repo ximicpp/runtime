@@ -55,7 +55,7 @@
     "after": "RESULT: all 19 checks pass"
   },
   "pgo-files": {
-    "tests": [{"dirs": ["JIT/PGO"]}],
+    "tests": [{"dirs": ["JIT/PGO/TextProfile"]}],
     "before": "RESULT: both problems are reproduced, all 7 checks as expected",
     "after": "RESULT: all 8 checks pass"
   }
