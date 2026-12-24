@@ -81,7 +81,7 @@ index ab0c5186f4f..65a3a1d48de 100644
  {
      LIMITED_METHOD_CONTRACT;
 diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
-index 653acdbfa71..d010cf29829 100644
+index 653acdbfa71..dcb2468f373 100644
 --- a/src/coreclr/vm/tieredcompilation.cpp
 +++ b/src/coreclr/vm/tieredcompilation.cpp
 @@ -64,6 +64,7 @@ bool TieredCompilationManager::s_isBackgroundWorkerProcessingWork = false;
@@ -125,17 +125,11 @@ index 653acdbfa71..d010cf29829 100644
          ++m_countOfMethodsToOptimize;
  
          LOG((LF_TIEREDCOMPILATION, LL_INFO10000, "TieredCompilationManager::AsyncPromoteToTier1 Method=0x%pM (%s::%s), code version id=0x%x queued\n",
-@@ -874,15 +884,67 @@ void TieredCompilationManager::OptimizeMethod(NativeCodeVersion nativeCodeVersio
+@@ -874,15 +884,61 @@ void TieredCompilationManager::OptimizeMethod(NativeCodeVersion nativeCodeVersio
      STANDARD_VM_CONTRACT;
  
      _ASSERTE(nativeCodeVersion.GetMethodDesc()->IsEligibleForTieredCompilation());
 -    if (CompileCodeVersion(nativeCodeVersion))
-+
-+    if (nativeCodeVersion.GetNativeCode() != (PCODE)NULL)
-+    {
-+        // PrioritizeCallees queued the method a second time, and it was already compiled
-+        return;
-+    }
 +
 +    MethodDescSet callees;
 +    if (CompileCodeVersion(nativeCodeVersion, &callees))
@@ -171,7 +165,7 @@ index 653acdbfa71..d010cf29829 100644
 +
 +            if (itCode->GetNativeCode() == (PCODE)NULL)
 +            {
-+                // Finding the method in its queue would be slow. Queue it a second time instead, see OptimizeMethod.
++                // Finding the method in its queue would be slow. Queue it a second time instead, see GetNextMethodToOptimize.
 +                SListElem<NativeCodeVersion> *methodListItem = new (nothrow) SListElem<NativeCodeVersion>(*itCode);
 +                if (methodListItem != nullptr)
 +                {
@@ -195,7 +189,7 @@ index 653acdbfa71..d010cf29829 100644
  {
      STANDARD_VM_CONTRACT;
  
-@@ -897,6 +959,13 @@ BOOL TieredCompilationManager::CompileCodeVersion(NativeCodeVersion nativeCodeVe
+@@ -897,6 +953,13 @@ BOOL TieredCompilationManager::CompileCodeVersion(NativeCodeVersion nativeCodeVe
          // in COOP mode since the code already ran.
          _ASSERTE(!pMethod->HasUnmanagedCallersOnlyAttribute());
          config->SetCallerGCMode(CallerGCMode::Coop);
@@ -209,36 +203,55 @@ index 653acdbfa71..d010cf29829 100644
          pCode = pMethod->PrepareCode(config);
          LOG((LF_TIEREDCOMPILATION, LL_INFO10000, "TieredCompilationManager::CompileCodeVersion Method=0x%pM (%s::%s), code version id=0x%x, code ptr=0x%p\n",
              pMethod, pMethod->m_pszDebugClassName, pMethod->m_pszDebugMethodName,
-@@ -975,7 +1044,26 @@ NativeCodeVersion TieredCompilationManager::GetNextMethodToOptimize()
+@@ -975,15 +1038,43 @@ NativeCodeVersion TieredCompilationManager::GetNextMethodToOptimize()
  
      _ASSERTE(IsLockOwnedByCurrentThread());
  
 -    SListElem<NativeCodeVersion>* pElem = m_methodsToOptimize.RemoveHead();
-+    OptimizationQueue &precompiledMethodsToOptimize = m_methodsToOptimize[(int)OptimizationPriority::Precompiled];
-+    SListElem<NativeCodeVersion>* pElem = NULL;
-+    if (m_countOfMethodsOptimizedBeforePrecompiledMethod < MaxMethodsOptimizedBeforePrecompiledMethod)
-+    {
-+        ++m_countOfMethodsOptimizedBeforePrecompiledMethod;
-+    }
-+    else
-+    {
-+        pElem = precompiledMethodsToOptimize.RemoveHead();
-+        if (pElem != NULL)
+-    if (pElem != NULL)
++    while (m_countOfMethodsToOptimize != 0)
+     {
++        int priority = (int)OptimizationPriority::Precompiled;
++        if (m_countOfMethodsOptimizedBeforePrecompiledMethod < MaxMethodsOptimizedBeforePrecompiledMethod ||
++            m_methodsToOptimize[priority].IsEmpty())
++        {
++            priority = 0;
++            while (m_methodsToOptimize[priority].IsEmpty())
++            {
++                ++priority;
++                _ASSERTE(priority < (int)OptimizationPriority::Count);
++            }
++        }
++
++        SListElem<NativeCodeVersion>* pElem = m_methodsToOptimize[priority].RemoveHead();
+         NativeCodeVersion nativeCodeVersion = pElem->GetValue();
+         delete pElem;
+-        _ASSERTE(m_countOfMethodsToOptimize != 0);
+         --m_countOfMethodsToOptimize;
++
++        if (nativeCodeVersion.GetNativeCode() != (PCODE)NULL)
++        {
++            // PrioritizeCallees queued the method a second time, and it was already compiled
++            continue;
++        }
++
++        if (priority == (int)OptimizationPriority::Precompiled)
 +        {
 +            m_countOfMethodsOptimizedBeforePrecompiledMethod = 0;
 +        }
-+    }
++        else if (m_countOfMethodsOptimizedBeforePrecompiledMethod < MaxMethodsOptimizedBeforePrecompiledMethod)
++        {
++            ++m_countOfMethodsOptimizedBeforePrecompiledMethod;
++        }
 +
-+    for (int i = 0; pElem == NULL && i < (int)OptimizationPriority::Count; i++)
-+    {
-+        pElem = m_methodsToOptimize[i].RemoveHead();
-+    }
+         return nativeCodeVersion;
+     }
 +
-     if (pElem != NULL)
-     {
-         NativeCodeVersion nativeCodeVersion = pElem->GetValue();
+     return NativeCodeVersion();
+ }
+ 
 diff --git a/src/coreclr/vm/tieredcompilation.h b/src/coreclr/vm/tieredcompilation.h
-index 6dfdbc80eee..3c7cd03d5c9 100644
+index 6dfdbc80eee..1c8cb271093 100644
 --- a/src/coreclr/vm/tieredcompilation.h
 +++ b/src/coreclr/vm/tieredcompilation.h
 @@ -75,7 +75,8 @@ private:
@@ -269,7 +282,7 @@ index 6dfdbc80eee..3c7cd03d5c9 100644
 +
 +    // One precompiled method is optimized after this many methods with a higher priority, so that precompiled methods don't have
 +    // to wait for all of the others. This also gives methods that are inlined into the others a chance to be profiled in time.
-+    static const UINT32 MaxMethodsOptimizedBeforePrecompiledMethod = 4;
++    static const UINT32 MaxMethodsOptimizedBeforePrecompiledMethod = 8;
 +
 +    OptimizationQueue m_methodsToOptimize[(int)OptimizationPriority::Count];
      UINT32 m_countOfMethodsToOptimize;
