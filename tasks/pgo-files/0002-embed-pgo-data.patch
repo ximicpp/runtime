@@ -1,14 +1,15 @@
 diff --git a/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/EmbeddedPgoDataTests.cs b/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/EmbeddedPgoDataTests.cs
 new file mode 100644
-index 00000000000..881f85358ec
+index 00000000000..47b68d3e2b3
 --- /dev/null
 +++ b/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/EmbeddedPgoDataTests.cs
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,103 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
 +extern alias crossgen2;
 +
++using System;
 +using System.IO;
 +
 +using crossgen2::ILCompiler;
@@ -95,7 +96,14 @@ index 00000000000..881f85358ec
 +        }
 +        finally
 +        {
-+            Directory.Delete(directory, recursive: true);
++            // The type system never releases the files that it maps, so on Windows they can't be deleted while this process runs
++            try
++            {
++                Directory.Delete(directory, recursive: true);
++            }
++            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
++            {
++            }
 +        }
 +    }
 +}

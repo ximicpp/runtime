@@ -78,7 +78,9 @@ results = {n: r for r, n in re.findall(r"^\s*(Passed|Failed|Skipped) (ILCompiler
 (out / "unit-tests.txt").write_text("\n".join(sorted(f"{r} {n}" for n, r in results.items())))
 new = {n: r for n, r in results.items() if UNIT_TEST in n}
 for name, result in sorted(new.items()):
-    crash = "Cannot read the Value property of a Nullable object" in text or "Nullable object must have a value" in text
+    # The messages of this test only. A crossgen2 with assertions stops at "handle.HasValue", one without them throws
+    block = re.search(r"^\s*Failed " + re.escape(name) + r".*?(?=^\s*(?:Passed|Failed|Skipped) ILCompiler\.|\Z)", text, re.M | re.S)
+    crash = block and re.search(r"handle\.HasValue|Nullable object must have a value|Cannot read the Value property of a Nullable object", block.group(0))
     add(name.split(".")[-1], "crossgen2 fails" if a.phase == "before" else "passed", "passed" if result == "Passed" else "crossgen2 fails" if crash else result.lower())
 if len(new) != 2:
     add(UNIT_TEST, "2 tests", f"{len(new)} tests")
