@@ -22,7 +22,8 @@ program = tester.with_name("Interpreter.dll")
 RUNS = {"compiled, no tiering": (program, {"DOTNET_TieredCompilation": "0"}, False),
         "compiled, tiering": (program, {}, False),
         **{f"interpreted, InterpMode={m}": (program, {**INTERPRETED, "DOTNET_InterpMode": str(m)}, True) for m in range(4)},
-        "InterpreterTester": (tester, {}, True)}
+        # It skips its test without this variable
+        "InterpreterTester": (tester, {"DOTNET_TieredCompilation": "0"}, True)}
 
 
 def run(item):
