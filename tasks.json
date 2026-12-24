@@ -38,5 +38,10 @@
     "tests": [{"dirs": ["readytorun/InMemoryAssembly", "readytorun/tests", "Loader/ExternalAssemblyProbe"]}],
     "before": "RESULT: the code is not used, all 30 checks as expected",
     "after": "RESULT: all 30 checks pass"
+  },
+  "queue-order": {
+    "tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}],
+    "before": "RESULT: the hot method waits for all other methods, all 62 checks as expected",
+    "after": "RESULT: all 312 checks pass"
   }
 }

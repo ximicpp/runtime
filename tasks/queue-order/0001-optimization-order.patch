@@ -1,0 +1,447 @@
+diff --git a/docs/design/features/tiered-compilation.md b/docs/design/features/tiered-compilation.md
+index 08633fa462e..b35cf55f605 100644
+--- a/docs/design/features/tiered-compilation.md
++++ b/docs/design/features/tiered-compilation.md
+@@ -68,7 +68,7 @@ There are two mechanisms that need to be satisfied in order for a Tier0 method t
+ 
+ 2. At startup a timer is initiated with a 100ms timeout. If any Tier0 jitting occurs while the timer is running then it is reset. If the timer completes without any Tier0 jitting then, and only then, is call counting allowed to commence. This means a method could be called 1000 times in the first 100ms, but the timer will still need to expire and have the method called 30 more times before it is eligible for Tier1. The reason for the timer is to measure whether or not Tier0 jitting is still occurring, which is a heuristic to measure whether or not the application is still in its startup phase. Before adding the timer we observed that both the call counter and background threads compiling Tier1 code versions were slowing down the foreground threads trying to complete startup, and this could result in losing all the startup performance wins from Tier0 jitting. By delaying until after 'startup' the Tier0 code is left running longer, but that was nearly always a better performing outcome than trying to replace it with Tier1 code too eagerly.
+ 
+-After these two conditions are satisfied the method is placed in a queue for Tier1 compilation, compiled on a background thread, and then the Tier1 version is made active.
++After these two conditions are satisfied the method is placed in a queue for Tier1 compilation, compiled on a background thread, and then the Tier1 version is made active. Methods that run unoptimized or instrumented code while they wait in the queue are compiled ahead of most precompiled methods, because precompiled code is already optimized.
+ 
+ Known Issues (some of which have already generated policy changes post-2.1 RTM):
+ 
+diff --git a/src/coreclr/vm/jitinterface.cpp b/src/coreclr/vm/jitinterface.cpp
+index 5303a6fcfd6..99af151fe46 100644
+--- a/src/coreclr/vm/jitinterface.cpp
++++ b/src/coreclr/vm/jitinterface.cpp
+@@ -5334,6 +5334,13 @@ void CEEInfo::getCallInfo(
+ 
+     pResult->hMethod = CORINFO_METHOD_HANDLE(pTargetMD);
+ 
++#ifdef FEATURE_TIERED_COMPILATION
++    if (m_pPrepareCodeConfig != nullptr)
++    {
++        m_pPrepareCodeConfig->RecordCallee(pTargetMD);
++    }
++#endif
++
+     pResult->accessAllowed = CORINFO_ACCESS_ALLOWED;
+     MethodDesc* callerMethod = GetMethod(callerHandle);
+     if ((flags & CORINFO_CALLINFO_SECURITYCHECKS)
+diff --git a/src/coreclr/vm/method.hpp b/src/coreclr/vm/method.hpp
+index 3e45035bf7f..59c5fd62ab5 100644
+--- a/src/coreclr/vm/method.hpp
++++ b/src/coreclr/vm/method.hpp
+@@ -2550,6 +2550,15 @@ public:
+         m_shouldCountCalls = true;
+     }
+ 
++    // Requests the methods that the compiled method calls. Only methods that are eligible for tiering are added to the set.
++    void SetCallees(MethodDescSet *callees)
++    {
++        LIMITED_METHOD_CONTRACT;
++        m_callees = callees;
++    }
++
++    void RecordCallee(MethodDesc *callee);
++
+     bool LoadedPrecompiledCode() const
+     {
+         WRAPPER_NO_CONTRACT;
+@@ -2654,6 +2663,7 @@ private:
+ 
+ #ifdef FEATURE_TIERED_COMPILATION
+ private:
++    MethodDescSet *m_callees = nullptr;
+     bool m_shouldCountCalls;
+     bool m_loadedPrecompiledCode;
+ #endif
+diff --git a/src/coreclr/vm/prestub.cpp b/src/coreclr/vm/prestub.cpp
+index ab0c5186f4f..65a3a1d48de 100644
+--- a/src/coreclr/vm/prestub.cpp
++++ b/src/coreclr/vm/prestub.cpp
+@@ -1227,6 +1227,18 @@ PrepareCodeConfig::PrepareCodeConfig(NativeCodeVersion codeVersion, BOOL needsMu
+ #endif
+ {}
+ 
++#ifdef FEATURE_TIERED_COMPILATION
++void PrepareCodeConfig::RecordCallee(MethodDesc *callee)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (m_callees != nullptr && callee->IsEligibleForTieredCompilation() && !m_callees->Contains(callee))
++    {
++        m_callees->Add(callee);
++    }
++}
++#endif
++
+ PCODE PrepareCodeConfig::IsJitCancellationRequested()
+ {
+     LIMITED_METHOD_CONTRACT;
+diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
+index 653acdbfa71..d010cf29829 100644
+--- a/src/coreclr/vm/tieredcompilation.cpp
++++ b/src/coreclr/vm/tieredcompilation.cpp
+@@ -64,6 +64,7 @@ bool TieredCompilationManager::s_isBackgroundWorkerProcessingWork = false;
+ // Called at AppDomain construction
+ TieredCompilationManager::TieredCompilationManager() :
+     m_countOfMethodsToOptimize(0),
++    m_countOfMethodsOptimizedBeforePrecompiledMethod(0),
+     m_countOfNewMethodsCalledDuringDelay(0),
+     m_methodsPendingCountingForTier1(nullptr),
+     m_tier1CallCountingCandidateMethodRecentlyRecorded(false),
+@@ -259,13 +260,22 @@ void TieredCompilationManager::AsyncPromoteToTier1(
+ 
+     NativeCodeVersion::OptimizationTier nextTier = NativeCodeVersion::OptimizationTier1;
+ 
++    OptimizationPriority priority = OptimizationPriority::Instrumented;
++    if (currentNativeCodeVersion.GetOptimizationTier() == NativeCodeVersion::OptimizationTier0)
++    {
++        priority =
++            ExecutionManager::IsReadyToRunCode(currentNativeCodeVersion.GetNativeCode())
++                ? OptimizationPriority::Precompiled
++                : OptimizationPriority::Unoptimized;
++    }
++
+ #ifdef FEATURE_PGO
+     if (g_pConfig->TieredPGO())
+     {
+         if (currentNativeCodeVersion.GetOptimizationTier() == NativeCodeVersion::OptimizationTier0 &&
+             g_pConfig->TieredPGO_InstrumentOnlyHotCode())
+         {
+-            if (ExecutionManager::IsReadyToRunCode(currentNativeCodeVersion.GetNativeCode()))
++            if (priority == OptimizationPriority::Precompiled)
+             {
+                 // We definitely don't want to use unoptimized instrumentation tier for hot R2R:
+                 // 1) It will produce a lot of new compilations for small methods which were inlined in R2R
+@@ -309,7 +319,7 @@ void TieredCompilationManager::AsyncPromoteToTier1(
+     {
+         LockHolder tieredCompilationLockHolder;
+ 
+-        m_methodsToOptimize.InsertTail(pMethodListItem);
++        m_methodsToOptimize[(int)priority].InsertTail(pMethodListItem);
+         ++m_countOfMethodsToOptimize;
+ 
+         LOG((LF_TIEREDCOMPILATION, LL_INFO10000, "TieredCompilationManager::AsyncPromoteToTier1 Method=0x%pM (%s::%s), code version id=0x%x queued\n",
+@@ -874,15 +884,67 @@ void TieredCompilationManager::OptimizeMethod(NativeCodeVersion nativeCodeVersio
+     STANDARD_VM_CONTRACT;
+ 
+     _ASSERTE(nativeCodeVersion.GetMethodDesc()->IsEligibleForTieredCompilation());
+-    if (CompileCodeVersion(nativeCodeVersion))
++
++    if (nativeCodeVersion.GetNativeCode() != (PCODE)NULL)
++    {
++        // PrioritizeCallees queued the method a second time, and it was already compiled
++        return;
++    }
++
++    MethodDescSet callees;
++    if (CompileCodeVersion(nativeCodeVersion, &callees))
+     {
+         ActivateCodeVersion(nativeCodeVersion);
+     }
++    PrioritizeCallees(callees);
++}
++
++// Moves precompiled methods that are waiting to be instrumented to the front of the queue. They are called by a method that was
++// just instrumented. The final code of that method may inline them, and the JIT needs their profile to do that well.
++void TieredCompilationManager::PrioritizeCallees(const MethodDescSet &callees)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (callees.GetCount() == 0)
++    {
++        return;
++    }
++
++    CodeVersionManager *codeVersionManager = GetAppDomain()->GetCodeVersionManager();
++    CodeVersionManager::LockHolder codeVersioningLockHolder;
++    for (MethodDescSet::Iterator it = callees.Begin(), itEnd = callees.End(); it != itEnd; ++it)
++    {
++        MethodDesc *callee = *it;
++        NativeCodeVersionCollection codeVersions = codeVersionManager->GetActiveILCodeVersion(callee).GetNativeCodeVersions(callee);
++        for (NativeCodeVersionIterator itCode = codeVersions.Begin(), itCodeEnd = codeVersions.End(); itCode != itCodeEnd; itCode++)
++        {
++            if (itCode->GetOptimizationTier() != NativeCodeVersion::OptimizationTier1Instrumented)
++            {
++                continue;
++            }
++
++            if (itCode->GetNativeCode() == (PCODE)NULL)
++            {
++                // Finding the method in its queue would be slow. Queue it a second time instead, see OptimizeMethod.
++                SListElem<NativeCodeVersion> *methodListItem = new (nothrow) SListElem<NativeCodeVersion>(*itCode);
++                if (methodListItem != nullptr)
++                {
++                    LockHolder tieredCompilationLockHolder;
++                    m_methodsToOptimize[(int)OptimizationPriority::Instrumented].InsertHead(methodListItem);
++                    ++m_countOfMethodsToOptimize;
++                }
++            }
++            break;
++        }
++    }
+ }
+ 
+ // Compiles new optimized code for a method.
+ // Called on a background thread.
+-BOOL TieredCompilationManager::CompileCodeVersion(NativeCodeVersion nativeCodeVersion)
++// If the new code is instrumented, the methods that it calls are added to "callees".
++BOOL TieredCompilationManager::CompileCodeVersion(
++    NativeCodeVersion nativeCodeVersion,
++    MethodDescSet *callees)
+ {
+     STANDARD_VM_CONTRACT;
+ 
+@@ -897,6 +959,13 @@ BOOL TieredCompilationManager::CompileCodeVersion(NativeCodeVersion nativeCodeVe
+         // in COOP mode since the code already ran.
+         _ASSERTE(!pMethod->HasUnmanagedCallersOnlyAttribute());
+         config->SetCallerGCMode(CallerGCMode::Coop);
++
++        NativeCodeVersion::OptimizationTier tier = nativeCodeVersion.GetOptimizationTier();
++        if (tier == NativeCodeVersion::OptimizationTier0Instrumented || tier == NativeCodeVersion::OptimizationTier1Instrumented)
++        {
++            config->SetCallees(callees);
++        }
++
+         pCode = pMethod->PrepareCode(config);
+         LOG((LF_TIEREDCOMPILATION, LL_INFO10000, "TieredCompilationManager::CompileCodeVersion Method=0x%pM (%s::%s), code version id=0x%x, code ptr=0x%p\n",
+             pMethod, pMethod->m_pszDebugClassName, pMethod->m_pszDebugMethodName,
+@@ -975,7 +1044,26 @@ NativeCodeVersion TieredCompilationManager::GetNextMethodToOptimize()
+ 
+     _ASSERTE(IsLockOwnedByCurrentThread());
+ 
+-    SListElem<NativeCodeVersion>* pElem = m_methodsToOptimize.RemoveHead();
++    OptimizationQueue &precompiledMethodsToOptimize = m_methodsToOptimize[(int)OptimizationPriority::Precompiled];
++    SListElem<NativeCodeVersion>* pElem = NULL;
++    if (m_countOfMethodsOptimizedBeforePrecompiledMethod < MaxMethodsOptimizedBeforePrecompiledMethod)
++    {
++        ++m_countOfMethodsOptimizedBeforePrecompiledMethod;
++    }
++    else
++    {
++        pElem = precompiledMethodsToOptimize.RemoveHead();
++        if (pElem != NULL)
++        {
++            m_countOfMethodsOptimizedBeforePrecompiledMethod = 0;
++        }
++    }
++
++    for (int i = 0; pElem == NULL && i < (int)OptimizationPriority::Count; i++)
++    {
++        pElem = m_methodsToOptimize[i].RemoveHead();
++    }
++
+     if (pElem != NULL)
+     {
+         NativeCodeVersion nativeCodeVersion = pElem->GetValue();
+diff --git a/src/coreclr/vm/tieredcompilation.h b/src/coreclr/vm/tieredcompilation.h
+index 6dfdbc80eee..3c7cd03d5c9 100644
+--- a/src/coreclr/vm/tieredcompilation.h
++++ b/src/coreclr/vm/tieredcompilation.h
+@@ -75,7 +75,8 @@ private:
+     HRESULT DeoptimizeMethodHelper(Module* pModule, mdMethodDef methodDef);
+ 
+     NativeCodeVersion GetNextMethodToOptimize();
+-    BOOL CompileCodeVersion(NativeCodeVersion nativeCodeVersion);
++    BOOL CompileCodeVersion(NativeCodeVersion nativeCodeVersion, MethodDescSet *callees);
++    void PrioritizeCallees(const MethodDescSet &callees);
+     void ActivateCodeVersion(NativeCodeVersion nativeCodeVersion);
+ public:
+     HRESULT DeoptimizeMethod(Module* pModule, mdMethodDef methodDef);
+@@ -125,8 +126,24 @@ private:
+ private:
+     typedef SListTail<SListElem<NativeCodeVersion>> OptimizationQueue;
+ 
+-    OptimizationQueue m_methodsToOptimize;
++    // The order in which queued methods are optimized. It depends on the code that a method runs while it is waiting, methods
++    // that run the slowest code go first. Methods with the same priority are optimized in the order in which they were queued.
++    enum class OptimizationPriority
++    {
++        Instrumented, // Instrumented code. Enough calls were profiled.
++        Unoptimized,  // Unoptimized jitted code
++        Precompiled,  // Precompiled code, which is already optimized
++
++        Count
++    };
++
++    // One precompiled method is optimized after this many methods with a higher priority, so that precompiled methods don't have
++    // to wait for all of the others. This also gives methods that are inlined into the others a chance to be profiled in time.
++    static const UINT32 MaxMethodsOptimizedBeforePrecompiledMethod = 4;
++
++    OptimizationQueue m_methodsToOptimize[(int)OptimizationPriority::Count];
+     UINT32 m_countOfMethodsToOptimize;
++    UINT32 m_countOfMethodsOptimizedBeforePrecompiledMethod;
+     UINT32 m_countOfNewMethodsCalledDuringDelay;
+     SArray<MethodDesc*>* m_methodsPendingCountingForTier1;
+     bool m_tier1CallCountingCandidateMethodRecentlyRecorded;
+diff --git a/src/tests/baseservices/TieredCompilation/OptimizationOrder.cs b/src/tests/baseservices/TieredCompilation/OptimizationOrder.cs
+new file mode 100644
+index 00000000000..47d9f600dbb
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/OptimizationOrder.cs
+@@ -0,0 +1,129 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Tests that a method that runs instrumented code is promoted to tier 1 ahead of methods that were queued earlier and have not
++// been instrumented yet.
++
++using System;
++using System.Diagnostics;
++using System.Diagnostics.Tracing;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using System.Threading;
++
++using Xunit;
++
++public static class OptimizationOrder
++{
++    // Together, the calls of both rounds reach the call count threshold, the calls of one round don't
++    private const int CallsPerRound = 20;
++
++    [Fact]
++    public static void InstrumentedMethodGoesFirst()
++    {
++        using var listener = new MethodLoadListener();
++        MethodInfo otherMethod = typeof(OptimizationOrder).GetMethod(nameof(OtherMethod), BindingFlags.NonPublic | BindingFlags.Static);
++        Type[] types =
++        {
++            typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(int), typeof(uint), typeof(long), typeof(ulong),
++            typeof(float), typeof(double), typeof(char), typeof(bool), typeof(decimal), typeof(Guid), typeof(DateTime), typeof(TimeSpan)
++        };
++
++        // Separate code is generated for each instantiation over value types
++        var otherMethods = new Func<int, int>[types.Length * types.Length * 4];
++        for (int i = 0; i < otherMethods.Length; i++)
++        {
++            Type[] arguments = { types[i % types.Length], types[i / types.Length % types.Length], types[i / types.Length / types.Length] };
++            otherMethods[i] = otherMethod.MakeGenericMethod(arguments).CreateDelegate<Func<int, int>>();
++        }
++
++        CallHotMethod(CallsPerRound);
++        CallOtherMethods(otherMethods, CallsPerRound);
++
++        // The hot method is instrumented first. The other methods are waiting when it is ready for its next tier.
++        CallHotMethod(CallsPerRound);
++        CallOtherMethods(otherMethods, CallsPerRound);
++
++        long startTimestamp = Stopwatch.GetTimestamp();
++        while (!listener.HotMethodReachedTier1.IsSet)
++        {
++            Assert.True(Stopwatch.GetElapsedTime(startTimestamp).TotalSeconds < 120, "The hot method was not promoted to tier 1");
++            CallHotMethod(CallsPerRound);
++        }
++
++        Assert.True(
++            listener.OtherMethodsInstrumentedBeforeHotMethodReachedTier1 < otherMethods.Length,
++            "The hot method was promoted to tier 1 after all of the other methods were instrumented");
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int HotMethod(int x) => x ^ 0x55;
++
++    private static void CallHotMethod(int count)
++    {
++        for (int i = 0; i < count; i++)
++            Assert.Equal(i ^ 0x55, HotMethod(i));
++    }
++
++    private static void CallOtherMethods(Func<int, int>[] methods, int count)
++    {
++        foreach (Func<int, int> method in methods)
++        {
++            for (int i = 0; i < count; i++)
++                method(i);
++        }
++    }
++
++    // Has some code in it so that compiling all instantiations takes much longer than calling the hot method
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int OtherMethod<T, U, V>(int x)
++    {
++        if ((x & 1) != 0) x += Unsafe.SizeOf<T>(); else x ^= 0x11;
++        if ((x & 2) != 0) x += Unsafe.SizeOf<U>(); else x ^= 0x22;
++        if ((x & 4) != 0) x += Unsafe.SizeOf<V>(); else x ^= 0x33;
++        if ((x & 8) != 0) x -= Unsafe.SizeOf<T>(); else x ^= 0x44;
++        if ((x & 16) != 0) x -= Unsafe.SizeOf<U>(); else x ^= 0x55;
++        if ((x & 32) != 0) x -= Unsafe.SizeOf<V>(); else x ^= 0x66;
++        if ((x & 64) != 0) x *= Unsafe.SizeOf<T>(); else x ^= 0x77;
++        if ((x & 128) != 0) x *= Unsafe.SizeOf<U>(); else x ^= 0x88;
++        return x;
++    }
++
++    private sealed class MethodLoadListener : EventListener
++    {
++        private const EventKeywords JitKeyword = (EventKeywords)0x10;
++        private const uint OptimizedTier1 = 4;
++        private const uint InstrumentedTier = 6;
++
++        private int _otherMethodsInstrumented;
++
++        public readonly ManualResetEventSlim HotMethodReachedTier1 = new ManualResetEventSlim();
++        public int OtherMethodsInstrumentedBeforeHotMethodReachedTier1 { get; private set; }
++
++        protected override void OnEventSourceCreated(EventSource source)
++        {
++            if (source.Name == "Microsoft-Windows-DotNETRuntime")
++                EnableEvents(source, EventLevel.Verbose, JitKeyword);
++        }
++
++        // Both tiers are compiled by the same thread, so the events arrive in the order of the compilations
++        protected override void OnEventWritten(EventWrittenEventArgs data)
++        {
++            // The event source may be enabled before the fields of this class are initialized
++            if (data.EventName?.StartsWith("MethodLoadVerbose") != true || HotMethodReachedTier1 is null)
++                return;
++
++            string name = (string)data.Payload[data.PayloadNames.IndexOf("MethodName")];
++            uint tier = ((uint)data.Payload[data.PayloadNames.IndexOf("MethodFlags")] >> 7) & 7;
++            if (name == nameof(OtherMethod) && tier == InstrumentedTier)
++            {
++                _otherMethodsInstrumented++;
++            }
++            else if (name == nameof(HotMethod) && tier == OptimizedTier1 && !HotMethodReachedTier1.IsSet)
++            {
++                OtherMethodsInstrumentedBeforeHotMethodReachedTier1 = _otherMethodsInstrumented;
++                HotMethodReachedTier1.Set();
++            }
++        }
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/OptimizationOrder.csproj b/src/tests/baseservices/TieredCompilation/OptimizationOrder.csproj
+new file mode 100644
+index 00000000000..792a69e0b18
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/OptimizationOrder.csproj
+@@ -0,0 +1,27 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>true</Optimize>
++    <!-- Tiered compilation is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Interpreted code is not tiered -->
++    <InterpreterIncompatible>true</InterpreterIncompatible>
++    <!-- Needs the JIT and threads -->
++    <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_TieredCompilation" Value="1" />
++    <!-- Methods are not tiered when all code is unoptimized -->
++    <CLRTestEnvironmentVariable Include="DOTNET_JITMinOpts" Value="0" />
++    <!-- The methods start without instrumentation and are instrumented when they are hot -->
++    <CLRTestEnvironmentVariable Include="DOTNET_TieredPGO" Value="1" />
++    <CLRTestEnvironmentVariable Include="DOTNET_TieredPGO_InstrumentOnlyHotCode" Value="1" />
++    <!-- Count calls from the start, and use the call count threshold of release builds, 30 (in hex) -->
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_CallCountingDelayMs" Value="0" />
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_CallCountThreshold" Value="1E" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="OptimizationOrder.cs" />
++  </ItemGroup>
++</Project>
