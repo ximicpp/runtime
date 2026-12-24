@@ -6,7 +6,7 @@
 #ifndef _INTERPDUMP_H_
 #define _INTERPDUMP_H_
 
-#ifdef DEBUG
+#if 1 // available in all builds of the prototype
 
 // Disassemble a generated interpreter bytecode buffer. The output format matches the
 // interpreter library's own dump (DumpCompiledCode in interpreter/compiler.cpp).

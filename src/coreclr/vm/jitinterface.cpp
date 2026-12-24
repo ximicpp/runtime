@@ -13894,6 +13894,9 @@ static void LogJitMethodEnd(MethodDesc* ftn)
 // The reason that this is named UnsafeJitFunction is that this helper
 // method is not thread safe!  When multiple threads get in here for
 // the same pMD, ALL of them MUST return the SAME value.
+#ifdef FEATURE_INTERPRETER
+thread_local bool t_optimizeInterpreterCode; // set on the thread that recompiles interpreted methods
+#endif
 PCODE UnsafeJitFunction(PrepareCodeConfig* config,
                         _In_opt_ COR_ILMETHOD_DECODER* ILHeader,
                         _Out_ bool* isTier0,
@@ -13940,6 +13943,11 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
     if (interpreterMgr->IsInterpreterLoaded())
     {
         CInterpreterJitInfo interpreterJitInfo{ config, ftn, ILHeader, interpreterMgr };
+        if (t_optimizeInterpreterCode)
+        {
+            interpreterJitInfo.getJitFlagsInternal()->Clear(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
+            interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER1);
+        }
         ret = UnsafeJitFunctionWorker(interpreterMgr, &interpreterJitInfo, nativeCodeVersion, pSizeOfCode);
 
         // If successful, record data.

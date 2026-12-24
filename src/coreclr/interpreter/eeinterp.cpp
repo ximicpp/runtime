@@ -58,6 +58,65 @@ extern "C" INTERP_API ICorJitCompiler* getJit()
 static CORINFO_MODULE_HANDLE g_interpModule = NULL;
 
 //****************************************************************************
+// The optimizing compiler is a RyuJIT build that produces interpreter bytecode. It returns CORJIT_SKIPPED
+// for the methods that it does not support.
+#include <atomic>
+#include <stdlib.h>
+#ifdef HOST_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+static ICorJitCompiler* LoadOptimizingCompiler()
+{
+    const char* path = getenv("DOTNET_InterpJitPath");
+    if ((path == nullptr) || (path[0] == 0))
+    {
+        return nullptr;
+    }
+    typedef void (*StartupFn)(ICorJitHost*);
+    typedef ICorJitCompiler* (*GetJitFn)();
+#ifdef HOST_WINDOWS
+    HMODULE lib = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (lib == NULL)
+    {
+        fprintf(stderr, "interpjit: cannot load %s, error %u\n", path, (unsigned)GetLastError());
+        abort();
+    }
+    StartupFn startup = (StartupFn)GetProcAddress(lib, "jitStartup");
+    GetJitFn getJitFn = (GetJitFn)GetProcAddress(lib, "getJit");
+#else
+    void* lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (lib == nullptr)
+    {
+        fprintf(stderr, "interpjit: %s\n", dlerror());
+        abort();
+    }
+    StartupFn startup = (StartupFn)dlsym(lib, "jitStartup");
+    GetJitFn getJitFn = (GetJitFn)dlsym(lib, "getJit");
+#endif
+    startup(g_interpHost);
+    ICorJitCompiler* compiler = getJitFn();
+#if defined(TARGET_WINDOWS)
+    compiler->setTargetOS(CORINFO_WINNT);
+#elif defined(TARGET_APPLE)
+    compiler->setTargetOS(CORINFO_APPLE);
+#else
+    compiler->setTargetOS(CORINFO_UNIX);
+#endif
+    return compiler;
+}
+
+static ICorJitCompiler* GetOptimizingCompiler()
+{
+    static ICorJitCompiler* s_compiler = LoadOptimizingCompiler();
+    return s_compiler;
+}
+
+//****************************************************************************
 CorJitResult CILInterp::compileMethod(ICorJitInfo*         compHnd,
                                    CORINFO_METHOD_INFO* methodInfo,
                                    unsigned             flags,
@@ -120,6 +179,33 @@ CorJitResult CILInterp::compileMethod(ICorJitInfo*         compHnd,
     if (!doInterpret)
     {
         return CORJIT_SKIPPED;
+    }
+
+    ICorJitCompiler* optimizer = GetOptimizingCompiler();
+    if ((optimizer != nullptr) && (InterpConfig.InterpJitTier() != 0))
+    {
+        CORJIT_FLAGS jitFlags;
+        compHnd->getJitFlags(&jitFlags, sizeof(jitFlags));
+        if (!jitFlags.IsSet(CORJIT_FLAGS::CORJIT_FLAG_TIER1))
+        {
+            optimizer = nullptr; // compile quickly first
+        }
+    }
+    if (optimizer != nullptr)
+    {
+        static std::atomic<int> s_count{0};
+        if (++s_count <= InterpConfig.InterpJitLimit())
+        {
+            CorJitResult result = optimizer->compileMethod(compHnd, methodInfo, flags, entryAddress, nativeSizeOfCode);
+            if (result == CORJIT_OK)
+            {
+                return result;
+            }
+            if (result != CORJIT_SKIPPED)
+            {
+                fprintf(stderr, "interpjit: error 0x%x in %s\n", (unsigned)result, compHnd->getMethodNameFromMetadata(methodInfo->ftn, nullptr, nullptr, nullptr, 0));
+            }
+        }
     }
 
     try

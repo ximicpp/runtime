@@ -6988,7 +6988,6 @@ public:
 
     // method that returns if you should split here
     typedef bool(fgSplitPredicate)(GenTree* tree, GenTree* parent, fgWalkData* data);
-
 #ifdef TARGET_INTERP
     void genInterpCode(void** methodCodePtr, uint32_t* methodCodeSize);
 #endif // TARGET_INTERP
@@ -9720,7 +9719,7 @@ public:
 #elif defined(TARGET_RISCV64)
             reg     = REG_T5;
             regMask = RBM_T5;
-#elif defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
+#elif defined(TARGET_WASM) || defined(TARGET_INTERP)
             reg     = REG_NA;
             regMask = RBM_NONE;
 #else

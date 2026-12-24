@@ -3610,7 +3610,7 @@ void emitter::emitSetSecondRetRegGCType(instrDescCGCA* id, emitAttr secondRetSiz
 }
 #endif // MULTIREG_HAS_SECOND_GC_RET
 
-#if !defined(TARGET_WASMARCH) && !defined(TARGET_INTERP)
+#if !defined(TARGET_WASM) && !defined(TARGET_INTERP)
 //------------------------------------------------------------------------
 // emitIns_ShortJ: Emit a 'forced' short jump.
 //
@@ -3797,7 +3797,7 @@ emitter::instrDesc* emitter::emitNewInstrCallDir(int              argCnt,
     }
 }
 
-#endif // !TARGET_WASMARCH && !TARGET_INTERP
+#endif // !TARGET_WASM && !TARGET_INTERP
 
 /*****************************************************************************
  *
@@ -5545,7 +5545,7 @@ AGAIN:
         assert((sizeDif == 4) || (sizeDif == 8));
 #elif defined(TARGET_RISCV64)
         assert((sizeDif == 0) || (sizeDif == 4) || (sizeDif == 8));
-#elif defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
+#elif defined(TARGET_WASM) || defined(TARGET_INTERP)
         // We should never call emitJumpDistBind() for wasm or the interpreter, as they have no variable-length jumps.
         unreached();
 #else
@@ -7692,7 +7692,7 @@ unsigned emitter::emitEndCodeGen(Compiler*             comp,
 #elif defined(TARGET_LOONGARCH64) || defined(TARGET_RISCV64)
                     // For LoongArch64 and RiscV64 `emitFwdJumps` is always false.
                     unreached();
-#elif defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
+#elif defined(TARGET_WASM) || defined(TARGET_INTERP)
                     unreached();
 #else
 #error Unsupported or unset target architecture
@@ -7708,7 +7708,7 @@ unsigned emitter::emitEndCodeGen(Compiler*             comp,
 #elif defined(TARGET_LOONGARCH64) || defined(TARGET_RISCV64)
                     // For LoongArch64 and RiscV64 `emitFwdJumps` is always false.
                     unreached();
-#elif defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
+#elif defined(TARGET_WASM) || defined(TARGET_INTERP)
                     unreached();
 #else
 #error Unsupported or unset target architecture

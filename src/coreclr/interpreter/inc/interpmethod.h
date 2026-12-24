@@ -39,6 +39,8 @@ struct InterpMethod
     bool unmanagedCallersOnly;
     bool publishSecretStubParam;
     int32_t codeSize; // size in int32_t slots
+    // Counts down with calls and loop iterations; at zero the method is queued for the optimizing compiler
+    int32_t tierCounter;
 #ifdef FEATURE_READYTORUN_AUXILIARY_MODULES
     int32_t auxiliaryEntryOpcodeIndex;
 #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
@@ -66,6 +68,7 @@ struct InterpMethod
         this->unmanagedCallersOnly = unmanagedCallersOnly;
         this->publishSecretStubParam = publishSecretStubParam;
         this->codeSize = codeSize;
+        this->tierCounter = 1000;
 #ifdef FEATURE_READYTORUN_AUXILIARY_MODULES
         this->auxiliaryEntryOpcodeIndex = -1;
 #endif // FEATURE_READYTORUN_AUXILIARY_MODULES

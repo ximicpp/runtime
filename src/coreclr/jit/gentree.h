@@ -5194,7 +5194,7 @@ struct GenTreeCall final : public GenTree
 {
     CallArgs gtArgs;
 
-#if defined(DEBUG) || defined(TARGET_WASM)
+#if defined(DEBUG) || defined(TARGET_WASM) || defined(TARGET_INTERP)
     // Used to register callsites with the EE
     CORINFO_SIG_INFO* callSig;
 #endif

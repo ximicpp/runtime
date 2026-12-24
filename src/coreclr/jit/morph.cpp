@@ -313,7 +313,7 @@ GenTree* Compiler::fgMorphExpandCast(GenTreeCast* tree)
             // Overflow-checked casts must NOT be clamped here: the outer
             // CAST_OVF(smallType <- int) is responsible for throwing OverflowException
             // when the value is out of range.
-#if defined(FEATURE_HW_INTRINSICS) || defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
+#if defined(FEATURE_HW_INTRINSICS) || defined(TARGET_WASM) || defined(TARGET_INTERP)
             if (!tree->gtOverflow())
             {
                 double smallMin;

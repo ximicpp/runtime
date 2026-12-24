@@ -65,6 +65,7 @@ endif()
 
 if (CLR_CMAKE_TARGET_ARCH_ARM64 OR CLR_CMAKE_TARGET_ARCH_AMD64)
   create_gcinfo_lib(TARGET gcinfo_universal_arm64 OS universal ARCH arm64)
+  create_gcinfo_lib(TARGET gcinfo_unix_x64 OS unix ARCH x64)
   create_gcinfo_lib(TARGET gcinfo_universal_interp OS universal ARCH interp)
   create_gcinfo_lib(TARGET gcinfo_universal_wasm OS universal ARCH wasm)
   if (CLR_CMAKE_BUILD_COMMUNITY_ALTJITS EQUAL 1)

@@ -9,83 +9,185 @@
 //------------------------------------------------------------------------
 // InterpCodeGen: Translates a method's rationalized LIR into interpreter bytecode.
 //
-// The translation is destination-driven: it walks LIR roots (stores, branches,
-// returns) and recurses into their operand trees, emitting each operation directly
-// into its destination stack slot and forwarding locals / immediates without
-// materializing redundant temporaries.
+// Every value lives in a slot of the interpreter frame. The frame is
 //
-// Anything not supported yet makes the JIT return CORJIT_SKIPPED, so the VM falls
-// back to the next code generator for the method.
+//   parameters | locals | locals to zero | GC locals | GC temps | other temps | outgoing arguments
+//
+// GC slots are zeroed on entry and reported as untracked for the whole method. The bytecode is
+// generated twice: the first pass finds out how many temporaries are needed, the second one
+// uses the final frame layout.
+//
+// Methods that use something unsupported make the JIT return CORJIT_SKIPPED, and the caller
+// falls back to the regular interpreter compiler.
 //
 class InterpCodeGen
 {
-    // A branch whose relative target offset is patched once every block's offset is known.
-    struct BranchReloc
+    enum TempKind
     {
-        int32_t*    patchLocation; // slot in the buffer that receives the relative offset
-        int32_t     instrOffset;   // offset (in slots) of the branch instruction itself
-        BasicBlock* targetBB;      // block the branch jumps to
+        TK_Ref,
+        TK_Byref,
+        TK_Other,
+        TK_Count
     };
 
-    struct BBOffset
+    struct NodeInfo
     {
-        BasicBlock* bb;
-        int32_t     offset; // in int32_t slots from the start of the buffer
+        GenTree* node;
+        int32_t  user;      // index of the user in the block, -1 if there is none
+        int32_t  root;      // index of the node that this one is emitted with
+        int32_t  loc;       // frame offset of the value
+        int8_t   tempKind;  // temp to release once the value is consumed, -1 if there is none
+        bool     contained; // emitted as part of its user
+        bool     done;      // already emitted together with an operand
+    };
+
+    struct BranchReloc
+    {
+        int32_t     patchIndex; // slot that receives the relative offset
+        int32_t     instrIndex; // slot that the offset is relative to
+        BasicBlock* target;
+    };
+
+    struct AddrMode
+    {
+        GenTree* base  = nullptr;
+        GenTree* index = nullptr;
+        ssize_t  scale = 0;
+        ssize_t  offset = 0;
+        bool     index64 = false;
+        bool     isLocal = false; // the address is the frame offset localOffset
+        int32_t  localOffset = 0;
+        bool     isAbs = false; // the address is the constant in offset
+    };
+
+    struct ArgRange
+    {
+        int32_t start;
+        int32_t end;
+        int32_t offset;
+    };
+
+    struct StructTemp
+    {
+        ClassLayout* layout;
+        int32_t      offset;
+        bool         inUse;
+    };
+
+    struct ConstSlot
+    {
+        int64_t value;
+        bool    is8;
     };
 
     Compiler* m_compiler;
+    bool      m_final = false; // second pass
 
-    // Stack slot assignment.
-    unsigned* m_varOffsetMap  = nullptr; // JIT local number -> interpreter stack byte offset
-    unsigned  m_nextVarOffset = 0;       // high-water mark of assigned local byte offsets
-    unsigned  m_tempVarBase   = 0;       // byte offset where temporaries begin
-    unsigned  m_tempVarCount  = 0;       // number of temporaries handed out
+    // Frame layout
+    int32_t* m_lclOffset     = nullptr;
+    int32_t  m_argsSize      = 0;
+    int32_t  m_zeroStart     = 0;
+    int32_t  m_zeroEnd       = 0;
+    int32_t  m_localsEnd     = 0;
+    int32_t  m_tempBase[TK_Count];
+    int32_t  m_tempMax[TK_Count];
+    int32_t  m_tempCur[TK_Count];
+    int32_t  m_constBase     = 0;
+    int32_t  m_callArgs      = 0; // offset of the outgoing arguments
+    int32_t  m_maxCallArgs   = 0;
+    int32_t  m_retHome       = -1; // struct that is returned
+    ClassLayout* m_retLayout = nullptr;
 
-    // Bytecode buffer.
-    int32_t* m_codeBuffer = nullptr;
-    int32_t* m_ip         = nullptr;
+    jitstd::vector<int32_t>     m_freeTemps[TK_Count];
+    jitstd::vector<StructTemp>  m_structTemps;
+    jitstd::vector<ConstSlot>   m_consts;
+    jitstd::vector<int32_t>     m_code;
+    jitstd::vector<void*>       m_dataItems;
+    jitstd::vector<NodeInfo>    m_nodes;
+    jitstd::vector<BranchReloc> m_relocs;
+    jitstd::vector<ArgRange>    m_argRanges;
+    jitstd::vector<int32_t>     m_toRelease; // temps consumed by the node that is being emitted
 
-    // Branch patching.
-    BBOffset*    m_bbOffsets        = nullptr;
-    unsigned     m_bbOffsetsCount   = 0;
-    BranchReloc* m_branchRelocs     = nullptr;
-    unsigned     m_branchRelocCount = 0;
-
-    BasicBlock* m_currentBB = nullptr;
-
-    void Emit(int32_t value)
-    {
-        *m_ip++ = value;
-    }
-
-    int32_t CurInstrOffset() const
-    {
-        return (int32_t)(m_ip - m_codeBuffer);
-    }
-
-    int32_t      AllocTempVar();
-    void         EmitLdc(int32_t dstOffset, int32_t value);
-    void         EmitBranchTarget(int32_t instrOffset, BasicBlock* target);
-    InterpOpcode BranchOpForRelop(GenTree* relop);
+    int32_t*    m_blockOffset = nullptr;
+    BasicBlock* m_block       = nullptr;
+    int32_t     m_lastInstr   = -1; // start of the previous instruction in the same block
+    bool        m_inLoop      = false;
 
     [[noreturn]] void Bailout(const char* reason);
-    void              RequireInt32(GenTree* node);
 
-    int32_t EmitGenTree(GenTree* node, int32_t dstOffset);
-    void    EmitJTrue(GenTree* jtrue);
+    // Bytecode
+    void    Op(InterpOpcode op);
+    void    Emit(int32_t value);
+    void    Emit(InterpOpcode op, int32_t a);
+    void    Emit(InterpOpcode op, int32_t a, int32_t b);
+    void    Emit(InterpOpcode op, int32_t a, int32_t b, int32_t c);
+    void    Emit(InterpOpcode op, int32_t a, int32_t b, int32_t c, int32_t d);
+    void    Emit(InterpOpcode op, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e);
+    void    EmitTarget(int32_t instrIndex, BasicBlock* target);
+    void    EmitJump(BasicBlock* target);
+    bool    IsBackEdge(BasicBlock* target);
+    int32_t DataItem(void* value);
+    int32_t NewDataItem(void* value);
+    int32_t HelperData(CorInfoHelpFunc helper);
 
-    void AssignVarOffsets();
-    void EmitCode();
+    // Temps
+    int32_t AllocTemp(TempKind kind);
+    TempKind KindOf(var_types type);
+    int32_t AllocStructTemp(ClassLayout* layout);
+    void    ReleaseConsumed(size_t mark = 0);
+    void    SetTemp(NodeInfo& info, var_types type);
+
+    // Operands
+    NodeInfo& Info(GenTree* node);
+    int32_t   Use(GenTree* node);
+    int32_t   Constant(int64_t value, bool is8);
+    int32_t   LocalOffset(GenTreeLclVarCommon* node);
+    bool      IsSmallInPlace(LclVarDsc* varDsc);
+    bool      IsImm(GenTree* node, int32_t* value);
+    AddrMode  GetAddr(GenTree* addr);
+    bool      MatchAddr(GenTree* addr, AddrMode* am, bool mark, int32_t root);
+    bool      TryDecomposeScaled(GenTree* node, AddrMode* am);
+
+    // Containment
+    void AnalyzeBlock(BasicBlock* block);
+    bool CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarCommon* lcl);
+    bool NoEffectsBetween(int32_t from, int32_t to);
+    void Contain(NodeInfo& info, int32_t root);
+    void ContainAddr(GenTree* addr, GenTree* user, int32_t root);
+
+    // Nodes
+    void    EmitBlock(BasicBlock* block);
+    void    EmitNode(int32_t index);
+    int32_t DestFor(int32_t index);
+    void    EmitValue(GenTree* node, int32_t dst);
+    void    EmitMove(var_types type, int32_t dst, int32_t src);
+    void    EmitStructMove(int32_t dst, int32_t src, unsigned size);
+    void    EmitLoad(var_types type, int32_t dst, const AddrMode& am);
+    void    EmitStore(var_types type, const AddrMode& am, int32_t src, bool barrier);
+    void    EmitLocalStore(var_types type, int32_t dst, int32_t src);
+    void    EmitLea(int32_t dst, const AddrMode& am);
+    void    EmitStructTo(int32_t dst, GenTree* data, ClassLayout* layout);
+    void    EmitBlockStore(GenTreeBlk* store);
+    void    EmitBinary(GenTree* node, int32_t dst);
+    void    EmitCompareValue(GenTree* node, int32_t dst);
+    void    EmitCast(GenTreeCast* cast, int32_t dst);
+    void    EmitIntrinsic(GenTreeIntrinsic* node, int32_t dst);
+    void    EmitJTrue(GenTree* node);
+    void    EmitSwitch(GenTree* node);
+    void    EmitReturn(GenTree* node);
+    void    EmitCall(GenTreeCall* call, int32_t dst);
+    bool    TryEmitHelper(GenTreeCall* call, int32_t dst);
+    void    EmitArg(int32_t dst, CallArg& arg);
+
+    void Layout();
+    void EmitAll();
     void PatchBranches();
     void BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize);
+    void BuildEHInfo();
     void BuildGCInfo(uint32_t codeSizeBytes);
 
 public:
-    InterpCodeGen(Compiler* compiler)
-        : m_compiler(compiler)
-    {
-    }
-
+    InterpCodeGen(Compiler* compiler);
     void CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize);
 };
 

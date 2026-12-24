@@ -195,6 +195,41 @@ void InterpDispatchCache_ClearForLoaderAllocator(LoaderAllocator* pLoaderAllocat
     g_InterpDispatchCache.ClearEntriesForLoaderAllocator(pLoaderAllocator);
 }
 
+#ifndef FEATURE_PORTABLE_ENTRYPOINTS
+// Finds the method of an entry point and remembers it. Only precodes are remembered: they belong to the
+// loader allocator of their method, so ClearEntriesForLoaderAllocator drops them in time. Jitted code can be
+// freed on its own.
+static NOINLINE MethodDesc* EntryPointToMethodDescSlow(PCODE entryPoint, uint16_t hash)
+{
+    WRAPPER_NO_CONTRACT;
+
+    RangeSection* pRS = ExecutionManager::FindCodeRange(entryPoint, ExecutionManager::GetScanFlags());
+    if ((pRS == NULL) || ((pRS->_flags & RangeSection::RANGE_SECTION_RANGELIST) == 0))
+        return NULL;
+
+    MethodDesc* pMD = NonVirtualEntry2MethodDesc(entryPoint);
+    if (pMD != NULL)
+        g_InterpDispatchCache.Insert((size_t)entryPoint, g_pObjectClass, pMD, hash);
+    return pMD;
+}
+#endif // !FEATURE_PORTABLE_ENTRYPOINTS
+
+// Returns the method that an entry point belongs to if it can be found cheaply, or NULL.
+static FORCEINLINE MethodDesc* EntryPointToMethodDesc(PCODE entryPoint)
+{
+    WRAPPER_NO_CONTRACT;
+
+#ifdef FEATURE_PORTABLE_ENTRYPOINTS
+    return NonVirtualEntry2MethodDesc(entryPoint);
+#else
+    // Entry points share the table with virtual calls. System.Object has only small slot numbers as tokens,
+    // so an address never matches one of them.
+    uint16_t hash = (uint16_t)((entryPoint >> 3) ^ (entryPoint >> 15));
+    MethodDesc* pMD = g_InterpDispatchCache.Lookup((size_t)entryPoint, g_pObjectClass, hash);
+    return (pMD != NULL) ? pMD : EntryPointToMethodDescSlow(entryPoint, hash);
+#endif // FEATURE_PORTABLE_ENTRYPOINTS
+}
+
 static size_t CreateDispatchTokenForMethod(MethodDesc* pMD)
 {
     WRAPPER_NO_CONTRACT;
@@ -748,7 +783,8 @@ typedef void (*HELPER_FTN_V_PP)(void*, void*);
 
 #endif // FEATURE_PORTABLE_ENTRYPOINTS
 
-InterpThreadContext::InterpThreadContext()
+InterpThreadContext::InterpThreadContext(Thread* pThread)
+    : pThread(pThread)
 {
     pStackStart = pStackPointer = (int8_t*)VMToOSInterface::AlignedAllocate(INTERP_STACK_SIZE, INTERP_STACK_SIZE);
     pStackEnd = pStackStart + INTERP_STACK_SIZE;
@@ -872,8 +908,25 @@ NOINLINE static void InterpThrow(InterpMethodContextFrame* pFrame, const int32_t
     COMPlusThrow(exType);
 }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+static FORCEINLINE int __builtin_clz(uint32_t v) { unsigned long i; _BitScanReverse(&i, v); return 31 - (int)i; }
+static FORCEINLINE int __builtin_ctz(uint32_t v) { unsigned long i; _BitScanForward(&i, v); return (int)i; }
+static FORCEINLINE int __builtin_clzll(uint64_t v) { unsigned long i; _BitScanReverse64(&i, v); return 63 - (int)i; }
+static FORCEINLINE int __builtin_ctzll(uint64_t v) { unsigned long i; _BitScanForward64(&i, v); return (int)i; }
+#ifdef HOST_ARM64
+static FORCEINLINE int __builtin_popcount(uint32_t v) { return (int)_CountOneBits(v); }
+static FORCEINLINE int __builtin_popcountll(uint64_t v) { return (int)_CountOneBits64(v); }
+#else
+static FORCEINLINE int __builtin_popcount(uint32_t v) { return (int)__popcnt(v); }
+static FORCEINLINE int __builtin_popcountll(uint64_t v) { return (int)__popcnt64(v); }
+#endif
+#endif // _MSC_VER && !__clang__
+
 #define NULL_CHECK(o) do { if ((o) == NULL) { INTERP_THROW(kNullReferenceException); } } while (0)
 #define INTERP_THROW(exType) InterpThrow(pFrame, ip, exType)
+// The optimizing compiler relies on small offsets from a null base faulting, so treat the first 64 KB as null.
+#define NULL_CHECK_SMALL(o) do { if (UNLIKELY((size_t)(o) < 0x10000)) { INTERP_THROW(kNullReferenceException); } } while (0)
 
 // When enabled, each opcode dispatches directly to the next one via an indirect goto,
 // avoiding the overhead of the central switch dispatch.
@@ -1199,12 +1252,12 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
         InterpMethodContextFrame interpMethodContextFrame = {0};
         InterpreterFrame interpreterFrame;
 
-        Frames(TransitionBlock* pTransitionBlock)
-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
+        Frames(TransitionBlock* pTransitionBlock, Thread* pThread)
+        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame, pThread)
         {
         }
     }
-    frames(pTransitionBlock);
+    frames(pTransitionBlock, pThread);
 
     CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
     if (contRef == NULL)
@@ -1491,7 +1544,7 @@ MAIN_LOOP:
     try
     {
         INSTALL_MANAGED_EXCEPTION_DISPATCHER;
-        INSTALL_UNWIND_AND_CONTINUE_HANDLER;
+        INSTALL_UNWIND_AND_CONTINUE_HANDLER_FOR_THREAD(pThreadContext->pThread);
         while (true)
         {
 #if USE_COMPUTED_GOTO
@@ -1552,10 +1605,24 @@ SWITCH_OPCODE:
                     ip++;
                     INTOP_NEXT;
 #endif // DEBUGGING_SUPPORTED
+#include "interpexecjops.inl"
                 INTOP_CASE(INTOP_INITLOCALS)
                     memset(LOCAL_VAR_ADDR(ip[1], void), 0, ip[2]);
                     ip += 3;
                     INTOP_NEXT;
+                INTOP_CASE(INTOP_TIER_COUNT)
+                {
+                    int32_t left = pMethod->tierCounter - ip[1];
+                    pMethod->tierCounter = left;
+                    ip += 2;
+                    if (UNLIKELY(left <= 0))
+                    {
+                        pMethod->tierCounter = INT32_MAX;
+                        pFrame->ip = ip;
+                        QueueInterpretedMethodForOptimization(pMethod->methodHnd);
+                    }
+                    INTOP_NEXT;
+                }
                 INTOP_CASE(INTOP_MEMBAR)
                     MemoryBarrier();
                     ip++;
@@ -2764,7 +2831,7 @@ SWITCH_OPCODE:
 #define LDIND(dtype, ftype)                                 \
     do {                                                    \
         char *src = LOCAL_VAR(ip[2], char*);                \
-        NULL_CHECK(src);                                    \
+        NULL_CHECK_SMALL(src);                                    \
         LOCAL_VAR(ip[1], dtype) = *(ftype*)(src + ip[3]);   \
         ip += 4;                                            \
     } while (0)
@@ -2797,7 +2864,7 @@ SWITCH_OPCODE:
                 INTOP_CASE(INTOP_LDIND_VT)
                 {
                     char *src = LOCAL_VAR(ip[2], char*);
-                    NULL_CHECK(src);
+                    NULL_CHECK_SMALL(src);
                     memcpy(LOCAL_VAR_ADDR(ip[1], void), (char*)src + ip[3], ip[4]);
                     ip += 5;
                     INTOP_NEXT;
@@ -2807,7 +2874,7 @@ SWITCH_OPCODE:
     do                                                              \
     {                                                               \
         char *dst = LOCAL_VAR(ip[1], char*);                        \
-        NULL_CHECK(dst);                                            \
+        NULL_CHECK_SMALL(dst);                                            \
         *(ftype*)(dst + ip[3]) = (ftype)(LOCAL_VAR(ip[2], dtype));  \
         ip += 4;                                                    \
     } while (0)
@@ -2841,7 +2908,7 @@ SWITCH_OPCODE:
                 {
                     char *dst = LOCAL_VAR(ip[1], char*);
                     OBJECTREF storeObj = LOCAL_VAR(ip[2], OBJECTREF);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     SetObjectReferenceUnchecked((OBJECTREF*)(dst + ip[3]), storeObj);
                     ip += 4;
                     INTOP_NEXT;
@@ -2849,7 +2916,7 @@ SWITCH_OPCODE:
                 INTOP_CASE(INTOP_STIND_VT_NOREF)
                 {
                     char *dest = LOCAL_VAR(ip[1], char*);
-                    NULL_CHECK(dest);
+                    NULL_CHECK_SMALL(dest);
                     memcpyNoGCRefs(dest + ip[3], LOCAL_VAR_ADDR(ip[2], void), ip[4]);
                     ip += 5;
                     INTOP_NEXT;
@@ -2858,7 +2925,7 @@ SWITCH_OPCODE:
                 {
                     MethodTable *pMT = (MethodTable*)pMethod->pDataItems[ip[4]];
                     char *dest = LOCAL_VAR(ip[1], char*);
-                    NULL_CHECK(dest);
+                    NULL_CHECK_SMALL(dest);
                     CopyValueClassUnchecked(dest + ip[3], LOCAL_VAR_ADDR(ip[2], void), pMT);
                     ip += 5;
                     INTOP_NEXT;
@@ -3347,6 +3414,12 @@ SWITCH_OPCODE:
                         goto CALL_INTERP_METHOD;
                     }
 #endif // !FEATURE_PORTABLE_ENTRYPOINTS
+#ifndef FEATURE_PORTABLE_ENTRYPOINTS
+                    else if ((targetMethod = EntryPointToMethodDesc(calliFunctionPointer)) != NULL)
+                    {
+                        goto CALL_INTERP_METHOD;
+                    }
+#endif // !FEATURE_PORTABLE_ENTRYPOINTS
                     else
                     {
                         Object** pCalliContinuationRet = pInterpreterFrame->GetContinuationPtr();
@@ -3468,7 +3541,11 @@ SWITCH_OPCODE:
                         }
                         else
                         {
-                            targetMethod = NonVirtualEntry2MethodDesc(actualTarget);
+                            targetMethod = EntryPointToMethodDesc(actualTarget);
+                            if (targetMethod == NULL)
+                            {
+                                targetMethod = NonVirtualEntry2MethodDesc(actualTarget);
+                            }
                         }
 
                         PTR_InterpByteCodeStart targetIp;
@@ -3524,7 +3601,8 @@ SWITCH_OPCODE:
                     OBJECTREF targetMethodObj = (*delegateObj)->GetTarget();
                     LOCAL_VAR(callArgsOffset, OBJECTREF) = targetMethodObj;
 
-                    if ((targetMethod = NonVirtualEntry2MethodDesc(targetAddress)) != NULL)
+                    if (((targetMethod = EntryPointToMethodDesc(targetAddress)) != NULL) ||
+                        ((targetMethod = NonVirtualEntry2MethodDesc(targetAddress)) != NULL))
                     {
                         // In this case targetMethod holds a pointer to the MethodDesc that will be called by using targetMethodObj as
                         // the this pointer. This may be the final method (in the case of instance method delegates), or it may be a

@@ -2959,6 +2959,16 @@ void InterpCompiler::EmitBranchToBB(InterpOpcode opcode, InterpBasicBlock *pTarg
     m_pLastNewIns->info.pTargetBB = pTargetBB;
 }
 
+// Count calls and loop iterations of a quickly compiled method, so that the runtime finds the ones worth optimizing
+void InterpCompiler::EmitTierCount(int32_t weight)
+{
+    if ((InterpConfig.InterpJitTier() != 0) && !m_corJitFlags.IsSet(CORJIT_FLAGS::CORJIT_FLAG_TIER1))
+    {
+        AddIns(INTOP_TIER_COUNT);
+        m_pLastNewIns->data[0] = weight;
+    }
+}
+
 // ilOffset represents relative branch offset
 void InterpCompiler::EmitBranch(InterpOpcode opcode, int32_t ilOffset)
 {
@@ -2970,6 +2980,7 @@ void InterpCompiler::EmitBranch(InterpOpcode opcode, int32_t ilOffset)
     if (ilOffset < 0)
     {
         AddIns(INTOP_SAFEPOINT);
+        EmitTierCount(1);
 #ifdef PERFTRACING_DISABLE_THREADS
         if (m_emitSamplingProfiler)
             AddIns(INTOP_PROF_SAMPLEPOINT);
@@ -8789,6 +8800,7 @@ void InterpCompiler::GenerateCode(CORINFO_METHOD_INFO* methodInfo)
     // Safepoint at each method entry. This could be done as part of a call, rather than
     // adding an opcode.
     AddIns(INTOP_SAFEPOINT);
+    EmitTierCount(32);
 #ifdef PERFTRACING_DISABLE_THREADS
     if (m_emitSamplingProfiler)
         AddIns(INTOP_PROF_SAMPLEPOINT);

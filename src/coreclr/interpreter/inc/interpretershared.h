@@ -20,9 +20,6 @@ struct InterpHelperData {
     uint32_t accessType : 3;
 };
 
-#ifdef FEATURE_INTERPRETER_DIRECT_CALLS
-typedef class CInterpreterJitInfo* COMP_HANDLE;
-#else
 typedef class ICorJitInfo* COMP_HANDLE;
 
 class MethodSet

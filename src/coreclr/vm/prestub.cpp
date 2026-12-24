@@ -2014,11 +2014,155 @@ static InterpThreadContext* GetInterpThreadContext()
 void DebuggerTraceCall(void* returnAddr, void* thunkDataMaybe);
 #endif
 
-extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff)
+//----------------------------------------------------------------------------
+// Tiering for interpreted methods: a method is first compiled by the fast compiler, which counts its calls and loop
+// iterations. Methods that run often are compiled again by the optimizing compiler on a background thread. Calls that
+// start after that use the new bytecode; the old bytecode stays valid for the frames that still run it.
+//----------------------------------------------------------------------------
+extern thread_local bool t_optimizeInterpreterCode;
+
+struct InterpretedMethodToOptimize
+{
+    MethodDesc* pMD;
+    InterpretedMethodToOptimize* pNext;
+};
+
+static InterpretedMethodToOptimize* volatile s_pInterpretedMethodsToOptimize;
+static CLREventStatic s_interpretedMethodsToOptimizeEvent;
+static LONG volatile s_interpreterOptimizerState; // 0: not started, 1: starting, 2: running
+
+static void OptimizeInterpretedMethod(MethodDesc* pMD)
+{
+    STANDARD_VM_CONTRACT;
+
+    PrepareCodeConfig config(NativeCodeVersion(pMD), FALSE, FALSE);
+    COR_ILMETHOD_DECODER ilDecoderTemp;
+    COR_ILMETHOD_DECODER* pilHeader = GetAndVerifyILHeader(pMD, &config, &ilDecoderTemp);
+    bool isTier0 = false;
+    bool isInterpreterCode = false;
+    ULONG sizeOfCode = 0;
+
+    t_optimizeInterpreterCode = true;
+    PCODE pCode = UnsafeJitFunction(&config, pilHeader, &isTier0, &isInterpreterCode, &sizeOfCode);
+    t_optimizeInterpreterCode = false;
+
+    if (isInterpreterCode)
+    {
+        TADDR byteCodeAddr = InterpreterPrecode::FromEntryPoint(pCode)->GetData()->ByteCodeAddr;
+        InterpreterPrecode* pPublishedPrecode = InterpreterPrecode::FromEntryPoint(pMD->GetNativeCode());
+        pMD->SetInterpreterCode((InterpByteCodeStart*)byteCodeAddr);
+        VolatileStore(&pPublishedPrecode->GetData()->ByteCodeAddr, byteCodeAddr);
+    }
+}
+
+static void InterpreterOptimizerMain(LPVOID)
+{
+    CONTRACTL
+    {
+        THROWS;
+        GC_TRIGGERS;
+        MODE_COOPERATIVE;
+    }
+    CONTRACTL_END;
+
+    GCX_PREEMP();
+    while (true)
+    {
+        s_interpretedMethodsToOptimizeEvent.Wait(INFINITE, FALSE);
+        InterpretedMethodToOptimize* pList = InterlockedExchangeT(&s_pInterpretedMethodsToOptimize, (InterpretedMethodToOptimize*)NULL);
+        InterpretedMethodToOptimize* pOrdered = NULL;
+        while (pList != NULL)
+        {
+            InterpretedMethodToOptimize* pNext = pList->pNext;
+            pList->pNext = pOrdered;
+            pOrdered = pList;
+            pList = pNext;
+        }
+        while (pOrdered != NULL)
+        {
+            InterpretedMethodToOptimize* pNext = pOrdered->pNext;
+            EX_TRY
+            {
+                OptimizeInterpretedMethod(pOrdered->pMD);
+            }
+            EX_CATCH
+            {
+                t_optimizeInterpreterCode = false; // the method keeps the bytecode that it has
+            }
+            EX_END_CATCH
+            delete pOrdered;
+            pOrdered = pNext;
+        }
+    }
+}
+
+static DWORD WINAPI InterpreterOptimizerThread(LPVOID args)
+{
+    STANDARD_VM_CONTRACT;
+
+    Thread* thread = (Thread*)args;
+    if (thread->HasStarted())
+    {
+        ManagedThreadBase::KickOff(InterpreterOptimizerMain, nullptr);
+        GCX_PREEMP_NO_DTOR();
+        DestroyThread(thread);
+    }
+    return 0;
+}
+
+NOINLINE void QueueInterpretedMethodForOptimization(MethodDesc* pMD)
+{
+    CONTRACTL
+    {
+        THROWS;
+        GC_TRIGGERS;
+        MODE_COOPERATIVE;
+    }
+    CONTRACTL_END;
+
+    if (pMD->IsDynamicMethod() || pMD->GetLoaderAllocator()->IsCollectible())
+    {
+        return; // nothing keeps the method alive while it waits in the queue
+    }
+
+    GCX_PREEMP();
+    if (s_interpreterOptimizerState != 2)
+    {
+        if (InterlockedCompareExchange(&s_interpreterOptimizerState, 1, 0) == 0)
+        {
+            s_interpretedMethodsToOptimizeEvent.CreateAutoEvent(false);
+            Thread* newThread = SetupUnstartedThread();
+            newThread->SetBackground(true);
+            if (!newThread->CreateNewThread(0, InterpreterOptimizerThread, newThread, W(".NET Interp Opt")))
+            {
+                newThread->DecExternalCount(false);
+                ThrowOutOfMemory();
+            }
+            newThread->StartThread();
+            InterlockedExchange(&s_interpreterOptimizerState, 2);
+        }
+        while (s_interpreterOptimizerState != 2)
+        {
+            minipal_sleep(0);
+        }
+    }
+
+    InterpretedMethodToOptimize* pItem = new InterpretedMethodToOptimize();
+    pItem->pMD = pMD;
+    InterpretedMethodToOptimize* pHead;
+    do
+    {
+        pHead = s_pInterpretedMethodsToOptimize;
+        pItem->pNext = pHead;
+    }
+    while (InterlockedCompareExchangeT(&s_pInterpretedMethodsToOptimize, pItem, pHead) != pHead);
+    s_interpretedMethodsToOptimizeEvent.Set();
+}
+
+static FORCEINLINE void* ExecuteInterpretedMethodWithContext(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff, InterpThreadContext* threadContext)
 {
     // Argument registers are in the TransitionBlock
     // The stack arguments are right after the pTransitionBlock
-    InterpThreadContext *threadContext = GetInterpThreadContext();
     int8_t *sp = threadContext->pStackPointer;
 
     InterpByteCodeStart* pInterpreterCode = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
@@ -2077,12 +2221,12 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
             InterpMethodContextFrame interpMethodContextFrame = {0};
             InterpreterFrame interpreterFrame;
 
-            Frames(TransitionBlock* pTransitionBlock)
-            : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
+            Frames(TransitionBlock* pTransitionBlock, Thread* pThread)
+            : interpreterFrame(pTransitionBlock, &interpMethodContextFrame, pThread)
             {
             }
         }
-        frames(pTransitionBlock);
+        frames(pTransitionBlock, threadContext->pThread);
 
         frames.interpMethodContextFrame.startIp = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
         frames.interpMethodContextFrame.pStack = sp;
@@ -2112,7 +2256,7 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
         #error Unsupported architecture
 #endif
 
-        frames.interpreterFrame.Pop();
+        frames.interpreterFrame.Pop(threadContext->pThread);
 
         retVal = frames.interpMethodContextFrame.pRetVal;
     }
@@ -2126,6 +2270,18 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
 
     return retVal;
 }
+
+#ifdef INTERPRETER_ENTRY_PASSES_THREAD_CONTEXT
+extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff, InterpThreadContext* threadContext)
+{
+    return ExecuteInterpretedMethodWithContext(pTransitionBlock, byteCodeAddr, retBuff, threadContext);
+}
+#else
+extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff)
+{
+    return ExecuteInterpretedMethodWithContext(pTransitionBlock, byteCodeAddr, retBuff, GetInterpThreadContext());
+}
+#endif // INTERPRETER_ENTRY_PASSES_THREAD_CONTEXT
 
 void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSize, void* retBuff, PCODE callerIp)
 {
@@ -2153,7 +2309,7 @@ void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSi
     // be incorrect.
     block.m_StackPointer = 0;
 #endif
-    (void)ExecuteInterpretedMethod(&block, (TADDR)targetIp, retBuff);
+    (void)ExecuteInterpretedMethodWithContext(&block, (TADDR)targetIp, retBuff, GetInterpThreadContext());
 }
 
 #ifdef FEATURE_PORTABLE_ENTRYPOINTS
@@ -2250,7 +2406,7 @@ void ExecuteInterpretedMethodWithArgs_PortableEntryPoint_Complex(PCODE portableE
         memcpy(sp, args, argsSize);
     }
 
-    (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff);
+    (void)ExecuteInterpretedMethodWithContext(block, (TADDR)targetIp, retBuff, GetInterpThreadContext());
     return;
 }
 
@@ -2277,7 +2433,7 @@ void ExecuteInterpretedMethodWithArgs_PortableEntryPoint(PCODE portableEntrypoin
             memcpy(sp, args, argsSize);
         }
 
-        (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff);
+        (void)ExecuteInterpretedMethodWithContext(block, (TADDR)targetIp, retBuff, GetInterpThreadContext());
         return;
     }
 }

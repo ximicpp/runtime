@@ -48,6 +48,13 @@ struct InterpMethodContextFrame
 #endif // DACCESS_COMPILE
 };
 
+void QueueInterpretedMethodForOptimization(MethodDesc* pMD);
+
+// The assembly helpers that enter the interpreter also pass the InterpThreadContext to ExecuteInterpretedMethod
+#if defined(TARGET_ARM64) && defined(TARGET_UNIX) && !defined(FEATURE_PORTABLE_ENTRYPOINTS)
+#define INTERPRETER_ENTRY_PASSES_THREAD_CONTEXT
+#endif
+
 struct InterpThreadContext
 {
     PTR_INT8 pStackStart;
@@ -58,6 +65,9 @@ struct InterpThreadContext
     // stack pointer. It is needed when re-entering interp, to know from which address we can start using
     // stack, and also needed for the GC to be able to scan the stack.
     PTR_INT8 pStackPointer;
+
+    // The thread that owns this context, so that entering the interpreter needs no thread local lookups
+    PTR_Thread pThread;
 
     FrameDataAllocator frameDataAllocator;
 
@@ -94,7 +104,7 @@ struct InterpThreadContext
     }
 #endif // DEBUGGING_SUPPORTED
 
-    InterpThreadContext();
+    InterpThreadContext(Thread* pThread);
     ~InterpThreadContext();
 };
 

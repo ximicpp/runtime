@@ -1873,12 +1873,12 @@ extern "C" DWORD_PTR STDCALL CallInterpreterFuncletWorker(OBJECTREF throwable, v
         InterpMethodContextFrame interpMethodContextFrame = {0};
         InterpreterFrame interpreterFrame;
 
-        Frames(TransitionBlock* pTransitionBlock)
-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
+        Frames(TransitionBlock* pTransitionBlock, Thread* pThread)
+        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame, pThread)
         {
         }
     }
-    frames(pTransitionBlock);
+    frames(pTransitionBlock, pThread);
 
     // Use the InterpreterFrame address as a representation of the caller SP of the funclet
     // Note: this needs to match what the VirtualUnwindInterpreterCallFrame sets as the SP
