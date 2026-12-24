@@ -1,0 +1,446 @@
+diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
+index 0b34bdeaa91..f58fc275508 100644
+--- a/src/coreclr/inc/clrconfigvalues.h
++++ b/src/coreclr/inc/clrconfigvalues.h
+@@ -468,11 +468,13 @@ RETAIL_CONFIG_DWORD_INFO_EX(EXTERNAL_ProcessorCount, W("PROCESSOR_COUNT"), 0, "S
+ #define TC_BackgroundWorkerTimeoutMs (100)
+ #define TC_CallCountThreshold (2)
+ #define TC_CallCountingDelayMs (1)
++#define TC_DelayPeriodLimit (10)
+ #define TC_DelaySingleProcMultiplier (2)
+ #else // !_DEBUG
+ #define TC_BackgroundWorkerTimeoutMs (4000)
+ #define TC_CallCountThreshold (30)
+ #define TC_CallCountingDelayMs (100)
++#define TC_DelayPeriodLimit (10)
+ #define TC_DelaySingleProcMultiplier (10)
+ #endif // _DEBUG
+ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_TieredCompilation, W("TieredCompilation"), 1, "Enables tiered compilation")
+@@ -485,6 +487,7 @@ RETAIL_CONFIG_DWORD_INFO(UNSUPPORTED_TC_QuickJitForLoops, W("TC_QuickJitForLoops
+ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_TC_AggressiveTiering, W("TC_AggressiveTiering"), 0, "Transition through tiers aggressively.")
+ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_TC_CallCountThreshold, W("TC_CallCountThreshold"), TC_CallCountThreshold, "Number of times a method must be called in tier 0 after which it is promoted to the next tier.")
+ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_TC_CallCountingDelayMs, W("TC_CallCountingDelayMs"), TC_CallCountingDelayMs, "A perpetual delay in milliseconds that is applied to call counting in tier 0 and jitting at higher tiers, while there is startup-like activity.")
++RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_DelayPeriodLimit, W("TC_DelayPeriodLimit"), TC_DelayPeriodLimit, "Number of periods of TC_CallCountingDelayMs for which new tier 0 activity can hold back call counting and jitting at higher tiers before that work proceeds regardless. Zero for no limit.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_R2RFirstCallDelays, W("TC_R2RFirstCallDelays"), 1, "If enabled, the first call to a method using ReadyToRun code activates or extends the call counting delay, as for newly jitted tier 0 code.")
+ 
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_BackgroundWorkerTimeoutMs, W("TC_BackgroundWorkerTimeoutMs"), TC_BackgroundWorkerTimeoutMs, "How long in milliseconds the background worker thread may remain idle before exiting.")
+@@ -495,6 +498,7 @@ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_DeleteCallCountingStubsAfter, W("TC_DeleteC
+ #undef TC_BackgroundWorkerTimeoutMs
+ #undef TC_CallCountThreshold
+ #undef TC_CallCountingDelayMs
++#undef TC_DelayPeriodLimit
+ #undef TC_DelaySingleProcMultiplier
+ #undef TC_DeleteCallCountingStubsAfter
+ #endif // FEATURE_TIERED_COMPILATION
+diff --git a/src/coreclr/vm/eeconfig.cpp b/src/coreclr/vm/eeconfig.cpp
+index 3efca5dbbae..7ee19aeb1bd 100644
+--- a/src/coreclr/vm/eeconfig.cpp
++++ b/src/coreclr/vm/eeconfig.cpp
+@@ -197,6 +197,7 @@ HRESULT EEConfig::Init()
+     tieredCompilation_CallCountThreshold = 1;
+     tieredCompilation_BackgroundWorkerTimeoutMs = 0;
+     tieredCompilation_CallCountingDelayMs = 0;
++    tieredCompilation_DelayPeriodLimit = 0;
+     fTieredCompilation_R2RFirstCallDelays = true;
+     tieredCompilation_DeleteCallCountingStubsAfter = 0;
+ #endif
+@@ -714,6 +715,7 @@ HRESULT EEConfig::sync()
+ 
+         tieredCompilation_CallCountingDelayMs =
+             Configuration::GetKnobDWORDValue(W("System.Runtime.TieredCompilation.CallCountingDelayMs"), CLRConfig::EXTERNAL_TC_CallCountingDelayMs);
++        tieredCompilation_DelayPeriodLimit = CLRConfig::GetConfigValue(CLRConfig::INTERNAL_TC_DelayPeriodLimit);
+         fTieredCompilation_R2RFirstCallDelays = CLRConfig::GetConfigValue(CLRConfig::INTERNAL_TC_R2RFirstCallDelays) != 0;
+ 
+         bool hasSingleProcessor = GetCurrentProcessCpuCount() == 1;
+diff --git a/src/coreclr/vm/eeconfig.h b/src/coreclr/vm/eeconfig.h
+index 2f056096eb8..319710a9425 100644
+--- a/src/coreclr/vm/eeconfig.h
++++ b/src/coreclr/vm/eeconfig.h
+@@ -95,6 +95,7 @@ public:
+     bool          TieredCompilation_CallCounting()  const { LIMITED_METHOD_CONTRACT; return fTieredCompilation_CallCounting; }
+     UINT16        TieredCompilation_CallCountThreshold() const { LIMITED_METHOD_CONTRACT; return tieredCompilation_CallCountThreshold; }
+     DWORD         TieredCompilation_CallCountingDelayMs() const { LIMITED_METHOD_CONTRACT; return tieredCompilation_CallCountingDelayMs; }
++    DWORD         TieredCompilation_DelayPeriodLimit() const { LIMITED_METHOD_CONTRACT; return tieredCompilation_DelayPeriodLimit; }
+     bool          TieredCompilation_R2RFirstCallDelays() const { LIMITED_METHOD_CONTRACT; return fTieredCompilation_R2RFirstCallDelays; }
+     bool          TieredCompilation_UseCallCountingStubs() const { LIMITED_METHOD_CONTRACT; return fTieredCompilation_UseCallCountingStubs; }
+     DWORD         TieredCompilation_DeleteCallCountingStubsAfter() const { LIMITED_METHOD_CONTRACT; return tieredCompilation_DeleteCallCountingStubsAfter; }
+@@ -588,6 +589,7 @@ private: //----------------------------------------------------------------
+     UINT16 tieredCompilation_CallCountThreshold;
+     DWORD tieredCompilation_BackgroundWorkerTimeoutMs;
+     DWORD tieredCompilation_CallCountingDelayMs;
++    DWORD tieredCompilation_DelayPeriodLimit;
+     bool fTieredCompilation_R2RFirstCallDelays;
+     DWORD tieredCompilation_DeleteCallCountingStubsAfter;
+ #endif
+diff --git a/src/coreclr/vm/jitinterface.cpp b/src/coreclr/vm/jitinterface.cpp
+index 5303a6fcfd6..1fb7073c0c0 100644
+--- a/src/coreclr/vm/jitinterface.cpp
++++ b/src/coreclr/vm/jitinterface.cpp
+@@ -10998,7 +10998,7 @@ void CEECodeGenInfo::getHelperFtn(CorInfoHelpFunc    ftnNum,               /* IN
+             //
+             // JitEnableOptionalRelocs being false means we should avoid non-deterministic
+             // optimizations that can randomly change codegen.
+-            if (!GetAppDomain()->GetTieredCompilationManager()->IsTieringDelayActive()
++            if (!GetAppDomain()->GetTieredCompilationManager()->IsBackgroundWorkPaused()
+                 && g_pConfig->JitEnableOptionalRelocs())
+             {
+ #ifdef FEATURE_CODE_VERSIONING
+diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
+index 653acdbfa71..a09296b81e9 100644
+--- a/src/coreclr/vm/tieredcompilation.cpp
++++ b/src/coreclr/vm/tieredcompilation.cpp
+@@ -66,6 +66,8 @@ TieredCompilationManager::TieredCompilationManager() :
+     m_countOfMethodsToOptimize(0),
+     m_countOfNewMethodsCalledDuringDelay(0),
+     m_methodsPendingCountingForTier1(nullptr),
++    m_delayPeriodStartMs(0),
++    m_countOfDelayPeriods(0),
+     m_tier1CallCountingCandidateMethodRecentlyRecorded(false),
+     m_isPendingCallCountingCompletion(false),
+     m_recentlyRequestedCallCountingCompletion(false)
+@@ -116,6 +118,21 @@ bool TieredCompilationManager::IsTieringDelayActive()
+ #endif // FEATURE_TIERED_COMPILATION
+ }
+ 
++// While the tiering delay is active, background work is paused to give preference to startup-like activity. Methods may be
++// called for the first time at a low but steady rate for as long as the process runs, so the number of delay periods that can
++// hold back background work is limited. After that, the delay only batches the setup of call counting for new methods, until
++// the background work has caught up.
++bool TieredCompilationManager::IsBackgroundWorkPaused()
++{
++    LIMITED_METHOD_CONTRACT;
++#if defined(FEATURE_TIERED_COMPILATION)
++    DWORD delayPeriodLimit = g_pConfig->TieredCompilation_DelayPeriodLimit();
++    return IsTieringDelayActive() && (delayPeriodLimit == 0 || m_countOfDelayPeriods < delayPeriodLimit);
++#else
++    return false;
++#endif // FEATURE_TIERED_COMPILATION
++}
++
+ #if defined(FEATURE_TIERED_COMPILATION) && !defined(DACCESS_COMPILE)
+ 
+ void TieredCompilationManager::HandleCallCountingForFirstCall(MethodDesc* pMethodDesc)
+@@ -154,6 +171,16 @@ void TieredCompilationManager::HandleCallCountingForFirstCall(MethodDesc* pMetho
+         methodsPendingCountingHolder->Append(pMethodDesc);
+         ++m_countOfNewMethodsCalledDuringDelay;
+ 
++        // After some time without new methods being called and with no background work remaining, treat this as the start of new
++        // startup-like activity
++        UINT32 currentMs = (UINT32)minipal_lowres_ticks();
++        if (!HasBackgroundWork() &&
++            (currentMs - m_delayPeriodStartMs) / 2 >= g_pConfig->TieredCompilation_CallCountingDelayMs())
++        {
++            m_countOfDelayPeriods = 0;
++        }
++
++        m_delayPeriodStartMs = currentMs;
+         m_methodsPendingCountingForTier1 = methodsPendingCountingHolder.Detach();
+         _ASSERTE(!m_tier1CallCountingCandidateMethodRecentlyRecorded);
+         _ASSERTE(IsTieringDelayActive());
+@@ -208,14 +235,14 @@ bool TieredCompilationManager::TrySetCodeEntryPointAndRecordMethodForCallCountin
+     _ASSERTE(pMethodDesc->IsEligibleForTieredCompilation());
+     _ASSERTE(codeEntryPoint != (PCODE)NULL);
+ 
+-    if (!IsTieringDelayActive())
++    if (!IsBackgroundWorkPaused())
+     {
+         return false;
+     }
+ 
+     LockHolder tieredCompilationLockHolder;
+ 
+-    if (!IsTieringDelayActive())
++    if (!IsBackgroundWorkPaused())
+     {
+         return false;
+     }
+@@ -458,7 +485,6 @@ void TieredCompilationManager::BackgroundWorkerStart()
+     _ASSERTE(s_backgroundWorkAvailableEvent.IsValid());
+ 
+     DWORD timeoutMs = g_pConfig->TieredCompilation_BackgroundWorkerTimeoutMs();
+-    DWORD delayMs = g_pConfig->TieredCompilation_CallCountingDelayMs();
+ 
+     int processorCount = GetCurrentProcessCpuCount();
+     _ASSERTE(processorCount > 0);
+@@ -475,10 +501,18 @@ void TieredCompilationManager::BackgroundWorkerStart()
+ 
+         if (IsTieringDelayActive())
+         {
+-            do
++            // Wait for the delay period to elapse, unless there is background work that can proceed in the meantime
++            UINT32 remainingDelayMs = GetRemainingDelayMs();
++            if (remainingDelayMs != 0 && (IsBackgroundWorkPaused() || !HasBackgroundWork()))
++            {
++                minipal_sleep(remainingDelayMs);
++                continue;
++            }
++
++            if (remainingDelayMs == 0 && !TryDeactivateTieringDelay())
+             {
+-                minipal_sleep(delayMs);
+-            } while (!TryDeactivateTieringDelay());
++                continue;
++            }
+         }
+ 
+         // Don't want to perform background work as soon as it is scheduled if there is possibly more important work that could
+@@ -486,15 +520,15 @@ void TieredCompilationManager::BackgroundWorkerStart()
+         // CPU-limited environment may lead to rejitting a method as soon as it's promoted, effectively in the foreground.
+         minipal_sleep(0);
+ 
+-        if (IsTieringDelayActive())
++        if (IsBackgroundWorkPaused())
+         {
+             continue;
+         }
+ 
+-        if ((m_isPendingCallCountingCompletion || m_countOfMethodsToOptimize != 0) &&
++        if (HasBackgroundWork() &&
+             !DoBackgroundWork(&workDurationTicks, minWorkDurationTicks, maxWorkDurationTicks))
+         {
+-            // Background work was interrupted due to the tiering delay being activated
++            // Background work was interrupted due to the tiering delay
+             _ASSERTE(IsTieringDelayActive());
+             continue;
+         }
+@@ -502,7 +536,7 @@ void TieredCompilationManager::BackgroundWorkerStart()
+         {
+             LockHolder tieredCompilationLockHolder;
+ 
+-            if (IsTieringDelayActive() || m_isPendingCallCountingCompletion || m_countOfMethodsToOptimize != 0)
++            if (IsTieringDelayActive() || HasBackgroundWork())
+             {
+                 continue;
+             }
+@@ -536,6 +570,33 @@ void TieredCompilationManager::BackgroundWorkerStart()
+     }
+ }
+ 
++bool TieredCompilationManager::HasBackgroundWork()
++{
++    LIMITED_METHOD_CONTRACT;
++    return m_isPendingCallCountingCompletion || m_countOfMethodsToOptimize != 0;
++}
++
++bool TieredCompilationManager::ShouldInterruptBackgroundWork()
++{
++    WRAPPER_NO_CONTRACT;
++
++    // If the tiering delay is active but doesn't pause background work, the worker still has to end the delay in time
++    return IsTieringDelayActive() && (IsBackgroundWorkPaused() || GetRemainingDelayMs() == 0);
++}
++
++// Gets the remaining time of the current delay period. Only the background worker ends a delay period.
++UINT32 TieredCompilationManager::GetRemainingDelayMs()
++{
++    WRAPPER_NO_CONTRACT;
++    _ASSERTE(GetThread() == s_backgroundWorkerThread);
++    _ASSERTE(IsTieringDelayActive());
++
++    // The start time may be updated concurrently when a new delay begins. With an old value, the delay would just end early.
++    UINT32 delayMs = g_pConfig->TieredCompilation_CallCountingDelayMs();
++    UINT32 elapsedMs = (UINT32)minipal_lowres_ticks() - m_delayPeriodStartMs;
++    return elapsedMs < delayMs ? delayMs - elapsedMs : 0;
++}
++
+ bool TieredCompilationManager::TryDeactivateTieringDelay()
+ {
+     STANDARD_VM_CONTRACT;
+@@ -550,10 +611,19 @@ bool TieredCompilationManager::TryDeactivateTieringDelay()
+         LockHolder tieredCompilationLockHolder;
+         _ASSERTE(IsTieringDelayActive());
+ 
++        if (IsBackgroundWorkPaused())
++        {
++            ++m_countOfDelayPeriods;
++        }
++
+         if (m_tier1CallCountingCandidateMethodRecentlyRecorded)
+         {
+             m_tier1CallCountingCandidateMethodRecentlyRecorded = false;
+-            return false;
++            if (IsBackgroundWorkPaused())
++            {
++                m_delayPeriodStartMs = (UINT32)minipal_lowres_ticks();
++                return false;
++            }
+         }
+ 
+         // Exchange information into locals inside the lock
+@@ -694,7 +764,7 @@ bool TieredCompilationManager::DoBackgroundWork(
+         {
+             LockHolder tieredCompilationLockHolder;
+ 
+-            if (IsTieringDelayActive())
++            if (ShouldInterruptBackgroundWork())
+             {
+                 break;
+             }
+@@ -817,7 +887,7 @@ bool TieredCompilationManager::DoBackgroundWork(
+             workDurationTicks = maxWorkDurationTicks;
+         }
+ 
+-        if (IsTieringDelayActive())
++        if (ShouldInterruptBackgroundWork())
+         {
+             sendStopEvent = false;
+             break;
+@@ -835,7 +905,7 @@ bool TieredCompilationManager::DoBackgroundWork(
+ 
+         jittedMethodCount = 0;
+         startTicks = previousTicks = currentTicks;
+-    } while (!IsTieringDelayActive());
++    } while (!ShouldInterruptBackgroundWork());
+ 
+     if (ETW::CompilationLog::TieredCompilation::Runtime::IsEnabled() && sendStopEvent)
+     {
+diff --git a/src/coreclr/vm/tieredcompilation.h b/src/coreclr/vm/tieredcompilation.h
+index 6dfdbc80eee..fc297149fae 100644
+--- a/src/coreclr/vm/tieredcompilation.h
++++ b/src/coreclr/vm/tieredcompilation.h
+@@ -34,6 +34,7 @@ public:
+     static NativeCodeVersion::OptimizationTier GetInitialOptimizationTier(PTR_MethodDesc pMethodDesc);
+ 
+     bool IsTieringDelayActive();
++    bool IsBackgroundWorkPaused();
+ 
+ #ifdef FEATURE_TIERED_COMPILATION
+ 
+@@ -61,6 +62,9 @@ private:
+     void BackgroundWorkerStart();
+ 
+ private:
++    bool HasBackgroundWork();
++    bool ShouldInterruptBackgroundWork();
++    UINT32 GetRemainingDelayMs();
+     bool TryDeactivateTieringDelay();
+ 
+ public:
+@@ -129,6 +133,8 @@ private:
+     UINT32 m_countOfMethodsToOptimize;
+     UINT32 m_countOfNewMethodsCalledDuringDelay;
+     SArray<MethodDesc*>* m_methodsPendingCountingForTier1;
++    UINT32 m_delayPeriodStartMs;
++    UINT32 m_countOfDelayPeriods; // that have paused background work since the start of the current activity
+     bool m_tier1CallCountingCandidateMethodRecentlyRecorded;
+     bool m_isPendingCallCountingCompletion;
+     bool m_recentlyRequestedCallCountingCompletion;
+diff --git a/src/tests/baseservices/TieredCompilation/SteadyNewMethods.cs b/src/tests/baseservices/TieredCompilation/SteadyNewMethods.cs
+new file mode 100644
+index 00000000000..c8d08b8e1da
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/SteadyNewMethods.cs
+@@ -0,0 +1,87 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Tests that methods are promoted to tier 1 while other methods keep being called for the first time, at a rate that is low but
++// high enough for a new method to be called in every period of the tiering delay.
++
++using System;
++using System.Diagnostics.Tracing;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using System.Threading;
++
++using Xunit;
++
++public static class SteadyNewMethods
++{
++    [Fact]
++    public static void HotMethodIsPromoted()
++    {
++        using var listener = new HotMethodListener();
++        MethodInfo newMethod = typeof(SteadyNewMethods).GetMethod(nameof(NewMethod), BindingFlags.NonPublic | BindingFlags.Static);
++        Type[] types =
++        {
++            typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(int), typeof(uint), typeof(long), typeof(ulong),
++            typeof(float), typeof(double), typeof(char), typeof(bool), typeof(decimal), typeof(Guid), typeof(DateTime), typeof(TimeSpan)
++        };
++
++        int sum = 0, expectedSum = 0;
++        for (int i = 0; !listener.ReachedTier1.IsSet; i++)
++        {
++            // Promotion is expected after about one to two seconds. The number of new methods is enough for at least 40 seconds.
++            Assert.True(
++                i < types.Length * types.Length * types.Length,
++                "The hot method was not promoted to tier 1 while new methods were being called");
++
++            // Separate code is generated for each instantiation over value types
++            Type[] arguments = { types[i % types.Length], types[i / types.Length % types.Length], types[i / types.Length / types.Length] };
++            newMethod.MakeGenericMethod(arguments).CreateDelegate<Action>()();
++
++            for (int j = 0; j < 100; j++)
++            {
++                sum += HotMethod(j);
++                expectedSum += j ^ 0x55;
++            }
++
++            Thread.Sleep(10);
++        }
++
++        Assert.Equal(expectedSum, sum);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int HotMethod(int x) => x ^ 0x55;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void NewMethod<T, U, V>()
++    {
++    }
++
++    private sealed class HotMethodListener : EventListener
++    {
++        private const EventKeywords JitKeyword = (EventKeywords)0x10;
++        private const uint OptimizedTier1 = 4;
++
++        public readonly ManualResetEventSlim ReachedTier1 = new ManualResetEventSlim();
++
++        protected override void OnEventSourceCreated(EventSource source)
++        {
++            if (source.Name == "Microsoft-Windows-DotNETRuntime")
++                EnableEvents(source, EventLevel.Verbose, JitKeyword);
++        }
++
++        protected override void OnEventWritten(EventWrittenEventArgs data)
++        {
++            // The event source may be enabled before the fields of this class are initialized
++            if (data.EventName?.StartsWith("MethodLoadVerbose") != true || ReachedTier1 is null)
++                return;
++
++            uint flags = (uint)data.Payload[data.PayloadNames.IndexOf("MethodFlags")];
++            if ((string)data.Payload[data.PayloadNames.IndexOf("MethodName")] == nameof(HotMethod) &&
++                ((flags >> 7) & 7) == OptimizedTier1)
++            {
++                ReachedTier1.Set();
++            }
++        }
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/SteadyNewMethods.csproj b/src/tests/baseservices/TieredCompilation/SteadyNewMethods.csproj
+new file mode 100644
+index 00000000000..04ae1c2608f
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/SteadyNewMethods.csproj
+@@ -0,0 +1,20 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>true</Optimize>
++    <!-- Tiered compilation is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Needs the JIT and threads -->
++    <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_TieredCompilation" Value="1" />
++    <!-- 100 ms and 30 calls (in hex), the defaults of release builds. Checked builds use a delay that is too short for this test. -->
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_CallCountingDelayMs" Value="64" />
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_CallCountThreshold" Value="1E" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="SteadyNewMethods.cs" />
++  </ItemGroup>
++</Project>

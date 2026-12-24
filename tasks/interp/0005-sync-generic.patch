@@ -1,0 +1,132 @@
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index 616dbdee3..486c0c30f 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -2550,12 +2550,18 @@ void InterpCompiler::CreateILVars()
+         if (hasThisPointerShadowCopyAsParamIndex)
+         {
+             assert(interpType == InterpTypeO);
+-            assert(!hasParamArg); // We don't support both a param arg and a this pointer shadow copy
+-            m_paramArgIndex = m_numILVars; // The param arg is stored after the IL locals in the m_pVars array
+-            INTERP_DUMP("Set m_paramArgIndex to %d for hasThisPointerShadowCopyAsParamIndex\n", m_paramArgIndex);
++            // The incoming this pointer is stored after the IL locals and the param arg in the m_pVars array. A method has
++            // both of them when it is a synchronized instance method with a generic method argument.
++            m_shadowThisVar = m_numILVars + hasParamArg;
++            if (!hasParamArg)
++            {
++                // The this pointer is the generic context, if the method has one
++                m_paramArgIndex = m_shadowThisVar;
++                INTERP_DUMP("Set m_paramArgIndex to %d for hasThisPointerShadowCopyAsParamIndex\n", m_paramArgIndex);
++            }
+         }
+ 
+-        int thisVar = hasThisPointerShadowCopyAsParamIndex ? m_paramArgIndex : 0;
++        int thisVar = hasThisPointerShadowCopyAsParamIndex ? m_shadowThisVar : 0;
+         CreateNextLocalVar(thisVar, argClass, interpType, &offset);
+         INTERP_DUMP("alloc this var(var %d) to offset %d\n", thisVar, m_pVars[thisVar].offset);
+         argIndexOffset++;
+@@ -2570,7 +2576,7 @@ void InterpCompiler::CreateILVars()
+ 
+     if (hasContinuationArg)
+     {
+-        m_continuationArgIndex = (hasParamArg || hasThisPointerShadowCopyAsParamIndex) ? m_numILVars + 1 : m_numILVars;
++        m_continuationArgIndex = m_numILVars + hasParamArg + hasThisPointerShadowCopyAsParamIndex;
+         CreateNextLocalVar(m_continuationArgIndex, NULL, InterpTypeO, &offset);
+         INTERP_DUMP("alloc continuation var(var %d) to offset %d\n", m_continuationArgIndex, m_pVars[m_continuationArgIndex].offset);
+     }
+@@ -2629,7 +2635,7 @@ void InterpCompiler::CreateILVars()
+         // This is the allocation of memory space for the shadow copy of the this pointer, operations like starg 0, and ldarga 0 will operate on this copy
+         CORINFO_CLASS_HANDLE argClass = m_compHnd->getMethodClass(m_methodInfo->ftn);
+         CreateNextLocalVar(0, argClass, InterpTypeO, &offset);
+-        m_shadowThisVar = index;
++        assert(index == m_shadowThisVar);
+         INTERP_DUMP("alloc shadow this var (var %d) to offset %d\n", m_shadowThisVar, m_pVars[0].offset);
+         index++; // We need to account for the shadow copy in the variable index
+     }
+@@ -12098,9 +12104,9 @@ retry_emit:
+         // value of the this pointer during the execution of the method. We do that by operating on a
+         // local copy of the this pointer instead of the original this pointer for most operations.
+ 
+-        // When this mitigation is enabled, the param arg is the actual input this pointer,
++        // When this mitigation is enabled, m_shadowThisVar is the actual input this pointer,
+         // and the arg 0 is the local copy of the this pointer.
+-        pMovInst->SetSVar(getParamArgIndex());
++        pMovInst->SetSVar(m_shadowThisVar);
+         pMovInst->SetDVar(0);
+         pMovInst->ilOffset = pFirstIns->ilOffset; // Match the IL offset of the first real instruction
+     }
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 138aed570..51bca15ee 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -2286,11 +2286,70 @@ public static bool TestPreciseInitCctors()
+         return true;
+     }
+ 
++    class SynchronizedGenericMethod
++    {
++        private int _value = 42;
++
++        [MethodImpl(MethodImplOptions.Synchronized)]
++        public string Test<T>(T value, int x)
++        {
++            GC.Collect();
++            if (!Monitor.IsEntered(this))
++                return "not synchronized";
++            return typeof(T).Name + ":" + value + ":" + (_value + x);
++        }
++
++        [MethodImpl(MethodImplOptions.Synchronized)]
++        public string TestFilter<T>(T value)
++        {
++            try
++            {
++                throw new Exception();
++            }
++            catch (Exception) when (typeof(T) == typeof(string) && _value == 42)
++            {
++                return typeof(T).Name + ":" + value + ":" + _value;
++            }
++        }
++
++        [MethodImpl(MethodImplOptions.Synchronized)]
++        public void Throw<T>(T value) => throw new Exception(typeof(T).Name);
++    }
++
++    // The method needs both the this pointer for the monitor and the generic method argument
++    public static bool TestSharedGenerics_SynchronizedMethod()
++    {
++        var obj = new SynchronizedGenericMethod();
++        if (obj.Test("a", 1) != "String:a:43")
++            return false;
++        if (obj.Test(new Version(1, 2), 2) != "Version:1.2:44")
++            return false;
++        if (obj.Test(3, 3) != "Int32:3:45")
++            return false;
++        if (obj.TestFilter("b") != "String:b:42")
++            return false;
++
++        try
++        {
++            obj.Throw("c");
++            return false;
++        }
++        catch (Exception e) when (e.Message == "String")
++        {
++        }
++
++        return !Monitor.IsEntered(obj);
++    }
++
+     public static bool TestSharedGenerics()
+     {
+         if (!TestSharedGenerics_CallsTo())
+             return false;
+ 
++        Console.WriteLine("Test synchronized generic instance methods");
++        if (!TestSharedGenerics_SynchronizedMethod())
++            return false;
++
+         Console.WriteLine("Test calls to shared generics from generic code (unshared generics)");
+         if (!TestGenerics_CallsFrom<int>())
+             return false;

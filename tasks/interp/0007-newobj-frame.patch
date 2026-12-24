@@ -1,0 +1,218 @@
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index 486c0c30f..38b3be107 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -2223,6 +2223,7 @@ InterpCompiler::InterpCompiler(COMP_HANDLE compHnd,
+     : m_arenaAllocator(arenaAllocator)
+     , m_methodDataBuilder()
+     , m_stackmapsByClass(getAllocator(IMK_StackMapHash))
++    , m_newObjVarsByClass(getAllocator(IMK_Var))
+     , m_pRetryData(pRetryData)
+     , m_pInitLocalsIns(nullptr)
+     , m_hiddenArgumentVar(-1)
+@@ -5523,7 +5524,9 @@ void InterpCompiler::EmitCall(CORINFO_RESOLVED_TOKEN* pConstrainedToken, bool re
+             vtsize = m_compHnd->getClassSize(resolvedCallToken.hClass);
+             if (ctorType == InterpTypeVT)
+             {
+-                PushTypeVT(resolvedCallToken.hClass, vtsize);
++                EnsureStack(1);
++                new (m_pStackPointer) StackInfo(StackTypeVT, resolvedCallToken.hClass, GetNewObjValueTypeVar(resolvedCallToken.hClass, vtsize));
++                m_pStackPointer++;
+             }
+             else
+             {
+@@ -5551,9 +5554,6 @@ void InterpCompiler::EmitCall(CORINFO_RESOLVED_TOKEN* pConstrainedToken, bool re
+         if (ctorType == InterpTypeVT)
+         {
+             resultIsNewObjToVTWithCopy = true;
+-            AllocGlobalVarOffset(newObjDVar);
+-            m_pVars[newObjDVar].global = true;
+-            INTERP_DUMP("alloc global var %d to offset %d of size %d\n", newObjDVar, m_pVars[newObjDVar].offset, m_pVars[newObjDVar].size);
+         }
+ 
+         callArgs[newObjThisArgLocation] = newObjThisVar;
+diff --git a/src/coreclr/interpreter/compiler.h b/src/coreclr/interpreter/compiler.h
+index e5112a872..028232b45 100644
+--- a/src/coreclr/interpreter/compiler.h
++++ b/src/coreclr/interpreter/compiler.h
+@@ -677,6 +677,8 @@ private:
+     dn_simdhash_ptr_ptr_holder m_stackmapsByClass;
+     InterpreterStackMap* GetInterpreterStackMap(CORINFO_CLASS_HANDLE classHandle);
+ 
++    dn_simdhash_ptr_ptr_holder m_newObjVarsByClass; // The var used by newobj, for each value type
++
+     static int32_t InterpGetMovForType(InterpType interpType, bool signExtend);
+ 
+     InterpreterRetryData *m_pRetryData;
+@@ -1059,6 +1061,7 @@ private:
+     TSList<InterpInst*> *m_pDeferredCalls;
+ 
+     int32_t AllocGlobalVarOffset(int var);
++    int32_t GetNewObjValueTypeVar(CORINFO_CLASS_HANDLE clsHnd, int32_t size);
+     void    SetVarLiveRange(int32_t var, InterpInst* ins);
+     void    SetVarLiveRangeCB(int32_t *pVar, void *pData);
+     void    InitializeGlobalVar(int32_t var, int bbIndex);
+diff --git a/src/coreclr/interpreter/compileropt.cpp b/src/coreclr/interpreter/compileropt.cpp
+index 480b783a9..7dd45d288 100644
+--- a/src/coreclr/interpreter/compileropt.cpp
++++ b/src/coreclr/interpreter/compileropt.cpp
+@@ -42,6 +42,25 @@ int32_t InterpCompiler::AllocGlobalVarOffset(int var)
+     return AllocVarOffset(var, &m_totalVarsStackSize);
+ }
+ 
++// Get the var for the instance that newobj of a value type passes to the constructor. The address of the var
++// is visible to the constructor, so it needs a dedicated slot. The var is used only from the call of the constructor
++// until the instance is copied to the IL stack right after the call. These ranges never overlap in a frame, so all
++// newobj instructions for the same type share one var.
++int32_t InterpCompiler::GetNewObjValueTypeVar(CORINFO_CLASS_HANDLE clsHnd, int32_t size)
++{
++    void *value;
++    if (dn_simdhash_ptr_ptr_try_get_value(m_newObjVarsByClass.GetValue(), clsHnd, &value))
++        return (int32_t)(size_t)value;
++
++    int32_t var = CreateVarExplicit(InterpTypeVT, clsHnd, size);
++    AllocGlobalVarOffset(var);
++    m_pVars[var].global = true;
++    INTERP_DUMP("alloc global var %d to offset %d of size %d\n", var, m_pVars[var].offset, m_pVars[var].size);
++
++    checkAddedNew(dn_simdhash_ptr_ptr_try_add(m_newObjVarsByClass.GetValue(), clsHnd, (void*)(size_t)var));
++    return var;
++}
++
+ // For a var that is local to the current bblock that we process, as we iterate
+ // over instructions we mark the first and last intruction using it.
+ void InterpCompiler::SetVarLiveRange(int32_t var, InterpInst* ins)
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index b7b9c54bd..b84843a04 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -1005,6 +1005,10 @@ public static void RunInterpreterTests()
+         if (!TestMemoryMarshal_GetArrayDataReference())
+             Environment.FailFast(null);
+ 
++        Console.WriteLine("TestNewObjValueType");
++        if (!TestNewObjValueType())
++            Environment.FailFast(null);
++
+         Console.WriteLine("Empty string length: {0}", string.Empty.Length);
+ 
+         Console.WriteLine("BitConverter.IsLittleEndian: {0}", BitConverter.IsLittleEndian);
+@@ -1902,6 +1906,118 @@ public static bool TestStructRefFields()
+         return true;
+     }
+ 
++    [InlineArray(16 * 1024)]
++    struct NewObjBlock
++    {
++        int _element;
++    }
++
++    struct NewObjLargeStruct
++    {
++        public NewObjBlock Data;
++
++        public NewObjLargeStruct(int x)
++        {
++            Data[0] = x;
++        }
++    }
++
++    struct NewObjStruct
++    {
++        public object Ref;
++        public int Value;
++
++        public NewObjStruct(int value, bool shouldThrow = false)
++        {
++            Value = value;
++            if (shouldThrow)
++                throw new Exception();
++            Ref = value;
++        }
++
++        public NewObjStruct(NewObjStruct a, NewObjStruct b)
++        {
++            Ref = (int)a.Ref + (int)b.Ref;
++            Value = a.Value + b.Value;
++        }
++    }
++
++    static int NewObjSum(NewObjStruct a, NewObjStruct b, NewObjStruct c)
++    {
++        GC.Collect();
++        if ((int)a.Ref != a.Value || (int)b.Ref != b.Value || (int)c.Ref != c.Value)
++            return -1;
++        return a.Value * 100 + b.Value * 10 + c.Value;
++    }
++
++    static int NewObjGet(NewObjLargeStruct s) => s.Data[0];
++
++    // The frame must not grow by the size of the type for each newobj, 20 of them don't fit on the interpreter stack
++    static int NewObjLargeStructs(int x)
++    {
++        int s = 0;
++        s += NewObjGet(new NewObjLargeStruct(x));
++        s += NewObjGet(new NewObjLargeStruct(x + 1));
++        s += NewObjGet(new NewObjLargeStruct(x + 2));
++        s += NewObjGet(new NewObjLargeStruct(x + 3));
++        s += NewObjGet(new NewObjLargeStruct(x + 4));
++        s += NewObjGet(new NewObjLargeStruct(x + 5));
++        s += NewObjGet(new NewObjLargeStruct(x + 6));
++        s += NewObjGet(new NewObjLargeStruct(x + 7));
++        s += NewObjGet(new NewObjLargeStruct(x + 8));
++        s += NewObjGet(new NewObjLargeStruct(x + 9));
++        s += NewObjGet(new NewObjLargeStruct(x + 10));
++        s += NewObjGet(new NewObjLargeStruct(x + 11));
++        s += NewObjGet(new NewObjLargeStruct(x + 12));
++        s += NewObjGet(new NewObjLargeStruct(x + 13));
++        s += NewObjGet(new NewObjLargeStruct(x + 14));
++        s += NewObjGet(new NewObjLargeStruct(x + 15));
++        s += NewObjGet(new NewObjLargeStruct(x + 16));
++        s += NewObjGet(new NewObjLargeStruct(x + 17));
++        s += NewObjGet(new NewObjLargeStruct(x + 18));
++        s += NewObjGet(new NewObjLargeStruct(x + 19));
++        return s;
++    }
++
++    public static bool TestNewObjValueType()
++    {
++        // The stack size is for compiled code, its frame can be too large for the main thread on some platforms.
++        // The size of the interpreter stack is fixed.
++        if (PlatformDetection.IsMultithreadingSupported)
++        {
++            int result = 0;
++            Thread thread = new Thread(() => result = NewObjLargeStructs(0), 16 * 1024 * 1024);
++            thread.Start();
++            thread.Join();
++            if (result != 190)
++                return false;
++        }
++        else if (!PlatformDetection.IsReadyToRunCompiled && NewObjLargeStructs(0) != 190)
++        {
++            return false;
++        }
++
++        // Multiple instances of the same type are live at the same time
++        if (NewObjSum(new NewObjStruct(1), new NewObjStruct(2), new NewObjStruct(3)) != 123)
++            return false;
++        if (NewObjSum(new NewObjStruct(new NewObjStruct(1), new NewObjStruct(2)),
++                      new NewObjStruct(4),
++                      new NewObjStruct(new NewObjStruct(new NewObjStruct(1), new NewObjStruct(1)), new NewObjStruct(3))) != 345)
++            return false;
++
++        // The constructor throws while other instances are live
++        NewObjStruct s = new NewObjStruct(6);
++        try
++        {
++            s = new NewObjStruct(7, shouldThrow: true);
++            return false;
++        }
++        catch (Exception) when (NewObjSum(new NewObjStruct(1), s, new NewObjStruct(3)) == 163)
++        {
++            return NewObjSum(new NewObjStruct(4), s, new NewObjStruct(5)) == 465;
++        }
++    }
++
+     [ThreadStatic]
+     public static MyObj threadStaticObj;
+     [ThreadStatic]

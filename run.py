@@ -40,7 +40,9 @@ def check(phase):
     verify = kit / "tasks" / task / "verify.py"
     command = [sys.executable, "-u", str(verify), "--repo", str(repo), "--phase", phase, "--out", str(results),
                "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout)]
-    process = subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    # The scripts of the crossgen tests start R2RDump with this .NET, the one of the machine is too old
+    dotnet = str(repo / ".dotnet/dotnet.exe")
+    process = subprocess.Popen(command, cwd=repo, env={**os.environ, "__TestDotNetCmd": dotnet}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     lines = []
     for line in process.stdout:
         print(line, end="", flush=True)

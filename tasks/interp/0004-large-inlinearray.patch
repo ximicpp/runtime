@@ -1,0 +1,90 @@
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index 6110ccd24..616dbdee3 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -3583,17 +3583,6 @@ static int32_t GetRetForType(InterpType interpType)
+     }
+ }
+ 
+-static bool DoesValueTypeContainGCRefs(COMP_HANDLE compHnd, CORINFO_CLASS_HANDLE clsHnd)
+-{
+-    unsigned size = compHnd->getClassSize(clsHnd);
+-    // getClassGClayout assumes it's given a buffer of exactly this size
+-    unsigned maxGcPtrs = (size + sizeof(void *) - 1) / sizeof(void *);
+-    BYTE *gcLayout = (BYTE *)alloca(maxGcPtrs + 1);
+-    uint32_t numGCRefs = compHnd->getClassGClayout(clsHnd, gcLayout);
+-
+-    return numGCRefs > 0;
+-}
+-
+ void InterpCompiler::ConvertFloatingPointStackEntryToStackType(StackInfo* entry, StackType type)
+ {
+     if (entry->GetStackType() != type)
+@@ -4195,7 +4184,7 @@ bool InterpCompiler::EmitNamedIntrinsicCall(NamedIntrinsic ni, bool nonVirtualCa
+ 
+             if (isValueType)
+             {
+-                hasGCRefs = DoesValueTypeContainGCRefs(m_compHnd, clsHnd);
++                hasGCRefs = GetInterpreterStackMap(clsHnd)->m_slotCount > 0;
+             }
+ 
+             int32_t result = (!isValueType || hasGCRefs) ? 1 : 0;
+diff --git a/src/coreclr/interpreter/stackmap.cpp b/src/coreclr/interpreter/stackmap.cpp
+index 14a588360..c7d4a4791 100644
+--- a/src/coreclr/interpreter/stackmap.cpp
++++ b/src/coreclr/interpreter/stackmap.cpp
+@@ -25,13 +25,19 @@ dn_simdhash_assert_fail (const char* file, int line, const char* condition) {
+ 
+ void InterpreterStackMap::PopulateStackMap(COMP_HANDLE jitInfo, CORINFO_CLASS_HANDLE classHandle, InterpAllocator allocator)
+ {
++    // Most value types contain no GC pointers. Don't get the layout for them, its size is proportional
++    // to the size of the type. CORINFO_FLG_CONTAINS_GC_PTR doesn't cover the byrefs in byref-like types.
++    if ((jitInfo->getClassAttribs(classHandle) & (CORINFO_FLG_CONTAINS_GC_PTR | CORINFO_FLG_BYREF_LIKE)) == 0)
++        return;
++
+     unsigned size = jitInfo->getClassSize(classHandle);
+     // getClassGClayout assumes it's given a buffer of exactly this size
+     unsigned maxGcPtrs = (size + sizeof(void *) - 1) / sizeof(void *);
+     if (maxGcPtrs < 1)
+         return;
+ 
+-    uint8_t *gcPtrs = (uint8_t *)alloca(maxGcPtrs);
++    // The type can be larger than the native stack, so the buffer can't be allocated there
++    uint8_t *gcPtrs = allocator.allocate<uint8_t>(maxGcPtrs);
+     unsigned numGcPtrs = jitInfo->getClassGClayout(classHandle, gcPtrs);
+ 
+     if (numGcPtrs == 0)
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 44f2db276..138aed570 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -3147,9 +3147,29 @@ public static bool TestRuntimeHelpers_IsReferenceOrContainsReferences()
+             return false;
+         if (!RuntimeHelpers.IsReferenceOrContainsReferences<int[]>())
+             return false;
++        if (!RuntimeHelpers.IsReferenceOrContainsReferences<Span<int>>())
++            return false;
++
++        // The GC layout of these types doesn't fit on the native stack
++        if (RuntimeHelpers.IsReferenceOrContainsReferences<LargeInlineArray>())
++            return false;
++        if (!RuntimeHelpers.IsReferenceOrContainsReferences<LargeStructWithRef>())
++            return false;
+         return true;
+     }
+ 
++    [InlineArray(64 * 1024 * 1024)]
++    struct LargeInlineArray
++    {
++        byte _element;
++    }
++
++    struct LargeStructWithRef
++    {
++        object _ref;
++        LargeInlineArray _data;
++    }
++
+     public static bool TestMemoryMarshal_GetArrayDataReference()
+     {
+         int[] arr = new int[1];

@@ -1,0 +1,78 @@
+diff --git a/src/coreclr/vm/eetwain.cpp b/src/coreclr/vm/eetwain.cpp
+index efc20b398..f9c5f8374 100644
+--- a/src/coreclr/vm/eetwain.cpp
++++ b/src/coreclr/vm/eetwain.cpp
+@@ -2332,13 +2332,9 @@ bool InterpreterCodeManager::EnumGcRefs(PREGDISPLAY     pContext,
+             methodName, curOffs));
+     }
+ 
+-    if (pCodeInfo->GetJitManager()->IsFilterFunclet(pCodeInfo))
+-    {
+-        // Filters are the only funclet that run during the 1st pass, and must have
+-        // both the leaf and the parent frame reported.  In order to avoid double
+-        // reporting of the untracked variables, do not report them for the filter.
+-        flags |= NoReportUntracked;
+-    }
++    // Unlike the filters in compiled code, the interpreter runs a filter funclet in its own data stack frame and not in
++    // the frame of its parent. The untracked slots of that frame are not reported by the parent, so they need to be
++    // reported here. The slots that the filter doesn't use are zero, see InterpExecMethod.
+ 
+     bool reportScratchSlots;
+ 
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 51bca15ee..b7b9c54bd 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -1058,6 +1058,7 @@ public static void TestExceptionHandling()
+         TestFinallyWithInnerTryBeforeCatch();
+         TestFuncletAccessToLocals();
+         TestFinallyRefLocal();
++        TestFilterGCReporting(true);
+     }
+ 
+     public static void TestFuncletAccessToLocals()
+@@ -1104,6 +1105,44 @@ public static void TestFuncletAccessToLocals()
+         }
+     }
+ 
++    static WeakReference s_filterObject;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static object CreateFilterObject()
++    {
++        object obj = new object();
++        s_filterObject = new WeakReference(obj);
++        return obj;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static int CollectInFilter()
++    {
++        GC.Collect();
++        return 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static bool IsFilterObjectAlive(object obj, int x)
++    {
++        bool isAlive = s_filterObject.IsAlive;
++        GC.KeepAlive(obj);
++        return isAlive;
++    }
++
++    // The conditional expression is stored in a variable that is live in multiple basic blocks of the filter.
++    // The object must be kept alive while the filter runs.
++    public static void TestFilterGCReporting(bool flag)
++    {
++        try
++        {
++            throw new Exception();
++        }
++        catch (Exception) when (IsFilterObjectAlive(flag ? CreateFilterObject() : null, CollectInFilter()))
++        {
++        }
++    }
++
+     public static bool TestFilter(ref TestStruct2 s)
+     {
+         return s.a == 1;

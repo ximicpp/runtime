@@ -1,0 +1,24 @@
+diff --git a/src/coreclr/vm/debugdebugger.cpp b/src/coreclr/vm/debugdebugger.cpp
+index 2163940f8..276ac06ff 100644
+--- a/src/coreclr/vm/debugdebugger.cpp
++++ b/src/coreclr/vm/debugdebugger.cpp
+@@ -1297,7 +1297,7 @@ bool CheckNativeToILCacheCore(void* ip, bool fAdjustOffset, uint32_t* pILOffset)
+         if (VolatileLoadWithoutBarrier(&cacheTable[index].ip) == ip)
+         {
+             // Cache hit
+-            uint32_t dwILOffset = VolatileLoad(&cacheTable[index].ilOffset); // It is IMPORTANT that this load have a barrier after it, so that the version check in the containing funciton is safe.
++            uint32_t dwILOffset = VolatileLoadWithoutBarrier(&cacheTable[index].ilOffset);
+             if (fAdjustOffset != ((dwILOffset & s_stackWalkCacheAdjustOffsetFlag) == s_stackWalkCacheAdjustOffsetFlag))
+             {
+                 continue; // The cache entry did not match on the adjust offset flag, so move to the next entry.
+@@ -1326,7 +1326,9 @@ bool CheckNativeToILCache(void* ip, bool fAdjustOffset, uint32_t* pILOffset)
+ 
+     if (CheckNativeToILCacheCore(ip, fAdjustOffset, pILOffset))
+     {
+-        // When looking in the cache, the last load from the cache is a VolatileLoad, which allows a load here to check the version in the cache
++        // Make sure that the version is loaded after both the IP and the IL offset of the entry. An acquire load of
++        // the IL offset is not enough, because it doesn't order the load of the IP that precedes it.
++        VolatileLoadBarrier();
+         LONG versionEnd = VolatileLoadWithoutBarrier(&s_stackWalkNativeToILCacheVersion);
+         if (versionEnd == versionStart)
+         {

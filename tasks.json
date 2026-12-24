@@ -15,6 +15,11 @@
     "before": "RESULT: OSR methods are compiled in the foreground, all 52 checks as expected",
     "after": "RESULT: all 202 checks as expected"
   },
+  "osr-on-tiering": {
+    "tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}],
+    "before": "RESULT: both problems are reproduced, all 53 checks as expected",
+    "after": "RESULT: all 206 checks as expected"
+  },
   "interp": {
     "tests": [
       {"dirs": ["JIT/interpreter"]},

@@ -1,0 +1,530 @@
+diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
+index 0b34bdeaa..8f157ab65 100644
+--- a/src/coreclr/inc/clrconfigvalues.h
++++ b/src/coreclr/inc/clrconfigvalues.h
+@@ -503,6 +503,13 @@ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_DeleteCallCountingStubsAfter, W("TC_DeleteC
+ /// On-Stack Replacement
+ ///
+ #ifdef FEATURE_ON_STACK_REPLACEMENT
++#ifdef _DEBUG
++#define OSR_BackgroundCompilation 0
++#else // !_DEBUG
++#define OSR_BackgroundCompilation 1
++#endif // _DEBUG
++RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_BackgroundCompilation, W("OSR_BackgroundCompilation"), OSR_BackgroundCompilation, "Compile OSR methods on the tiering background worker instead of on the thread that hit the patchpoint. Off by default in debug/checked builds so that tests reliably run OSR methods.")
++#undef OSR_BackgroundCompilation
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_CounterBump, W("OSR_CounterBump"), 1000, "Counter reload value when a patchpoint is hit")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_HitLimit, W("OSR_HitLimit"), 10, "Number of times a patchpoint must call back to trigger an OSR transition")
+ CONFIG_DWORD_INFO(INTERNAL_OSR_LowId, W("OSR_LowId"), (DWORD)-1, "Low end of enabled patchpoint range (inclusive)");
+diff --git a/src/coreclr/vm/eeconfig.cpp b/src/coreclr/vm/eeconfig.cpp
+index 3efca5dbb..8d8e863b7 100644
+--- a/src/coreclr/vm/eeconfig.cpp
++++ b/src/coreclr/vm/eeconfig.cpp
+@@ -214,6 +214,7 @@ HRESULT EEConfig::Init()
+ #if defined(FEATURE_ON_STACK_REPLACEMENT)
+     dwOSR_HitLimit = 10;
+     dwOSR_CounterBump = 5000;
++    fOSR_BackgroundCompilation = false;
+ #endif
+ 
+     backpatchEntryPointSlots = false;
+@@ -807,6 +808,7 @@ HRESULT EEConfig::sync()
+ #if defined(FEATURE_ON_STACK_REPLACEMENT)
+     dwOSR_HitLimit = CLRConfig::GetConfigValue(CLRConfig::INTERNAL_OSR_HitLimit);
+     dwOSR_CounterBump = CLRConfig::GetConfigValue(CLRConfig::INTERNAL_OSR_CounterBump);
++    fOSR_BackgroundCompilation = CLRConfig::GetConfigValue(CLRConfig::INTERNAL_OSR_BackgroundCompilation) != 0;
+ #endif
+ 
+ #if defined(FEATURE_ON_STACK_REPLACEMENT) && defined(_DEBUG)
+diff --git a/src/coreclr/vm/eeconfig.h b/src/coreclr/vm/eeconfig.h
+index 2f056096e..2d3e94a7a 100644
+--- a/src/coreclr/vm/eeconfig.h
++++ b/src/coreclr/vm/eeconfig.h
+@@ -119,6 +119,7 @@ public:
+     // OSR Config
+     DWORD         OSR_CounterBump() const { LIMITED_METHOD_CONTRACT; return dwOSR_CounterBump; }
+     DWORD         OSR_HitLimit() const { LIMITED_METHOD_CONTRACT; return dwOSR_HitLimit; }
++    bool          OSR_BackgroundCompilation() const { LIMITED_METHOD_CONTRACT; return fOSR_BackgroundCompilation; }
+ #endif
+ 
+ #if defined(FEATURE_ON_STACK_REPLACEMENT) && defined(_DEBUG)
+@@ -612,6 +613,7 @@ private: //----------------------------------------------------------------
+ #if defined(FEATURE_ON_STACK_REPLACEMENT)
+     DWORD dwOSR_HitLimit;
+     DWORD dwOSR_CounterBump;
++    bool fOSR_BackgroundCompilation;
+ #endif
+ 
+ #if defined(FEATURE_ON_STACK_REPLACEMENT) && defined(_DEBUG)
+diff --git a/src/coreclr/vm/jithelpers.cpp b/src/coreclr/vm/jithelpers.cpp
+index bd3e1c1f6..9b98cb80b 100644
+--- a/src/coreclr/vm/jithelpers.cpp
++++ b/src/coreclr/vm/jithelpers.cpp
+@@ -1132,7 +1132,7 @@ FCIMPLEND
+ //
+ // Returns the address of the jitted code.
+ // Returns NULL if osr method can't be created.
+-static PCODE JitPatchpointWorker(MethodDesc* pMD, const EECodeInfo& codeInfo, int ilOffset)
++PCODE JitPatchpointWorker(MethodDesc* pMD, const EECodeInfo& codeInfo, int ilOffset)
+ {
+     STANDARD_VM_CONTRACT;
+     PCODE osrVariant = (PCODE)NULL;
+@@ -1322,36 +1322,42 @@ static PCODE PatchpointOptimizationPolicy(TransitionBlock* pTransitionBlock, int
+         {
+             // Time to create the OSR method.
+             //
+-            // We currently do this synchronously. We could instead queue
+-            // up a request on some worker thread, like we do for
+-            // rejitting, and return control to the Tier0 method. It may
+-            // eventually return here, if the patchpoint is hit often
+-            // enough.
++            // Normally the tiering background worker does this, and control
++            // returns to the Tier0 method. The transition happens the next
++            // time this patchpoint is hit after the OSR method is ready.
+             //
+-            // There is a chance the async version will create methods
+-            // that are never used (just like there is a chance that Tier1
+-            // methods are ever called).
++            // There is a chance that this creates methods that are never
++            // used (just like there is a chance that Tier1 methods are
++            // never called).
+             //
+-            // We want to expose bugs in the jitted code
+-            // for OSR methods, so we stick with synchronous creation.
++            // Checked builds create the OSR method synchronously by default
++            // to expose bugs in the jitted code for OSR methods.
+             LOG((LF_TIEREDCOMPILATION, LL_INFO10, "PatchpointOptimizationPolicy: patchpoint [%d] (0x%p) TRIGGER at count %d\n", ppId, (void*)ip, hitCount));
+ 
+-            // Invoke the helper to build the OSR method
+-            osrMethodCode = JitPatchpointWorker(pMD, codeInfo, ilOffset);
+-
+-            // If that failed, mark the patchpoint as invalid.
+-            if (osrMethodCode == (PCODE)NULL)
++            if (g_pConfig->OSR_BackgroundCompilation() &&
++                GetAppDomain()->GetTieredCompilationManager()->TryAsyncCompileOSRMethod(ip, ilOffset, ppInfo))
+             {
+-                // Unexpected, but not fatal
+-                STRESS_LOG3(LF_TIEREDCOMPILATION, LL_WARNING, "PatchpointOptimizationPolicy: patchpoint (0x%p) OSR method creation failed,"
+-                    " marking patchpoint invalid for Method=0x%pM il offset %d\n", (void*)ip, pMD, ilOffset);
+-
+-                InterlockedOr(&ppInfo->m_flags, (LONG)PerPatchpointInfo::patchpoint_invalid);
++                // The background worker will update the patchpoint info
+             }
+             else
+             {
+-                *pIsNewMethod = true;
+-                ppInfo->m_osrMethodCode = osrMethodCode;
++                // Invoke the helper to build the OSR method
++                osrMethodCode = JitPatchpointWorker(pMD, codeInfo, ilOffset);
++
++                // If that failed, mark the patchpoint as invalid.
++                if (osrMethodCode == (PCODE)NULL)
++                {
++                    // Unexpected, but not fatal
++                    STRESS_LOG3(LF_TIEREDCOMPILATION, LL_WARNING, "PatchpointOptimizationPolicy: patchpoint (0x%p) OSR method creation failed,"
++                        " marking patchpoint invalid for Method=0x%pM il offset %d\n", (void*)ip, pMD, ilOffset);
++
++                    InterlockedOr(&ppInfo->m_flags, (LONG)PerPatchpointInfo::patchpoint_invalid);
++                }
++                else
++                {
++                    *pIsNewMethod = true;
++                    ppInfo->m_osrMethodCode = osrMethodCode;
++                }
+             }
+         }
+ 
+diff --git a/src/coreclr/vm/onstackreplacement.h b/src/coreclr/vm/onstackreplacement.h
+index 3a9b882ac..07ed6ba75 100644
+--- a/src/coreclr/vm/onstackreplacement.h
++++ b/src/coreclr/vm/onstackreplacement.h
+@@ -53,6 +53,14 @@ struct PerPatchpointInfo
+ typedef DPTR(PerPatchpointInfo) PTR_PerPatchpointInfo;
+ typedef EEPtrPlusIntHashTable JitPatchpointTable;
+ 
++#ifndef DACCESS_COMPILE
++class EECodeInfo;
++
++// Jits the OSR version of a method for the patchpoint at the given IL offset of the given Tier0 code.
++// Returns NULL if the OSR method can't be created.
++PCODE JitPatchpointWorker(MethodDesc* pMD, const EECodeInfo& codeInfo, int ilOffset);
++#endif // !DACCESS_COMPILE
++
+ // OnStackReplacementManager keeps track of mapping from patchpoint id to 
+ // per patchpoint info.
+ //
+diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
+index 653acdbfa..be1c5bcbf 100644
+--- a/src/coreclr/vm/tieredcompilation.cpp
++++ b/src/coreclr/vm/tieredcompilation.cpp
+@@ -58,6 +58,9 @@ CrstStatic TieredCompilationManager::s_lock;
+ Thread *TieredCompilationManager::s_backgroundWorkerThread = nullptr;
+ #endif
+ CLREventStatic TieredCompilationManager::s_backgroundWorkAvailableEvent;
++#ifdef FEATURE_ON_STACK_REPLACEMENT
++CLREventStatic TieredCompilationManager::s_osrMethodsAvailableEvent;
++#endif // FEATURE_ON_STACK_REPLACEMENT
+ bool TieredCompilationManager::s_isBackgroundWorkerRunning = false;
+ bool TieredCompilationManager::s_isBackgroundWorkerProcessingWork = false;
+ 
+@@ -379,6 +382,13 @@ void TieredCompilationManager::CreateBackgroundWorker()
+             s_backgroundWorkAvailableEvent.CreateAutoEvent(false);
+         }
+ 
++    #ifdef FEATURE_ON_STACK_REPLACEMENT
++        if (!s_osrMethodsAvailableEvent.IsValid())
++        {
++            s_osrMethodsAvailableEvent.CreateAutoEvent(false);
++        }
++    #endif // FEATURE_ON_STACK_REPLACEMENT
++
+         Thread *newThread = SetupUnstartedThread();
+         _ASSERTE(newThread != nullptr);
+         INDEBUG(s_backgroundWorkerThread = newThread);
+@@ -477,7 +487,7 @@ void TieredCompilationManager::BackgroundWorkerStart()
+         {
+             do
+             {
+-                minipal_sleep(delayMs);
++                WaitForTieringDelayPeriod(delayMs);
+             } while (!TryDeactivateTieringDelay());
+         }
+ 
+@@ -486,6 +496,10 @@ void TieredCompilationManager::BackgroundWorkerStart()
+         // CPU-limited environment may lead to rejitting a method as soon as it's promoted, effectively in the foreground.
+         minipal_sleep(0);
+ 
++    #ifdef FEATURE_ON_STACK_REPLACEMENT
++        CompileOSRMethods();
++    #endif // FEATURE_ON_STACK_REPLACEMENT
++
+         if (IsTieringDelayActive())
+         {
+             continue;
+@@ -507,6 +521,13 @@ void TieredCompilationManager::BackgroundWorkerStart()
+                 continue;
+             }
+ 
++        #ifdef FEATURE_ON_STACK_REPLACEMENT
++            if (!m_osrMethodsToCompile.IsEmpty())
++            {
++                continue;
++            }
++        #endif // FEATURE_ON_STACK_REPLACEMENT
++
+             s_isBackgroundWorkerProcessingWork = false;
+         }
+ 
+@@ -652,6 +673,127 @@ void TieredCompilationManager::AsyncCompleteCallCounting()
+     CreateBackgroundWorker(); // requires GC_TRIGGERS
+ }
+ 
++// Waits for a period of the tiering delay to elapse. OSR methods requested in the meantime are compiled right away.
++void TieredCompilationManager::WaitForTieringDelayPeriod(DWORD delayMs)
++{
++    STANDARD_VM_CONTRACT;
++    _ASSERTE(GetThread() == s_backgroundWorkerThread);
++
++#ifdef FEATURE_ON_STACK_REPLACEMENT
++    int64_t startMs = minipal_lowres_ticks();
++    int64_t elapsedMs = 0;
++    do
++    {
++        CompileOSRMethods();
++        elapsedMs = minipal_lowres_ticks() - startMs;
++    } while (
++        elapsedMs < delayMs &&
++        s_osrMethodsAvailableEvent.Wait((DWORD)(delayMs - elapsedMs), false, false) == WAIT_OBJECT_0);
++#else // !FEATURE_ON_STACK_REPLACEMENT
++    minipal_sleep(delayMs);
++#endif // FEATURE_ON_STACK_REPLACEMENT
++}
++
++#ifdef FEATURE_ON_STACK_REPLACEMENT
++
++// Requests the background worker to compile the OSR method for a patchpoint that was triggered by the current thread. Returns
++// false if the OSR method has to be compiled synchronously instead.
++bool TieredCompilationManager::TryAsyncCompileOSRMethod(PCODE patchpointAddress, int ilOffset, PerPatchpointInfo *patchpointInfo)
++{
++    STANDARD_VM_CONTRACT;
++
++    _ASSERTE(patchpointInfo != nullptr);
++    _ASSERTE((patchpointInfo->m_flags & PerPatchpointInfo::patchpoint_triggered) != 0);
++
++    // The request refers to the tier 0 code and its patchpoint info, methods whose code may be unloaded are not tiered
++    _ASSERTE(!ExecutionManager::GetCodeMethodDesc(patchpointAddress)->GetLoaderAllocator()->IsCollectible());
++
++    SListElem<OSRMethodRequest> *request =
++        new (nothrow) SListElem<OSRMethodRequest>(OSRMethodRequest{ patchpointAddress, ilOffset, patchpointInfo });
++    if (request == nullptr)
++    {
++        return false;
++    }
++
++    {
++        LockHolder tieredCompilationLockHolder;
++
++        m_osrMethodsToCompile.InsertTail(request);
++
++        if (TryScheduleBackgroundWorkerWithoutGCTrigger_Locked())
++        {
++            // The background worker may be waiting for the tiering delay. If the event is not valid yet, the worker has not
++            // started yet and will see the request before it waits.
++            if (s_osrMethodsAvailableEvent.IsValid())
++            {
++                s_osrMethodsAvailableEvent.Set();
++            }
++            return true;
++        }
++    }
++
++    EX_TRY
++    {
++        CreateBackgroundWorker();
++    }
++    EX_CATCH
++    {
++        // The request remains queued until the background worker is created for some other work, the method continues to run in
++        // tier 0 code until then
++        STRESS_LOG1(LF_TIEREDCOMPILATION, LL_WARNING, "TieredCompilationManager::TryAsyncCompileOSRMethod: "
++            "Exception in CreateBackgroundWorker, hr=0x%x\n",
++            GET_EXCEPTION()->GetHR());
++        RethrowTerminalExceptions();
++    }
++    EX_END_CATCH
++
++    return true;
++}
++
++// Compiles the requested OSR methods. Called on a background thread.
++void TieredCompilationManager::CompileOSRMethods()
++{
++    STANDARD_VM_CONTRACT;
++    _ASSERTE(GetThread() == s_backgroundWorkerThread);
++
++    while (!m_osrMethodsToCompile.IsEmpty())
++    {
++        NewHolder<SListElem<OSRMethodRequest>> requestHolder;
++        {
++            LockHolder tieredCompilationLockHolder;
++            requestHolder = m_osrMethodsToCompile.RemoveHead();
++        }
++
++        const OSRMethodRequest &request = requestHolder->GetValue();
++        EECodeInfo codeInfo(request.m_patchpointAddress);
++        MethodDesc *methodDesc = codeInfo.GetMethodDesc();
++        PCODE osrMethodCode = (PCODE)NULL;
++        EX_TRY
++        {
++            osrMethodCode = JitPatchpointWorker(methodDesc, codeInfo, request.m_ilOffset);
++        }
++        EX_CATCH
++        {
++            // Failing to jit should be rare but acceptable. The method continues to run in tier 0 code.
++            STRESS_LOG2(LF_TIEREDCOMPILATION, LL_WARNING, "TieredCompilationManager::CompileOSRMethods: "
++                "OSR method for Method %pM failed to jit, hr=0x%x\n",
++                methodDesc, GET_EXCEPTION()->GetHR());
++            RethrowTerminalExceptions();
++        }
++        EX_END_CATCH
++
++        if (osrMethodCode == (PCODE)NULL)
++        {
++            InterlockedOr(&request.m_patchpointInfo->m_flags, (LONG)PerPatchpointInfo::patchpoint_invalid);
++            continue;
++        }
++
++        VolatileStore(&request.m_patchpointInfo->m_osrMethodCode, osrMethodCode);
++    }
++}
++
++#endif // FEATURE_ON_STACK_REPLACEMENT
++
+ //This method will process one or more methods from optimization queue
+ // on a background thread. Each such method will be jitted with code
+ // optimizations enabled and then installed as the active implementation
+@@ -689,6 +831,10 @@ bool TieredCompilationManager::DoBackgroundWork(
+ 
+     do
+     {
++    #ifdef FEATURE_ON_STACK_REPLACEMENT
++        CompileOSRMethods();
++    #endif // FEATURE_ON_STACK_REPLACEMENT
++
+         bool completeCallCounting = false;
+         NativeCodeVersion nativeCodeVersionToOptimize;
+         {
+diff --git a/src/coreclr/vm/tieredcompilation.h b/src/coreclr/vm/tieredcompilation.h
+index 6dfdbc80e..39977fecb 100644
+--- a/src/coreclr/vm/tieredcompilation.h
++++ b/src/coreclr/vm/tieredcompilation.h
+@@ -66,6 +66,16 @@ private:
+ public:
+     void AsyncCompleteCallCounting();
+ 
++#ifdef FEATURE_ON_STACK_REPLACEMENT
++public:
++    bool TryAsyncCompileOSRMethod(PCODE patchpointAddress, int ilOffset, PerPatchpointInfo *patchpointInfo);
++private:
++    void CompileOSRMethods();
++#endif // FEATURE_ON_STACK_REPLACEMENT
++
++private:
++    void WaitForTieringDelayPeriod(DWORD delayMs);
++
+ private:
+     static DWORD StaticBackgroundWorkCallback(void* args);
+     bool DoBackgroundWork(int64_t *workDurationTicksRef, int64_t minWorkDurationTicks, int64_t maxWorkDurationTicks);
+@@ -118,6 +128,9 @@ private:
+     static Thread *s_backgroundWorkerThread;
+ #endif
+     static CLREventStatic s_backgroundWorkAvailableEvent;
++#ifdef FEATURE_ON_STACK_REPLACEMENT
++    static CLREventStatic s_osrMethodsAvailableEvent;
++#endif // FEATURE_ON_STACK_REPLACEMENT
+     static bool s_isBackgroundWorkerRunning;
+     static bool s_isBackgroundWorkerProcessingWork;
+ #endif // !DACCESS_COMPILE
+@@ -133,6 +146,22 @@ private:
+     bool m_isPendingCallCountingCompletion;
+     bool m_recentlyRequestedCallCountingCompletion;
+ 
++#ifdef FEATURE_ON_STACK_REPLACEMENT
++private:
++    struct OSRMethodRequest
++    {
++        PCODE m_patchpointAddress;
++        int m_ilOffset;
++        PerPatchpointInfo *m_patchpointInfo;
++    };
++
++    typedef SListTail<SListElem<OSRMethodRequest>> OSRMethodQueue;
++
++    // The thread that hit a patchpoint is still running tier 0 code, so these go ahead of the methods above and are not held
++    // back by the tiering delay
++    OSRMethodQueue m_osrMethodsToCompile;
++#endif // FEATURE_ON_STACK_REPLACEMENT
++
+ #endif // FEATURE_TIERED_COMPILATION
+ };
+ 
+diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.cs b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+new file mode 100644
+index 000000000..c1fd60e28
+--- /dev/null
++++ b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+@@ -0,0 +1,88 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Tests that OSR methods are compiled in the background, and that a method that is called only once moves on to them.
++
++using System;
++using System.Diagnostics;
++using System.Diagnostics.Tracing;
++using System.Runtime.CompilerServices;
++
++using Xunit;
++
++public static class BackgroundCompilation
++{
++    private static volatile bool s_osrMethodLoaded;
++    private static long s_osrMethodLoadThreadId;
++
++    [Fact]
++    public static void OSRMethodIsCompiledInBackground()
++    {
++        using var listener = new OSRMethodListener();
++        int[] values = new int[1000];
++        for (int i = 0; i < values.Length; i++)
++            values[i] = i;
++
++        long sum = Loop(values, out int passes);
++
++        Assert.True(s_osrMethodLoaded, "The OSR method was not created");
++        Assert.Equal(passes * 499500L, sum);
++        Assert.NotEqual(listener.LoopThreadId, s_osrMethodLoadThreadId);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long Loop(int[] values, out int passes)
++    {
++        long sum = 0;
++        long startTimestamp = Stopwatch.GetTimestamp();
++        int passesAfterLoad = 0;
++
++        // Continue for a while after the OSR method is loaded so that it also runs
++        for (passes = 0; passesAfterLoad < 1000; passes++)
++        {
++            for (int i = 0; i < values.Length; i++)
++                sum += values[i];
++
++            if (s_osrMethodLoaded)
++                passesAfterLoad++;
++            else if (Stopwatch.GetElapsedTime(startTimestamp).TotalSeconds > 60)
++                break;
++        }
++
++        return sum;
++    }
++
++    private sealed class OSRMethodListener : EventListener
++    {
++        private const EventKeywords JitKeyword = (EventKeywords)0x10;
++        private const uint OptimizedTier1OSR = 5;
++
++        // The thread that runs the loop also loads the tier 0 code of the loop
++        public long LoopThreadId { get; private set; }
++
++        protected override void OnEventSourceCreated(EventSource source)
++        {
++            if (source.Name == "Microsoft-Windows-DotNETRuntime")
++                EnableEvents(source, EventLevel.Verbose, JitKeyword);
++        }
++
++        protected override void OnEventWritten(EventWrittenEventArgs data)
++        {
++            if (data.EventName?.StartsWith("MethodLoadVerbose") != true ||
++                (string)data.Payload[data.PayloadNames.IndexOf("MethodName")] != nameof(Loop))
++            {
++                return;
++            }
++
++            uint flags = (uint)data.Payload[data.PayloadNames.IndexOf("MethodFlags")];
++            if (((flags >> 7) & 7) != OptimizedTier1OSR)
++            {
++                LoopThreadId = data.OSThreadId;
++                return;
++            }
++
++            s_osrMethodLoadThreadId = data.OSThreadId;
++            s_osrMethodLoaded = true;
++        }
++    }
++}
+diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.csproj b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
+new file mode 100644
+index 000000000..b03d11b64
+--- /dev/null
++++ b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
+@@ -0,0 +1,20 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>True</Optimize>
++    <!-- On-stack replacement is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Needs the JIT and threads -->
++    <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++
++    <CLRTestEnvironmentVariable Include="DOTNET_TieredCompilation" Value="1" />
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_QuickJitForLoops" Value="1" />
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_OnStackReplacement" Value="1" />
++    <!-- Checked builds compile OSR methods synchronously by default -->
++    <CLRTestEnvironmentVariable Include="DOTNET_OSR_BackgroundCompilation" Value="1" />
++  </ItemGroup>
++</Project>

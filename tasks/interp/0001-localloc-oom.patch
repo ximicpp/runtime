@@ -1,0 +1,121 @@
+diff --git a/src/coreclr/vm/interpframeallocator.cpp b/src/coreclr/vm/interpframeallocator.cpp
+index 5c9a17afe..f96bb3f61 100644
+--- a/src/coreclr/vm/interpframeallocator.cpp
++++ b/src/coreclr/vm/interpframeallocator.cpp
+@@ -87,12 +87,15 @@ void *FrameDataAllocator::Alloc(InterpMethodContextFrame *pFrame, size_t size)
+ 
+     if (pFirst == nullptr)
+     {
+-        pFirst = new (nothrow) FrameDataFragment(size);
+-        if (pFirst == nullptr || pFirst->pFrameStart == nullptr)
++        // Publish the fragment only once its memory is allocated. The allocator has to stay usable after
++        // a failure, which the caller turns into an OutOfMemoryException.
++        FrameDataFragment *pNewFrag = new (nothrow) FrameDataFragment(size);
++        if (pNewFrag == nullptr || pNewFrag->pFrameStart == nullptr)
+         {
++            delete pNewFrag;
+             return nullptr;
+         }
+-        pCurrent = pFirst;
++        pFirst = pCurrent = pNewFrag;
+     }
+ 
+     if (!infosLen || pInfos[infosLen - 1].pFrame != pFrame)
+@@ -121,6 +124,7 @@ void *FrameDataAllocator::Alloc(InterpMethodContextFrame *pFrame, size_t size)
+             FrameDataFragment *pNewFrag = new (nothrow) FrameDataFragment(size);
+             if (pNewFrag == nullptr || pNewFrag->pFrameStart == nullptr)
+             {
++                delete pNewFrag;
+                 return nullptr;
+             }
+ 
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 98ee0749f..44f2db276 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -1939,9 +1939,85 @@ public static bool TestLocalloc()
+         // Reuse fragment tests
+         if (3072 != LocallocNestedTests(1024, 512, 512, 1024)) return false;
+ 
++        // Allocation failure tests
++        if (!LocallocOutOfMemoryTests()) return false;
++
+         return true;
+     }
+ 
++    [InlineArray(1 << 20)]
++    struct LocallocOneMegabyte
++    {
++        byte b;
++    }
++
++    static bool s_locallocOutOfMemoryResult;
++
++    // A failed localloc throws OutOfMemoryException in the interpreter and must leave the thread usable. Run on
++    // a new thread, so that the first localloc of the thread is the one that fails.
++    public static bool LocallocOutOfMemoryTests()
++    {
++        // Compiled code overflows the stack instead. This test is compiled when it runs as ReadyToRun code or on
++        // a runtime without the interpreter.
++        if (!IsInterpreted()) return true;
++
++        // The size below doesn't fit in the address space only on 64-bit
++        if (IntPtr.Size != 8 || !PlatformDetection.IsMultithreadingSupported) return true;
++
++        s_locallocOutOfMemoryResult = false;
++        Thread thread = new Thread(LocallocOutOfMemoryThread);
++        thread.Start();
++        thread.Join();
++        return s_locallocOutOfMemoryResult;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static unsafe bool IsInterpreted()
++    {
++        int local;
++        return IsCalleeLocalAbove(&local);
++    }
++
++    // The interpreter stack grows up, the native stack grows down
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static unsafe bool IsCalleeLocalAbove(int* callerLocal)
++    {
++        int local;
++        return &local > callerLocal;
++    }
++
++    static void LocallocOutOfMemoryThread()
++    {
++        // The first fragment can't be allocated
++        if (!LocallocThrowsOutOfMemory()) return;
++        if (32 != LocallocIntTests(32)) return;
++
++        // A later fragment can't be allocated
++        if (!LocallocThrowsOutOfMemory()) return;
++        if (3072 != LocallocNestedTests(1024, 512, 512, 1024)) return;
++
++        s_locallocOutOfMemoryResult = true;
++    }
++
++    static bool LocallocThrowsOutOfMemory()
++    {
++        try
++        {
++            LocallocHuge(int.MaxValue);
++            return false;
++        }
++        catch (OutOfMemoryException)
++        {
++            return true;
++        }
++    }
++
++    static int LocallocHuge(int n)
++    {
++        Span<LocallocOneMegabyte> a = stackalloc LocallocOneMegabyte[n];
++        return a.Length;
++    }
++
+     public static unsafe int LocallocIntTests(int n)
+     {
+         int* a = stackalloc int[n];
