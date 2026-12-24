@@ -1,7 +1,7 @@
 """Checks a build of the interpreter that can get its bytecode from the JIT. A Release build is only checked for its files. With a Checked build
 and tests, every test runs as compiled code, as interpreted code, and as interpreted code with the bytecode of the JIT.
 Only the tests that fail with the bytecode of the JIT and not with the other one count as failures."""
-import argparse, os, pathlib, platform, re, shutil, subprocess, sys, tempfile, time
+import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 p = argparse.ArgumentParser()
@@ -10,9 +10,10 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 p.add_argument("--timeout", type=int, default=300)
 a = p.parse_args()
 WINDOWS = os.name == "nt"
-arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-products = pathlib.Path(a.repo) / f"artifacts/bin/coreclr/{'windows' if WINDOWS else 'linux'}.{arch}"
-products = next(d for d in (products.with_name(products.name + "." + c) for c in ("Checked", "Release")) if d.exists())
+# Not from platform.machine(), Python can be an emulated x64 program
+system = "windows" if WINDOWS else "linux"
+products = next(d for c in ("Checked", "Release") for d in sorted((pathlib.Path(a.repo) / "artifacts/bin/coreclr").glob(f"{system}.*.{c}")) if (d / ("coreclr.dll" if WINDOWS else "libcoreclr.so")).exists())
+arch = products.name.split(".")[1]
 out = pathlib.Path(a.out) / a.phase
 out.mkdir(parents=True)
 library = lambda n: f"{n}.dll" if WINDOWS else f"lib{n}.so"
@@ -44,10 +45,10 @@ corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 INTERPRET = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
-OLD = {**INTERPRET, "DOTNET_InterpTieredCompilation": "0"}
+OLD = INTERPRET
 # The optimizer compiles every method, before its first call or in the background after it
 NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
-MODES = {"jit": {}, "old": OLD, "new": NEW, "new-background": {**NEW, "DOTNET_InterpTieredCompilation": "1"}}
+MODES = {"jit": {}, "old": OLD, "new": NEW, "new-background": {**NEW, "DOTNET_InterpTieredCompilation": "1"}, "project": {}}
 work = out / "work"
 work.mkdir()
 
@@ -86,19 +87,31 @@ for script in tests.rglob("*.cmd" if WINDOWS else "*.sh"):
 for dll in tests.rglob("Interpreter.dll"):
     if dll.parent.name == "InterpreterTester":
         programs["Interpreter"] = dll
+
+
+def variables(dll):
+    """The variables that the project of a test sets, from its script"""
+    text = dll.with_suffix(".cmd" if WINDOWS else ".sh").read_text(errors="replace") if name_has_script(dll) else ""
+    return {k: v.strip().strip("'\"") for k, v in re.findall(r"^\s*(?:set|export) \"?(DOTNET_\w+)=([^\"\r\n]*)", text, re.M | re.I) if "%" not in v and "$" not in v}
+
+
+def name_has_script(dll):
+    return dll.with_suffix(".cmd" if WINDOWS else ".sh").exists()
+
+
 if not programs:
     failures.append("no tests")
     finish()
 
 few = len(programs) <= 20
 if few:
-    # Is the bytecode really made by the JIT?
-    ok, shown, first, _, text = run("trace", next(iter(programs.values())) if "Interpreter" not in programs else programs["Interpreter"], "new", {"DOTNET_InterpJitTrace": "1"})
-    methods = len(re.findall(r"^interpjit: compiled ", text, re.M))
+    # Is the bytecode really made by the JIT? Both JITs write a line for every method, the bytecode compiler does not
+    target = programs.get("Interpreter") or next(iter(programs.values()))
+    methods = [len(re.findall(r"^ *\d+: JIT compiled ", run("trace", target, mode, {"DOTNET_JitDisasmSummary": "1"})[4], re.M)) for mode in ("old", "new")]
     count += 1
-    if not methods:
+    if methods[1] < methods[0] + 50:
         failures.append("the JIT made no bytecode")
-    lines += [f"- methods with bytecode from the JIT: {methods}", ""]
+    lines += [f"- lines for compiled methods: {methods[0]} without the optimizer, {methods[1]} with it", ""]
 
 
 def one(item):
@@ -107,6 +120,11 @@ def one(item):
     for mode in ("new", "new-background", "old", "jit"):
         if few or mode.startswith("new") or not (found["new"][0] and found["new-background"][0]):
             found[mode] = run(name, dll, mode)[:4]
+    own = variables(dll) if few else {}
+    if own:
+        # As the test runs in the repo. This is how the tests of the optimizer select their methods
+        ok, shown, first, seconds, text = run(name, dll, "project", own)
+        found["project"] = (ok, shown, first, seconds)
     return name, found
 
 
@@ -123,7 +141,38 @@ with ThreadPoolExecutor(3) as pool:
                     both += not reference
                     if reference:
                         failures.append(f"{name}/{mode}")
+        if "project" in found:
+            count += 1
+            if not found["project"][0]:
+                print("FAIL", name, "project", *found["project"][1:4], flush=True)
+                failures.append(f"{name}/project")
         if few or "old" in found:
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
 lines += ["", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
+
+if few:
+    # All IL tests below src/tests/JIT, because the optimizer has to accept IL that no C# compiler writes
+    ilasm = next((f for f in products.rglob("ilasm.exe" if WINDOWS else "ilasm") if f.is_file()), None)
+    text = "ilasm is not in the output of the build"
+    if ilasm:
+        for mode in ("2", "1"):
+            where = out.parent / f"iltests-{mode}"
+            process = subprocess.Popen([sys.executable, "-u", str(pathlib.Path(__file__).resolve().parent / "iltests/iltests.py"), "--repo", a.repo, "--core-root", str(core_root), "--ilasm", str(ilasm),
+                                        "--sdk", str(pathlib.Path(a.repo) / ".dotnet"), "--out", str(where), "--at-least", "2000", "--trace", "",
+                                        "--switches", f"DOTNET_InterpTieredCompilation={mode},DOTNET_InterpTieringThreshold=1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            text = "no result"
+            for line in process.stdout:
+                text = line.strip()[8:] if line.startswith("RESULT: ") else text
+                print(line.replace("RESULT", "Result", 1) if line.startswith("RESULT") else line, end="", flush=True)
+            count += 1
+            if process.wait():
+                failures.append(f"IL tests, mode {mode}: {text}")
+            lines += ["", f"IL tests with DOTNET_InterpTieredCompilation={mode}: {text}"]
+            if (where / "summary.md").exists():
+                lines += [(where / "summary.md").read_text(encoding="utf-8")]
+            for name in ("projects", "lib"):
+                shutil.rmtree(where / name, ignore_errors=True)
+    else:
+        count += 1
+        failures.append(text)
 finish()
