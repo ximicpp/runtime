@@ -87,5 +87,13 @@
     "arguments": "/p:LibrariesConfiguration=Release",
     "tests": [{"dirs": ["JIT/interpreter"]}],
     "after": "RESULT: all"
+  },
+  "interp-main-native": {
+    "directory": "interp-main",
+    "source": "https://github.com/ximicpp/runtime.git",
+    "base": "1e1bb3bba38156564a558b75d057ddd4257756e6",
+    "release": "clr.runtime+clr.jit+clr.interpjit",
+    "arguments": "/p:FeatureInterpreter=true",
+    "after": "RESULT: all"
   }
 }

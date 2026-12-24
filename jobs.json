@@ -1,4 +1,3 @@
 [
-  {"task": "interp-main-release", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "interp-main-checked", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "interp-main-native", "arch": "x64", "os": "windows-2022"}
 ]

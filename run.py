@@ -91,14 +91,15 @@ def single_build():
         results.mkdir(parents=True, exist_ok=True)
         command = ["ninja", "-C", str(objects), "-k", "0"]
         if not LINUX:
+            # The first run stops at warnings in the precompiled header. The second one shows the warnings of all files
             script = repo / "artifacts/errors.cmd"
-            script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" -k 0\n')
+            script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" -k 0\nset _CL_=/WX-\nninja -C "{objects}" -k 0\n')
             command = ["cmd", "/d", "/c", str(script)]
         text = subprocess.run(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
         (results / "ninja.log").write_text(text, encoding="utf-8")
-        errors = list(dict.fromkeys(l.strip() for l in text.splitlines() if re.search(r": (fatal )?error[ :]|undefined reference|undefined symbol", l)))
+        errors = list(dict.fromkeys(l.strip() for l in text.splitlines() if re.search(r": (fatal )?error[ :]|: warning (C|LNK)\d|undefined reference|undefined symbol", l)))
         (results / "errors.txt").write_text("\n".join(errors) + "\n", encoding="utf-8")
-        print(f"{len(errors)} errors", *errors[:200], sep="\n", flush=True)
+        print(f"{len(errors)} errors", *errors[:300], sep="\n", flush=True)
     if code:
         sys.exit(f"Failed with exit code {code}")
     if "tests" in settings:
