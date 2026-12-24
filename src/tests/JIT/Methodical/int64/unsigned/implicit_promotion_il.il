@@ -811,6 +811,57 @@
       ret
     } // end of method 'Operator::bge_un_i32_I'
 
+    .method public hidebysig static native int
+            stind_I_i32(int32 a) il managed
+    {
+      .maxstack  2
+      .locals init (native int V_0)
+      ldloca.s V_0
+      ldarg.0
+      stind.i
+      ldloc.0
+      ret
+    } // end of method 'Operator::stind_I_i32'
+
+    .method public hidebysig static native int
+            stobj_I_i32(int32 a) il managed
+    {
+      .maxstack  2
+      .locals init (native int V_0)
+      ldloca.s V_0
+      ldarg.0
+      stobj ['mscorlib']System.IntPtr
+      ldloc.0
+      ret
+    } // end of method 'Operator::stobj_I_i32'
+
+    .method public hidebysig static native int
+            stloc_in_filter_I_i32(int32 a) il managed
+    {
+      .maxstack  2
+      .locals init (native int V_0)
+      .try
+      {
+        newobj instance void ['mscorlib']System.Exception::.ctor()
+        throw
+      }
+      filter
+      {
+        pop
+        ldarg.0
+        stloc.0
+        ldc.i4.1
+        endfilter
+      }
+      {
+        pop
+        leave.s DONE
+      }
+      DONE:
+      ldloc.0
+      ret
+    } // end of method 'Operator::stloc_in_filter_I_i32'
+
     .method public hidebysig specialname rtspecialname 
             instance void .ctor() il managed
     {

@@ -229,6 +229,19 @@ namespace JitTest_implicit_promotion
 
                 // bge.un: -1 >= -2 (unsigned)
                 Assert.Equal(Environment.Is64BitProcess ? (nint)0 : (nint)1, Operator.bge_un_i32_I(-1, (nint)(-2)));
+
+                //////////////////////////////////////////////////////////////////
+                /// Test scenarios where an i32 is stored to an I
+                /////////////////////////////////////////////////////////////////
+
+                // stind.i: -2
+                Assert.Equal((nint)(-2), Operator.stind_I_i32(-2));
+
+                // stobj native int: -2
+                Assert.Equal((nint)(-2), Operator.stobj_I_i32(-2));
+
+                // stloc in an exception filter: -2
+                Assert.Equal((nint)(-2), Operator.stloc_in_filter_I_i32(-2));
             }
         }
     }
