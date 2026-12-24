@@ -1,0 +1,27 @@
+{
+  "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
+  "mcj": {
+    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
+    "before": "RESULT: the problems are reproduced",
+    "after": "RESULT: all 9 checks pass"
+  },
+  "tiering": {
+    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
+    "before": "RESULT: the problem is reproduced, all 18 checks as expected",
+    "after": "RESULT: all 24 checks as expected"
+  },
+  "osr": {
+    "tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}],
+    "before": "RESULT: OSR methods are compiled in the foreground, all 52 checks as expected",
+    "after": "RESULT: all 202 checks as expected"
+  },
+  "interp": {
+    "tests": [
+      {"dirs": ["JIT/interpreter"]},
+      {"dirs": ["JIT/Regression/JitBlue/Runtime_137666"], "standalone": true},
+      {"dirs": ["baseservices/exceptions/stackoverflow"]}
+    ],
+    "before": "RESULT: the problems are reproduced",
+    "after": "RESULT: all 20 checks pass"
+  }
+}

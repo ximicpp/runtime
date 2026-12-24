@@ -1,0 +1,385 @@
+From 6071dd86e366220a1e1fda5f499f3422a4f9755c Mon Sep 17 00:00:00 2001
+From: SuFanchen <5916921+ximicpp@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:59:53 -0800
+Subject: [PATCH] Support assemblies loaded from memory in multi-core JIT
+
+---
+ src/coreclr/vm/multicorejit.cpp               |   1 +
+ src/coreclr/vm/multicorejit.h                 |   2 +
+ src/coreclr/vm/multicorejitimpl.h             |  10 +
+ src/coreclr/vm/multicorejitplayer.cpp         |  40 +++-
+ .../TieredCompilation/McjInMemoryAssembly.cs  | 201 ++++++++++++++++++
+ .../McjInMemoryAssembly.csproj                |  17 ++
+ 6 files changed, 268 insertions(+), 3 deletions(-)
+ create mode 100644 src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
+ create mode 100644 src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.csproj
+
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 28230397e..ed972b36f 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -310,6 +310,7 @@ bool RecorderModuleInfo::SetModule(Module * pMod)
+     STANDARD_VM_CONTRACT;
+ 
+     pModule   = pMod;
++    flags     = MulticoreJitManager::IsInMemoryModule(pMod) ? MODULE_FLAG_IN_MEMORY : 0;
+ 
+     LPCUTF8 pModuleName = pMod->GetSimpleName();
+     unsigned lenModuleName = (unsigned) strlen(pModuleName);
+diff --git a/src/coreclr/vm/multicorejit.h b/src/coreclr/vm/multicorejit.h
+index 5c9bc1d1a..1d8e1142a 100644
+--- a/src/coreclr/vm/multicorejit.h
++++ b/src/coreclr/vm/multicorejit.h
+@@ -303,6 +303,8 @@ public:
+ 
+     static FileLoadLevel GetModuleFileLoadLevel(Module * pModule);
+ 
++    static bool IsInMemoryModule(Module * pModule);
++
+     static bool ModuleHasNoCode(Module * pModule);
+ 
+     static DWORD EncodeModuleHelper(void * pModuleContext,
+diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
+index 07a3a22ff..8a3a58881 100644
+--- a/src/coreclr/vm/multicorejitimpl.h
++++ b/src/coreclr/vm/multicorejitimpl.h
+@@ -191,6 +191,9 @@ inline unsigned RoundUp(unsigned val)
+ // First 16 bits are reserved for CorAssemblyFlags.  Use the last bit (bit 31) to allow for expansion of CorAssemblyFlags.
+ const unsigned int VERSIONFLAG_LOADCTX_LOADFROM = 0x40000000;
+ 
++// Flags of a module record
++const unsigned short MODULE_FLAG_IN_MEMORY = 0x1;       // the module was loaded from memory, it can't be loaded by name
++
+ // Module record stored in the profile without the name
+ 
+ class ModuleRecord
+@@ -234,6 +237,13 @@ public:
+         return GetModuleName() + RoundUp(lenModuleName); // after the module name
+     }
+ 
++    bool IsInMemory() const
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        return (flags & MODULE_FLAG_IN_MEMORY) != 0;
++    }
++
+     void SetLoadLevel(FileLoadLevel loadLevel)
+     {
+         LIMITED_METHOD_CONTRACT;
+diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
+index 7c7a2cc84..9ef0ac5cd 100644
+--- a/src/coreclr/vm/multicorejitplayer.cpp
++++ b/src/coreclr/vm/multicorejitplayer.cpp
+@@ -426,7 +426,7 @@ bool MulticoreJitManager::ModuleHasNoCode(Module * pModule)
+ }
+ 
+ 
+-// We only support default load context, non dynamic module (needed for dependency)
++// We only support modules that are neither dynamic nor collectible (needed for dependency)
+ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+ {
+     CONTRACTL
+@@ -450,12 +450,13 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+         return false;
+     }
+ 
+-    if (!pPEAssembly->GetPEImage()->IsInBundle() && pPEAssembly->GetPath().IsEmpty()) // Ignore in-memory modules
++    // Methods of collectible modules are not supported, see IsMethodSupported. The player keeps pointers to
++    // modules, so it must not use a module that can be unloaded.
++    if (pModule->IsCollectible())
+     {
+         return false;
+     }
+ 
+-
+     if (! fMethodJit)
+     {
+         if (ModuleHasNoCode(pModule))
+@@ -473,6 +474,26 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+ 
+ 
+ 
++// static
++// Modules loaded from memory have no path. They can be recorded and played back, but the player can't load them by name.
++bool MulticoreJitManager::IsInMemoryModule(Module * pModule)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_ANY;
++    }
++    CONTRACTL_END;
++
++    PEAssembly * pPEAssembly = pModule->GetPEAssembly();
++
++    return !pPEAssembly->IsReflectionEmit() &&
++           !pPEAssembly->GetPEImage()->IsInBundle() &&
++           pPEAssembly->GetPath().IsEmpty();
++}
++
++
+ // static
+ Module * MulticoreJitManager::DecodeModuleFromIndex(void * pModuleContext, DWORD ix)
+ {
+@@ -621,6 +642,11 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+ 
+     HRESULT hr = S_OK;
+ 
++    if (pModule->IsCollectible())
++    {
++        return hr;
++    }
++
+     // Check if already matched
+     for (unsigned i = 0; i < m_moduleCount; i ++)
+     {
+@@ -771,6 +797,14 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+             MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
+             moduleEnumerator.EnumerateLoadedModules(pAppDomain);
+ 
++            if (!mod.IsModuleLoaded() && mod.m_pRecord->IsInMemory())
++            {
++                // The module can't be found by name. Skip it instead of aborting, the application may not have loaded it
++                // yet, or may not load it in this run. Until it is loaded, its methods are filtered out.
++                m_stats.m_nMissingModuleSkip++;
++                return S_OK;
++            }
++
+             if (!mod.m_pModule)
+             {
+                 // Get the assembly name.
+diff --git a/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
+new file mode 100644
+index 000000000..fdfd26312
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
+@@ -0,0 +1,201 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Reflection;
++using System.Reflection.Emit;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++
++// Records a multi-core JIT profile in one process and plays it back in another one. Checks that the methods of an assembly that
++// was loaded from memory are compiled by the background thread, and that playback goes on if that assembly is not loaded.
++public static class McjInMemoryAssembly
++{
++    private const int Pass = 100;
++    private const string LibName = "McjInMemoryAssemblyLib";
++
++    public static int Main(string[] args)
++    {
++        if (args.Length != 0)
++        {
++            return RunScenario(args[0], args[1], args[2]);
++        }
++
++        string profile = $"McjInMemoryAssembly.{Environment.ProcessId}.mcj";
++        string lib = $"McjInMemoryAssembly.{Environment.ProcessId}.bin";
++        try
++        {
++            // The name of the file does not match the name of the assembly, so the assembly can't be found by name
++            CreateLib(lib);
++
++            bool passed = true;
++
++            // An assembly loaded from memory, in the default and in a custom load context
++            foreach (string scenario in new[] { "default", "custom" })
++            {
++                File.Delete(profile);
++                passed &= RunProcess(scenario + "-record", profile, lib);
++                passed &= File.Exists(profile);
++                passed &= RunProcess(scenario + "-play", profile, lib);
++            }
++
++            // The assembly in the profile is loaded after playback, or it is collectible this time
++            passed &= RunProcess("late-play", profile, lib);
++            passed &= RunProcess("collectible-play", profile, lib);
++
++            // The recording has a collectible assembly
++            File.Delete(profile);
++            passed &= RunProcess("collectible-record", profile, lib);
++            passed &= RunProcess("collectible-play", profile, lib);
++
++            return passed ? Pass : 1;
++        }
++        finally
++        {
++            File.Delete(lib);
++            File.Delete(profile);
++        }
++    }
++
++    private static bool RunProcess(string scenario, string profile, string lib)
++    {
++        string corerun = Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), OperatingSystem.IsWindows() ? "corerun.exe" : "corerun");
++        ProcessStartInfo startInfo = new(corerun);
++        startInfo.ArgumentList.Add(typeof(McjInMemoryAssembly).Assembly.Location);
++        startInfo.ArgumentList.Add(scenario);
++        startInfo.ArgumentList.Add(profile);
++        startInfo.ArgumentList.Add(lib);
++
++        // Don't depend on the number of processors, or on how long the process runs. The values are hexadecimal.
++        startInfo.Environment["DOTNET_MultiCoreJitMinNumCpus"] = "1";
++        startInfo.Environment["DOTNET_MultiCoreJitProfileWriteDelay"] = "64";
++        if (scenario.EndsWith("-play"))
++        {
++            // Don't replace the profile, so that later scenarios play back the recorded one
++            startInfo.Environment["DOTNET_MultiCoreJitNoProfileGather"] = "1";
++        }
++
++        using Process process = Process.Start(startInfo);
++        process.WaitForExit();
++        Console.WriteLine($"{scenario}: exit code {process.ExitCode}");
++        return process.ExitCode == Pass;
++    }
++
++    private static int RunScenario(string scenario, string profile, string lib)
++    {
++        bool play = scenario.EndsWith("-play");
++        bool late = scenario.StartsWith("late");
++        AssemblyLoadContext context = scenario.StartsWith("default")
++            ? AssemblyLoadContext.Default
++            : new AssemblyLoadContext("custom", isCollectible: scenario.StartsWith("collectible"));
++
++        bool libResolving = false;
++        context.Resolving += (_, name) =>
++        {
++            libResolving |= name.Name == LibName;
++            return null;
++        };
++
++        // Compile the code used for the measurement
++        CountCompiledMethods(static () => 0, out _);
++
++        Func<int> libRun = late ? null : LoadLib(context, lib);
++
++        ProfileOptimization.SetProfileRoot(Environment.CurrentDirectory);
++        ProfileOptimization.StartProfile(profile);
++
++        if (play)
++        {
++            WaitForPlayback();
++        }
++
++        libRun ??= LoadLib(context, lib);
++        long libMethods = CountCompiledMethods(libRun, out int libResult);
++        long appMethods = CountCompiledMethods(AppMethod, out int appResult);
++
++        // Stop, this also writes the recorded profile
++        ProfileOptimization.StartProfile(null);
++
++        Console.WriteLine($"{scenario}: the main thread compiled {libMethods} methods of the library, {appMethods} methods of the app");
++
++        bool libPlayedBack = scenario is "default-play" or "custom-play";
++        bool passed = libResult == 3 && appResult == 1 && !libResolving;
++        passed &= libPlayedBack ? libMethods == 0 : libMethods != 0;
++        passed &= !play || appMethods == 0;
++        return passed ? Pass : 1;
++    }
++
++    // public static int Run() => Generic<int>(1) + Generic<string>(null) + Method();
++    private static void CreateLib(string path)
++    {
++        PersistedAssemblyBuilder assembly = new(new AssemblyName(LibName), typeof(object).Assembly);
++        TypeBuilder type = assembly.DefineDynamicModule(LibName).DefineType(LibName, TypeAttributes.Public);
++
++        MethodBuilder method = type.DefineMethod("Method", MethodAttributes.Private | MethodAttributes.Static, typeof(int), null);
++        method.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        ILGenerator il = method.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder generic = type.DefineMethod("Generic", MethodAttributes.Private | MethodAttributes.Static);
++        generic.SetParameters(generic.DefineGenericParameters("T"));
++        generic.SetReturnType(typeof(int));
++        generic.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        il = generic.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder run = type.DefineMethod("Run", MethodAttributes.Public | MethodAttributes.Static, typeof(int), null);
++        il = run.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(typeof(int)));
++        il.Emit(OpCodes.Ldnull);
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(typeof(string)));
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Call, method);
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Ret);
++
++        type.CreateType();
++        assembly.Save(path);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Func<int> LoadLib(AssemblyLoadContext context, string path)
++    {
++        Assembly assembly = context.LoadFromStream(new MemoryStream(File.ReadAllBytes(path)));
++        return assembly.GetType(LibName).GetMethod("Run").CreateDelegate<Func<int>>();
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int AppMethod() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Func<int> func, out int result)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        result = func();
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++
++    // Waits until the other threads have not compiled anything for a while
++    private static void WaitForPlayback()
++    {
++        long last = -1;
++        for (int i = 0; i < 60; i++)
++        {
++            Thread.Sleep(500);
++            long current = JitInfo.GetCompiledMethodCount() - JitInfo.GetCompiledMethodCount(currentThread: true);
++            if (current != 0 && current == last)
++            {
++                return;
++            }
++
++            last = current;
++        }
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.csproj b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.csproj
+new file mode 100644
+index 000000000..e8037d1e6
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.csproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needs an explicit Main, the test starts itself with arguments -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <!-- Starts corerun -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Starts several processes, which takes too long with GC stress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjInMemoryAssembly.cs" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+

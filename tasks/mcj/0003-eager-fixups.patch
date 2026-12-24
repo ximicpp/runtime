@@ -1,0 +1,67 @@
+From 3ada451e732430c020b2c54ea020dfbcd506bea0 Mon Sep 17 00:00:00 2001
+From: SuFanchen <5916921+ximicpp@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:10:46 -0800
+Subject: [PATCH] Run eager fixups before multi-core JIT uses ReadyToRun code
+
+---
+ src/coreclr/vm/readytoruninfo.cpp                     |  7 +++++++
+ .../TieredCompilation/BasicTestWithMcj.cs             | 11 +++++++++++
+ 2 files changed, 18 insertions(+)
+
+diff --git a/src/coreclr/vm/readytoruninfo.cpp b/src/coreclr/vm/readytoruninfo.cpp
+index 1dec06708..fb6c4af3e 100644
+--- a/src/coreclr/vm/readytoruninfo.cpp
++++ b/src/coreclr/vm/readytoruninfo.cpp
+@@ -1491,6 +1491,13 @@ PCODE ReadyToRunInfo::GetEntryPoint(MethodDesc * pMD, PrepareCodeConfig* pConfig
+     }
+ #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
+ 
++    if (fFixups && pConfig->IsForMulticoreJit())
++    {
++        // The multi-core JIT player can get here before the module is activated. Precompiled code can be used only after
++        // the eager fixups have run, which is also when the code range of the module gets registered.
++        m_pModule->GetAssembly()->EnsureLoadLevel(FILE_LOAD_EAGER_FIXUPS);
++    }
++
+     if (hasFixups && fFixups)
+     {
+         BOOL mayUsePrecompiledPInvokeMethods = TRUE;
+diff --git a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+index d1156288e..6f9a644b1 100644
+--- a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
++++ b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+@@ -2,6 +2,7 @@
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+ using System;
++using System.Collections.Specialized;
+ using System.Runtime;
+ using System.Runtime.CompilerServices;
+ using System.Text.RegularExpressions;
+@@ -57,6 +58,8 @@ await FooAsyncWithGeneric("MCJ") != "MCJ")
+             return 1;
+         }
+ 
++        UseOtherAssembly();
++
+         ProfileOptimization.StartProfile(null);
+ 
+         return Pass;
+@@ -72,6 +75,14 @@ private static void Foo2()
+     {
+     }
+ 
++    // Nothing else in this test uses the assembly of NameValueCollection. During playback, the multi-core JIT thread loads the
++    // assembly and gets the code of its methods before the main thread activates the assembly.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void UseOtherAssembly()
++    {
++        new NameValueCollection().Add("name", "value");
++    }
++
+     [MethodImpl(MethodImplOptions.NoInlining)]
+     private static int FooWithLoop(int n)
+     {
+-- 
+2.54.0 (Apple Git-157)
+

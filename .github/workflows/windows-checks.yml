@@ -1,0 +1,78 @@
+name: windows-checks
+on:
+  push:
+    branches: [windows-checks]
+permissions:
+  contents: read
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  list:
+    # Standard runners are free only in public repositories
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.read.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - id: read
+        run: echo "jobs=$(jq -c . jobs.json)" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: list
+    name: ${{ matrix.job.task }}, ${{ matrix.job.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.list.outputs.jobs) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: cmd
+    env:
+      TASK: ${{ matrix.job.task }} ${{ matrix.job.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Prepare the machine
+        shell: pwsh
+        run: |
+          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 1
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          # Large tools of the image that this build doesn't use
+          foreach ($d in 'C:\Android', 'C:\ghcup', 'C:\tools\ghc*', 'C:\Program Files\dotnet\sdk', 'C:\hostedtoolcache\windows\CodeQL', 'C:\Program Files (x86)\Android') {
+            Get-Item $d -ErrorAction SilentlyContinue | ForEach-Object { cmd /c rmdir /s /q "$($_.FullName)" }
+          }
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+      - name: Get the sources
+        run: python run.py source %TASK%
+      - name: Build without the fix
+        run: python run.py build-before %TASK%
+      - name: Check without the fix
+        run: python run.py check-before %TASK%
+      - name: Build with the fix
+        run: python run.py build-after %TASK%
+      - name: Check with the fix
+        run: python run.py check-after %TASK%
+      - name: Result
+        if: always()
+        run: python run.py result %TASK%
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results-${{ matrix.job.task }}-${{ matrix.job.arch }}
+          path: C:\results
+          retention-days: 7
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: build-logs-${{ matrix.job.task }}-${{ matrix.job.arch }}
+          path: C:\r\artifacts\log
+          retention-days: 3
+          if-no-files-found: ignore
