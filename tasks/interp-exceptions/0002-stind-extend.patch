@@ -1,0 +1,205 @@
+From 81ad549f18aed351fba83fe8ca0ee590311410a7 Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:31:23 -0800
+Subject: [PATCH] [clr-interp] Sign extend an int32 stored to a native int by
+ stind.i and stobj
+
+IL can store an int32 to a location of type native int without an explicit
+conversion, and the JIT extends the sign. The interpreter did this for
+fields, array elements and locals, but not for stind.i, stobj and a local
+that is stored in an exception filter. These copied the whole stack slot,
+and the upper half of the slot of an int32 has an arbitrary value.
+
+Always do this conversion in EmitStind.
+---
+ src/coreclr/interpreter/compiler.cpp          | 18 +++----
+ src/coreclr/interpreter/compiler.h            |  2 +-
+ .../int64/unsigned/implicit_promotion.cs      | 13 +++++
+ .../int64/unsigned/implicit_promotion_il.il   | 51 +++++++++++++++++++
+ 4 files changed, 74 insertions(+), 10 deletions(-)
+
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e15..76ac563777d 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -3220,7 +3220,7 @@ void InterpCompiler::EmitStoreVar(int32_t var)
+         AddIns(INTOP_LOAD_FRAMEVAR);
+         PushInterpType(InterpTypeI, NULL);
+         m_pLastNewIns->SetDVar(m_pStackPointer[-1].var);
+-        EmitStind(interpType, m_pVars[var].clsHnd, m_pVars[var].offset, true /* reverseSVarOrder */, false /* enableImplicitArgConversionRules */);
++        EmitStind(interpType, m_pVars[var].clsHnd, m_pVars[var].offset, true /* reverseSVarOrder */);
+         return;
+     }
+ 
+@@ -6947,7 +6947,7 @@ void InterpCompiler::EmitLdind(InterpType interpType, CORINFO_CLASS_HANDLE clsHn
+     m_pLastNewIns->SetDVar(m_pStackPointer[-1].var);
+ }
+ 
+-void InterpCompiler::EmitStind(InterpType interpType, CORINFO_CLASS_HANDLE clsHnd, int32_t offset, bool reverseSVarOrder, bool enableImplicitArgConversionRules)
++void InterpCompiler::EmitStind(InterpType interpType, CORINFO_CLASS_HANDLE clsHnd, int32_t offset, bool reverseSVarOrder)
+ {
+     int stackIndexValue;
+     int stackIndexAddress;
+@@ -6970,7 +6970,7 @@ void InterpCompiler::EmitStind(InterpType interpType, CORINFO_CLASS_HANDLE clsHn
+     {
+         EmitConv(m_pStackPointer + stackIndexValue, StackTypeR8, INTOP_CONV_R8_R4);
+     }
+-    else if (enableImplicitArgConversionRules && interpType == InterpTypeI8 && m_pStackPointer[stackIndexValue].GetStackType() == StackTypeI4) // This subtly differs from the published ECMA spec for section III.1.6, and is what is defined in the Ecma-335-Augments.md document
++    else if (interpType == InterpTypeI8 && m_pStackPointer[stackIndexValue].GetStackType() == StackTypeI4) // This subtly differs from the published ECMA spec for section III.1.6, and is what is defined in the Ecma-335-Augments.md document
+     {
+         EmitConv(m_pStackPointer + stackIndexValue, StackTypeI8, INTOP_CONV_I8_I4);
+     }
+@@ -7226,7 +7226,7 @@ void InterpCompiler::EmitStaticFieldAccess(InterpType interpFieldType, CORINFO_F
+             if (isLoad)
+                 EmitLdind(interpFieldType, pFieldInfo->structType, 0);
+             else
+-                EmitStind(interpFieldType, pFieldInfo->structType, 0, true, true /* enableImplicitArgConversionRules */);
++                EmitStind(interpFieldType, pFieldInfo->structType, 0, true);
+             break;
+     }
+ }
+@@ -9599,7 +9599,7 @@ retry_emit:
+                 }
+                 else
+                 {
+-                    EmitStind(interpType, resolvedToken.hClass, 0, false, false /* enableImplicitArgConversionRules */);
++                    EmitStind(interpType, resolvedToken.hClass, 0, false);
+                 }
+                 m_ip += 5;
+                 break;
+@@ -9612,7 +9612,7 @@ retry_emit:
+                 ResolveToken(getU4LittleEndian(m_ip + 1), CORINFO_TOKENKIND_Class, &resolvedToken);
+                 InterpType interpType = GetInterpType(m_compHnd->asCorInfoType(resolvedToken.hClass));
+                 EmitLdind(interpType, resolvedToken.hClass, 0);
+-                EmitStind(interpType, resolvedToken.hClass, 0, false, false /* enableImplicitArgConversionRules */);
++                EmitStind(interpType, resolvedToken.hClass, 0, false);
+                 m_ip += 5;
+                 break;
+             }
+@@ -10984,13 +10984,13 @@ retry_emit:
+                     m_pLastNewIns->SetSVar(m_pStackPointer[-2].var);
+                     PushInterpType(InterpTypeByRef, NULL);
+                     m_pLastNewIns->SetDVar(m_pStackPointer[-1].var);
+-                    EmitStind(interpFieldType, fieldInfo.structType, 0, true, true /* enableImplicitArgConversionRules */);
++                    EmitStind(interpFieldType, fieldInfo.structType, 0, true);
+                     m_pStackPointer--;
+                 }
+                 else
+                 {
+                     assert(fieldInfo.fieldAccessor == CORINFO_FIELD_INSTANCE);
+-                    EmitStind(interpFieldType, fieldInfo.structType, fieldInfo.offset, false, true /* enableImplicitArgConversionRules */);
++                    EmitStind(interpFieldType, fieldInfo.structType, fieldInfo.offset, false);
+                 }
+                 m_ip += 5;
+ 
+@@ -11168,7 +11168,7 @@ retry_emit:
+                     AddIns(INTOP_MEMBAR);
+                     volatile_ = false;
+                 }
+-                EmitStind(interpType, NULL, 0, false, false /* enableImplicitArgConversionRules */);
++                EmitStind(interpType, NULL, 0, false);
+                 m_ip++;
+                 break;
+             }
+diff --git a/src/coreclr/interpreter/compiler.h b/src/coreclr/interpreter/compiler.h
+index e5112a87209..cd1200d35b4 100644
+--- a/src/coreclr/interpreter/compiler.h
++++ b/src/coreclr/interpreter/compiler.h
+@@ -1036,7 +1036,7 @@ private:
+     void    EmitCalli(bool isTailCall, void* calliCookie, int callIFunctionPointerVar, CORINFO_SIG_INFO* callSiteSig);
+     bool    EmitNamedIntrinsicCall(NamedIntrinsic ni, bool nonVirtualCall, CORINFO_CLASS_HANDLE clsHnd, CORINFO_METHOD_HANDLE method, CORINFO_SIG_INFO sig);
+     void    EmitLdind(InterpType type, CORINFO_CLASS_HANDLE clsHnd, int32_t offset);
+-    void    EmitStind(InterpType type, CORINFO_CLASS_HANDLE clsHnd, int32_t offset, bool reverseSVarOrder, bool enableImplicitArgConversionRules);
++    void    EmitStind(InterpType type, CORINFO_CLASS_HANDLE clsHnd, int32_t offset, bool reverseSVarOrder);
+     void    EmitNintIndexCheck(StackInfo *spArray, StackInfo *spIndex);
+     void    EmitLdelem(int32_t opcode, InterpType type);
+     void    EmitStelem(InterpType type);
+diff --git a/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion.cs b/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion.cs
+index 0a5d2d28107..87e6aa7c10a 100644
+--- a/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion.cs
++++ b/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion.cs
+@@ -229,6 +229,19 @@ public static void TestUpcastBehavior()
+ 
+                 // bge.un: -1 >= -2 (unsigned)
+                 Assert.Equal(Environment.Is64BitProcess ? (nint)0 : (nint)1, Operator.bge_un_i32_I(-1, (nint)(-2)));
++
++                //////////////////////////////////////////////////////////////////
++                /// Test scenarios where an i32 is stored to an I
++                /////////////////////////////////////////////////////////////////
++
++                // stind.i: -2
++                Assert.Equal((nint)(-2), Operator.stind_I_i32(-2));
++
++                // stobj native int: -2
++                Assert.Equal((nint)(-2), Operator.stobj_I_i32(-2));
++
++                // stloc in an exception filter: -2
++                Assert.Equal((nint)(-2), Operator.stloc_in_filter_I_i32(-2));
+             }
+         }
+     }
+diff --git a/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion_il.il b/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion_il.il
+index 00f98530c15..5041650241a 100644
+--- a/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion_il.il
++++ b/src/tests/JIT/Methodical/int64/unsigned/implicit_promotion_il.il
+@@ -811,6 +811,57 @@
+       ret
+     } // end of method 'Operator::bge_un_i32_I'
+ 
++    .method public hidebysig static native int
++            stind_I_i32(int32 a) il managed
++    {
++      .maxstack  2
++      .locals init (native int V_0)
++      ldloca.s V_0
++      ldarg.0
++      stind.i
++      ldloc.0
++      ret
++    } // end of method 'Operator::stind_I_i32'
++
++    .method public hidebysig static native int
++            stobj_I_i32(int32 a) il managed
++    {
++      .maxstack  2
++      .locals init (native int V_0)
++      ldloca.s V_0
++      ldarg.0
++      stobj ['mscorlib']System.IntPtr
++      ldloc.0
++      ret
++    } // end of method 'Operator::stobj_I_i32'
++
++    .method public hidebysig static native int
++            stloc_in_filter_I_i32(int32 a) il managed
++    {
++      .maxstack  2
++      .locals init (native int V_0)
++      .try
++      {
++        newobj instance void ['mscorlib']System.Exception::.ctor()
++        throw
++      }
++      filter
++      {
++        pop
++        ldarg.0
++        stloc.0
++        ldc.i4.1
++        endfilter
++      }
++      {
++        pop
++        leave.s DONE
++      }
++      DONE:
++      ldloc.0
++      ret
++    } // end of method 'Operator::stloc_in_filter_I_i32'
++
+     .method public hidebysig specialname rtspecialname 
+             instance void .ctor() il managed
+     {
+-- 
+2.54.0 (Apple Git-157)
+

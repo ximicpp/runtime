@@ -1,4 +1,5 @@
 [
-  {"task": "interp-same-try", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-call-exceptions", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-stind-extend", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-same-try-cases", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-exceptions", "arch": "x64", "os": "windows-2022"}
 ]

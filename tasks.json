@@ -140,5 +140,23 @@
     "tests": [{"dirs": ["JIT/interpreter"]}],
     "before": "RESULT: the problem is reproduced",
     "after": "RESULT: all 7 checks pass"
+  },
+  "interp-stind-extend": {
+    "base": "fbef21b333ace758a94592b5347367da462baf37",
+    "tests": [{"dirs": ["JIT/interpreter"]}],
+    "before": "RESULT: the problem is reproduced",
+    "after": "RESULT: all 9 checks pass"
+  },
+  "interp-same-try-cases": {
+    "base": "fbef21b333ace758a94592b5347367da462baf37",
+    "tests": [{"dirs": ["JIT/interpreter"]}],
+    "before": "RESULT: the problems are reproduced",
+    "after": "RESULT: all 8 checks pass"
+  },
+  "interp-exceptions": {
+    "base": "fbef21b333ace758a94592b5347367da462baf37",
+    "tests": [{"dirs": ["JIT/interpreter"]}],
+    "before": "RESULT: the problems are reproduced",
+    "after": "RESULT: all 16 checks pass"
   }
 }

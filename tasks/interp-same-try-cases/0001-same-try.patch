@@ -1,0 +1,165 @@
+From d2aa1d3725bf3a2e078d7b20e5b3bed87f83d997 Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:25:18 -0800
+Subject: [PATCH] [clr-interp] Report the clauses of one try region
+ contiguously
+
+The runtime skips the other catch clauses of a try region when an
+exception leaves one of its catch handlers. It relies on
+COR_ILEXCEPTION_CLAUSE_SAMETRY, which means that a clause has the same try
+region as the previous one. In the IL, the clauses of a try that is nested
+in one of the handlers can be between these clauses. The flag was not set
+then, and a later catch of the same try could catch an exception thrown by
+an earlier one.
+
+Move each clause next to the previous clause of the same try region, as
+the JIT does.
+---
+ src/coreclr/interpreter/compiler.cpp     | 44 ++++++++++++++----------
+ src/tests/JIT/interpreter/Interpreter.cs | 38 ++++++++++++++++++++
+ 2 files changed, 63 insertions(+), 19 deletions(-)
+
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e15..2b7eb2eebbb 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -1870,27 +1870,41 @@ void InterpCompiler::BuildEHInfo()
+ 
+     INTERP_DUMP("EH info:\n");
+ 
+-    unsigned int nativeEHCount = 0;
++    // The runtime expects the clauses of a try region with multiple catch / filter handlers to be contiguous. In the IL,
++    // the clauses of a try that is nested in one of these handlers can be between them, so move each clause next to the
++    // previous clause of the same try region. The order of other clauses doesn't change.
++    TArray<CORINFO_EH_CLAUSE, MemPoolAllocator> clauses(GetMemPoolAllocator(IMK_EHClause));
+     for (unsigned int i = 0; i < getEHcount(m_methodInfo); i++)
+     {
+         CORINFO_EH_CLAUSE clause;
+-
+         getEHinfo(m_methodInfo, i, &clause);
+-        if (m_ppOffsetToBB[clause.TryOffset] != NULL)
++
++        if (m_ppOffsetToBB[clause.TryOffset] == NULL)
+         {
+-            nativeEHCount++;
++            INTERP_DUMP("  Unreachable try region at IL offset %x\n", clause.TryOffset);
++            continue;
++        }
++
++        int32_t index = clauses.GetSize();
++        for (int32_t j = clauses.GetSize() - 1; j >= 0; j--)
++        {
++            const CORINFO_EH_CLAUSE& other = clauses.GetUnderlyingArray()[j];
++            if ((other.TryOffset == clause.TryOffset) && (other.TryLength == clause.TryLength))
++            {
++                index = j + 1;
++                break;
++            }
+         }
++        clauses.InsertAt(index, clause);
+     }
+ 
+-    if (nativeEHCount == 0)
++    if (clauses.GetSize() == 0)
+     {
+         INTERP_DUMP("  None\n");
+         return;
+     }
+ 
+-    m_compHnd->setEHcount(nativeEHCount);
+-
+-    unsigned int nativeEHIndex = 0;
++    m_compHnd->setEHcount(clauses.GetSize());
+ 
+ #ifdef DEBUG
+     INTERP_DUMP("   BB overlapping EH clause counts:\n");
+@@ -1903,19 +1917,11 @@ void InterpCompiler::BuildEHInfo()
+     }
+ #endif
+ 
+-    for (unsigned int i = 0; i < getEHcount(m_methodInfo); i++)
++    for (int32_t i = 0; i < clauses.GetSize(); i++)
+     {
+-        CORINFO_EH_CLAUSE clause;
++        CORINFO_EH_CLAUSE clause = clauses.Get(i);
+         CORINFO_EH_CLAUSE nativeClause;
+ 
+-        getEHinfo(m_methodInfo, i, &clause);
+-
+-        if (m_ppOffsetToBB[clause.TryOffset] == NULL)
+-        {
+-            INTERP_DUMP("  Unreachable try region at IL offset %x\n", clause.TryOffset);
+-            continue;
+-        }
+-
+         int32_t tryStartNativeOffset;
+         int32_t tryEndNativeOffset;
+         GetNativeRangeForClause(clause.TryOffset, clause.TryOffset + clause.TryLength, &tryStartNativeOffset, &tryEndNativeOffset);
+@@ -1953,7 +1959,7 @@ void InterpCompiler::BuildEHInfo()
+         lastTryILOffset = clause.TryOffset;
+         lastTryILLength = clause.TryLength;
+ 
+-        m_compHnd->setEHinfo(nativeEHIndex++, &nativeClause);
++        m_compHnd->setEHinfo(i, &nativeClause);
+ 
+         INTERP_DUMP("  try [IR_%04x(%x), IR_%04x(%x)) ", tryStartNativeOffset, clause.TryOffset, tryEndNativeOffset, clause.TryOffset + clause.TryLength);
+         if (clause.Flags == CORINFO_EH_CLAUSE_FILTER)
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 98ee0749fcd..55a2a056595 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -1054,6 +1054,7 @@ public static void TestExceptionHandling()
+         TestModifyAlias();
+ 
+         TestThrowWithinCatch();
++        TestThrowWithinCatchBeforeNestedTry();
+         TestThrowWithinFinally();
+         TestFinallyWithInnerTryBeforeCatch();
+         TestFuncletAccessToLocals();
+@@ -1240,6 +1241,43 @@ public static void TestThrowWithinCatch()
+         }
+     }
+ 
++    public static void TestThrowWithinCatchBeforeNestedTry()
++    {
++        int x = 0;
++        try
++        {
++            try
++            {
++                throw new InvalidOperationException();
++            }
++            catch (InvalidOperationException)
++            {
++                x = 1;
++                throw new Exception();
++            }
++            catch (Exception)
++            {
++                // Must not run. The nested try is needed to show the problem.
++                x = 2;
++                try
++                {
++                    Throw();
++                }
++                catch (NullReferenceException)
++                {
++                }
++            }
++        }
++        catch (Exception)
++        {
++            x += 10;
++        }
++        if (x != 11)
++        {
++            throw null;
++        }
++    }
++
+     public static void TestThrowWithinFinally()
+     {
+         try
+-- 
+2.54.0 (Apple Git-157)
+
