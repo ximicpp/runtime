@@ -11,7 +11,7 @@ index 8116023584a90357cf714097d754079212d833b5..176082933d0e90979d8865dfcc84160f
  
  RETAIL_CONFIG_DWORD_INFO(EXTERNAL_JitHostMaxSlabCache, W("JitHostMaxSlabCache"), 0x1000000, "Sets jit host max slab cache size, 16MB default")
 diff --git a/src/coreclr/interpreter/eeinterp.cpp b/src/coreclr/interpreter/eeinterp.cpp
-index 9ff51ca520ff6641ded9ef79f518454e13277bf9..b12788e477da461023d5f81294b2811b4e329e19 100644
+index aec7c5ca1e68618faa742c74a0faae7dbf7184d9..4c207d367f1efba959ed9acacd7196e972c21cfa 100644
 --- a/src/coreclr/interpreter/eeinterp.cpp
 +++ b/src/coreclr/interpreter/eeinterp.cpp
 @@ -142,7 +142,8 @@ CorJitResult CILInterp::compileMethod(ICorJitInfo*         compHnd,

@@ -229,7 +229,7 @@ index 4412405a6a12fa4724a3e43546b1f7132c90d3a2..734b1fcb1508d50f75d9bbb994a4d4dd
      void    EmitOneArgBranch(InterpOpcode opcode, int ilOffset, int insSize);
      void    EmitTwoArgBranch(InterpOpcode opcode, int ilOffset, int insSize);
 diff --git a/src/coreclr/interpreter/eeinterp.cpp b/src/coreclr/interpreter/eeinterp.cpp
-index 0f827b52b79a6d4affb9ad7a00224565d0697eaf..9ff51ca520ff6641ded9ef79f518454e13277bf9 100644
+index 0f827b52b79a6d4affb9ad7a00224565d0697eaf..aec7c5ca1e68618faa742c74a0faae7dbf7184d9 100644
 --- a/src/coreclr/interpreter/eeinterp.cpp
 +++ b/src/coreclr/interpreter/eeinterp.cpp
 @@ -9,6 +9,16 @@
@@ -239,10 +239,10 @@ index 0f827b52b79a6d4affb9ad7a00224565d0697eaf..9ff51ca520ff6641ded9ef79f518454e
 +#include <stdlib.h>
 +#include <atomic>
 +#ifdef HOST_WINDOWS
-+#ifndef NOMINMAX
-+#define NOMINMAX
-+#endif
-+#include <windows.h>
++// windows.h defines some of the types of corhdr.h again when it comes after it
++extern "C" __declspec(dllimport) void* __stdcall LoadLibraryExA(const char* fileName, void* file, unsigned long flags);
++extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void* module, const char* procName);
++extern "C" __declspec(dllimport) unsigned long __stdcall GetLastError();
 +#else
 +#include <dlfcn.h>
 +#endif
@@ -266,8 +266,8 @@ index 0f827b52b79a6d4affb9ad7a00224565d0697eaf..9ff51ca520ff6641ded9ef79f518454e
 +    typedef void (*StartupFn)(ICorJitHost*);
 +    typedef ICorJitCompiler* (*GetJitFn)();
 +#ifdef HOST_WINDOWS
-+    HMODULE lib = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-+    if (lib == NULL)
++    void* lib = LoadLibraryExA(path, nullptr, 0x00000008 /* LOAD_WITH_ALTERED_SEARCH_PATH */);
++    if (lib == nullptr)
 +    {
 +        fprintf(stderr, "interpjit: cannot load %s, error %u\n", path, (unsigned)GetLastError());
 +        abort();
@@ -1469,7 +1469,7 @@ index 288a52df4e86142fb5855cd1192fa32e9397b86e..8497060aa2bad7482b01b35e98bc4a02
  #error Unsupported target architecture
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..68cbbeb12b88c02dfbd46655fa6a8198ffe31430
+index 0000000000000000000000000000000000000000..3595173e6e034221b6f8e42a3249b497c3889f81
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -0,0 +1,3480 @@
@@ -2217,10 +2217,10 @@ index 0000000000000000000000000000000000000000..68cbbeb12b88c02dfbd46655fa6a8198
 +                case GT_LCL_VAR:
 +                case GT_LCL_FLD:
 +                {
-+                    bool small = varTypeIsSmall(node) &&
-+                                 (node->OperIs(GT_LCL_FLD) || IsSmallInPlace(m_compiler->lvaGetDesc(node->AsLclVarCommon())) ||
-+                                  m_compiler->lvaGetDesc(node->AsLclVarCommon())->lvNormalizeOnLoad());
-+                    if (!small && CanMoveLocalRead(i, root, node->AsLclVarCommon()))
++                    bool isSmall = varTypeIsSmall(node) &&
++                                   (node->OperIs(GT_LCL_FLD) || IsSmallInPlace(m_compiler->lvaGetDesc(node->AsLclVarCommon())) ||
++                                    m_compiler->lvaGetDesc(node->AsLclVarCommon())->lvNormalizeOnLoad());
++                    if (!isSmall && CanMoveLocalRead(i, root, node->AsLclVarCommon()))
 +                    {
 +                        Contain(info, root);
 +                    }
@@ -3098,7 +3098,7 @@ index 0000000000000000000000000000000000000000..68cbbeb12b88c02dfbd46655fa6a8198
 +    {
 +        cond = ReverseCond(cond, t >= 2);
 +    }
-+    int32_t imm;
++    int32_t imm = 0;
 +    if ((t < 2) && IsImm(op1, &imm) && !IsImm(op2, &imm))
 +    {
 +        std::swap(op1, op2);
@@ -5473,7 +5473,7 @@ index 4611e0f92ba8ea4ee46605eff5f5e435b308c189..aa35de8864377e64cda22e362fbbae9d
  #else
  #error Unsupported or unset target architecture
 diff --git a/src/coreclr/jit/emit.h b/src/coreclr/jit/emit.h
-index 08d78f6fc9dda44083de81e401e8773a31242cb3..3b2b0977cc25f086c7aaf937351df2384dae3ece 100644
+index 08d78f6fc9dda44083de81e401e8773a31242cb3..597cc73975c90399f9c1020cd33172efac136eaf 100644
 --- a/src/coreclr/jit/emit.h
 +++ b/src/coreclr/jit/emit.h
 @@ -691,7 +691,7 @@ protected:
@@ -5494,6 +5494,15 @@ index 08d78f6fc9dda44083de81e401e8773a31242cb3..3b2b0977cc25f086c7aaf937351df238
  #else
  #error Unsupported or unset target architecture
  #endif
+@@ -984,7 +986,7 @@ protected:
+ 
+         /* Use whatever bits are left over for small constants */
+ 
+-#if ID_EXTRA_BITS <= 0
++#if ID_EXTRA_BITS <= 1
+ #define ID_BIT_SMALL_CNS 30 // Not 32 or 31 here to avoid breaking the math below.
+ #else
+ #define ID_BIT_SMALL_CNS (32 - ID_EXTRA_BITS)
 @@ -1284,7 +1286,7 @@ protected:
              assert(sz <= 32);
              _idCodeSize = sz;
