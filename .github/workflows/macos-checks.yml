@@ -1,0 +1,53 @@
+name: macos-checks
+on:
+  push:
+    branches: [macos-checks]
+permissions:
+  contents: read
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  BASE: fbef21b333ace758a94592b5347367da462baf37
+
+jobs:
+  native-pgo:
+    # Standard runners are free only in public repositories
+    if: ${{ !github.event.repository.private }}
+    name: native-pgo, ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, os: macos-26 }
+          - { arch: x64, os: macos-26-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Select Xcode like the official build
+        run: |
+          x="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version
+          DEVELOPER_DIR="$x/Contents/Developer" xcrun clang --version
+          df -h /
+      - name: Get the sources
+        run: ./check.sh source
+      - name: Build with the change
+        run: ./check.sh build new
+      - name: Build without native PGO
+        run: ./check.sh build base
+      - name: Check the binaries
+        run: ./check.sh binaries
+      - name: Compare the JIT time
+        run: ./check.sh time
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results-native-pgo-${{ matrix.arch }}
+          path: ~/results
+          retention-days: 7
+          if-no-files-found: ignore

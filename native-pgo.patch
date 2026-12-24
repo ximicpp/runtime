@@ -1,0 +1,34 @@
+diff --git a/eng/nativepgo.targets b/eng/nativepgo.targets
+index 9f338d70b96..f91be79e49c 100644
+--- a/eng/nativepgo.targets
++++ b/eng/nativepgo.targets
+@@ -2,11 +2,14 @@
+   <PropertyGroup>
+     <NativeOptimizationDataSupported Condition="'$(TargetOS)' == 'windows' And ('$(TargetArchitecture)' == 'x64' Or '$(TargetArchitecture)' == 'x86' Or '$(TargetArchitecture)' == 'arm64')">true</NativeOptimizationDataSupported>
+     <NativeOptimizationDataSupported Condition="'$(TargetOS)' == 'linux' And ('$(TargetArchitecture)' == 'x64' Or '$(TargetArchitecture)' == 'arm64')">true</NativeOptimizationDataSupported>
++    <NativeOptimizationDataSupported Condition="'$(TargetOS)' == 'osx' And ('$(TargetArchitecture)' == 'x64' Or '$(TargetArchitecture)' == 'arm64')">true</NativeOptimizationDataSupported>
+     <NativeOptimizationDataSupported Condition="'$(NoPgoOptimize)' == 'true'">false</NativeOptimizationDataSupported>
+     <NativeOptimizationDataSupported Condition="'$(Configuration)' != 'Release'">false</NativeOptimizationDataSupported>
+ 
+     <_NativeOptimizationDataPackageTarget>$(TargetOS)-$(TargetArchitecture.ToLower())</_NativeOptimizationDataPackageTarget>
+     <_NativeOptimizationDataPackageTarget Condition="'$(TargetOS)' == 'windows'">windows_nt-$(TargetArchitecture.ToLower())</_NativeOptimizationDataPackageTarget>
++    <!-- There is no training on macOS. The data for Linux matches most of the code. -->
++    <_NativeOptimizationDataPackageTarget Condition="'$(TargetOS)' == 'osx'">linux-$(TargetArchitecture.ToLower())</_NativeOptimizationDataPackageTarget>
+ 
+   </PropertyGroup>
+   <ItemGroup Condition="'$(optimizationPGOCoreCLRVersion)'!='' and '$(DotNetBuildSourceOnly)' != 'true'">
+diff --git a/src/coreclr/pgosupport.cmake b/src/coreclr/pgosupport.cmake
+index 077cae778a7..c0012aaa5e0 100644
+--- a/src/coreclr/pgosupport.cmake
++++ b/src/coreclr/pgosupport.cmake
+@@ -102,6 +102,10 @@ if(NOT WIN32)
+                             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-profile-instr-unprofiled>
+                             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-profile-instr-missing>
+                         )
++                        if(CLR_CMAKE_HOST_APPLE)
++                            # dsymutil reads the debug info from the object files, so keep the ones that LTO generates.
++                            add_link_options("LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/$<TARGET_PROPERTY:NAME>.lto.o")
++                        endif()
+                     endif()
+                 endif()
+             endif()
