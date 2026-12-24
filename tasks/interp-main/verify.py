@@ -43,9 +43,11 @@ shutil.copy2(products / OPTIMIZER, core_root / OPTIMIZER)
 corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
-OLD = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
-NEW = {**OLD, "DOTNET_InterpJitPath": str(core_root / OPTIMIZER)}
-MODES = {"jit": {}, "old": OLD, "new": NEW, "new-two-steps": {**NEW, "DOTNET_InterpJitTier": "1"}}
+INTERPRET = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
+OLD = {**INTERPRET, "DOTNET_InterpTieredCompilation": "0"}
+# The optimizer compiles every method, before its first call or in the background after it
+NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
+MODES = {"jit": {}, "old": OLD, "new": NEW, "new-background": {**NEW, "DOTNET_InterpTieredCompilation": "1"}}
 work = out / "work"
 work.mkdir()
 
@@ -102,8 +104,8 @@ if few:
 def one(item):
     name, dll = item
     found = {}
-    for mode in ("new", "new-two-steps", "old", "jit"):
-        if few or mode == "new" or mode != "new-two-steps" and not found["new"][0]:
+    for mode in ("new", "new-background", "old", "jit"):
+        if few or mode.startswith("new") or not (found["new"][0] and found["new-background"][0]):
             found[mode] = run(name, dll, mode)[:4]
     return name, found
 
@@ -113,7 +115,7 @@ both = 0
 with ThreadPoolExecutor(3) as pool:
     for name, found in pool.map(one, sorted(programs.items())):
         reference = found.get("old", (True,))[0]
-        for mode in ("new", "new-two-steps"):
+        for mode in ("new", "new-background"):
             if mode in found:
                 count += 1
                 if not found[mode][0]:
@@ -121,7 +123,7 @@ with ThreadPoolExecutor(3) as pool:
                     both += not reference
                     if reference:
                         failures.append(f"{name}/{mode}")
-        if few or not found["new"][0]:
+        if few or "old" in found:
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
 lines += ["", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
 finish()

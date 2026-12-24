@@ -7,6 +7,8 @@ permissions:
 env:
   DOTNET_NOLOGO: 1
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  # Python writes to a pipe here, on Windows that can fail for characters that are not in the code page
+  PYTHONIOENCODING: utf-8:replace
 
 jobs:
   list:
