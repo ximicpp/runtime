@@ -9,7 +9,7 @@ The new JIT target and the first version of the code generator are the work of [
 | Part | Files | Lines added | Lines removed |
 |---|---:|---:|---:|
 | dotnet/runtime 135775, its three commits as they are on main | 56 | 2149 | 217 |
-| `0001`, all together on 11.0.1 | 104 | 10298 | 322 |
+| `0001`, all together on 11.0.1 | 104 | 10300 | 322 |
 | `9001`, test switch | 7 | 73 | 2 |
 
 Files of `0001`:

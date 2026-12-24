@@ -8,7 +8,7 @@ import argparse, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, s
 from concurrent.futures import ThreadPoolExecutor
 
 BASE = "ee358105ac01d75539f3b08a5afd8230664af4ff"  # v11.0.1
-TREE = "7d9a85f2c4eeaef39983bfb7989925c62c38ad12"  # v11.0.1 with the patches in this directory
+TREE = "79356dec64971d96caedea4cde9bca59daa86510"  # v11.0.1 with the patches in this directory
 WINDOWS = os.name == "nt"
 sys.stdout.reconfigure(errors="replace")
 OPTIMIZER = "clrjit_universal_interp_x64" if WINDOWS else "clrjit_universal_interp_arm64"

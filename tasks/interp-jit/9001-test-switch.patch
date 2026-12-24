@@ -37,7 +37,7 @@ index 685157530ddc28f3f054975d91a44f336c5538d3..c609eadbb8b12078bfbbc886004ced52
  // 0: default, do not use interpreter except explicit opt-in via DOTNET_Interpreter
  // 1: use interpreter for everything except (1) methods that have R2R compiled code and (2) all code in System.Private.CoreLib. All code in System.Private.CoreLib falls back to JIT if there is no R2R available for it.
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index e244d212263b9dfb3817011e2bd944e9c68508b2..dc0b0639103f21cbccbc4acfdf4397794cabfa8c 100644
+index 571a04bb6ecfc708f9e4301dceba625ec09e24de..76cc47d6ae8241c4e90ca466013ec233fbb79b91 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -64,6 +64,11 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)

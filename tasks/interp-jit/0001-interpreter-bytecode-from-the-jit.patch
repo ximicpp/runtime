@@ -1832,7 +1832,7 @@ index 288a52df4e86142fb5855cd1192fa32e9397b86e..8497060aa2bad7482b01b35e98bc4a02
  #error Unsupported target architecture
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e244d212263b9dfb3817011e2bd944e9c68508b2
+index 0000000000000000000000000000000000000000..571a04bb6ecfc708f9e4301dceba625ec09e24de
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -0,0 +1,3511 @@
@@ -3482,7 +3482,7 @@ index 0000000000000000000000000000000000000000..e244d212263b9dfb3817011e2bd944e9
 +    {
 +        cond = ReverseCond(cond, t >= 2);
 +    }
-+    int32_t imm;
++    int32_t imm = 0;
 +    if ((t < 2) && IsImm(op1, &imm) && !IsImm(op2, &imm))
 +    {
 +        std::swap(op1, op2);
@@ -12899,10 +12899,10 @@ index 0000000000000000000000000000000000000000..2774dcd003eefea856491c2f6faab615
 +</Project>
 diff --git a/src/tests/JIT/interpreter/StoreInt32ToNativeInt/StoreInt32ToNativeInt.il b/src/tests/JIT/interpreter/StoreInt32ToNativeInt/StoreInt32ToNativeInt.il
 new file mode 100644
-index 0000000000000000000000000000000000000000..84d5aaefcfdef71bb9f892ccc323b3a288539866
+index 0000000000000000000000000000000000000000..ffa111a578e715569a767432878fdd8c15423521
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/StoreInt32ToNativeInt/StoreInt32ToNativeInt.il
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,489 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -13260,9 +13260,10 @@ index 0000000000000000000000000000000000000000..84d5aaefcfdef71bb9f892ccc323b3a2
 +        ret
 +    }
 +
-+    .method public static void TestEntryPoint() cil managed noinlining
++    .method public static int32 Main() cil managed noinlining
 +    {
 +        .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = ( 01 00 00 00 )
++        .entrypoint
 +        .maxstack 8
 +        .locals init (native int[], native int)
 +        ldc.i4.2
@@ -13380,6 +13381,7 @@ index 0000000000000000000000000000000000000000..84d5aaefcfdef71bb9f892ccc323b3a2
 +        call native int StoreInt32ToNativeInt::CompareExchange(int64, int32, native int[], native int&)
 +        ldstr "CompareExchange"
 +        call void StoreInt32ToNativeInt::Check(native int, string)
++        ldc.i4.s 100
 +        ret
 +    }
 +
