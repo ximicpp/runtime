@@ -80,7 +80,7 @@ programs = {}
 for script in tests.rglob("*.cmd" if WINDOWS else "*.sh"):
     dll = script.with_suffix(".dll")
     if dll.exists() and core_root not in script.parents:
-        programs[str(dll.relative_to(tests).parent).replace("\\", ".").replace("/", ".")] = dll
+        programs[str(dll.relative_to(tests).with_suffix("")).replace("\\", ".").replace("/", ".")] = dll
 for dll in tests.rglob("Interpreter.dll"):
     if dll.parent.name == "InterpreterTester":
         programs["Interpreter"] = dll
