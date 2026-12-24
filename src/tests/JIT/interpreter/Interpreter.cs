@@ -1052,6 +1052,7 @@ public class InterpreterTest
         TestFilterFailedCatchFinallyNested();
         TestFinallyBeforeCatch();
         TestModifyAlias();
+        TestCallThrowsNextToTry();
 
         TestThrowWithinCatch();
         TestThrowWithinFinally();
@@ -1219,6 +1220,82 @@ public class InterpreterTest
             {
                 throw null;
             }
+        }
+    }
+
+    // Marshalling an int as a string is not valid, so this can't be called
+    [DllImport("pinvoke")]
+    static extern void InvalidMarshalling([MarshalAs(UnmanagedType.LPStr)] int value);
+
+    // These calls throw before the target runs. The exception belongs to the call and not to the instruction after it.
+    public static void TestCallThrowsNextToTry()
+    {
+        int x = 0;
+        try
+        {
+            InvalidMarshalling(0);
+            try
+            {
+                x = 1;
+            }
+            catch (Exception)
+            {
+                x = 2;
+            }
+        }
+        catch (MarshalDirectiveException)
+        {
+            x += 10;
+        }
+        if (x != 10)
+        {
+            throw null;
+        }
+
+        // The call is the last one in the inner try
+        x = 0;
+        try
+        {
+            try
+            {
+                InvalidMarshalling(0);
+            }
+            finally
+            {
+                x = 1;
+            }
+        }
+        catch (MarshalDirectiveException)
+        {
+            x += 10;
+        }
+        if (x != 11)
+        {
+            throw null;
+        }
+
+        // An open delegate for a virtual method, without an object to call it on
+        Func<BaseClass, int> func = typeof(BaseClass).GetMethod(nameof(BaseClass.VirtualMethod)).CreateDelegate<Func<BaseClass, int>>();
+        x = 0;
+        try
+        {
+            func(null);
+            try
+            {
+                x = 1;
+            }
+            finally
+            {
+                x += 2;
+            }
+        }
+        catch (NullReferenceException)
+        {
+            x += 10;
+        }
+        if (x != 10)
+        {
+            throw null;
         }
     }
 
