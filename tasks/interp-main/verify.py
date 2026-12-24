@@ -70,6 +70,8 @@ def run(name, dll, mode, extra={}):
             code = "timeout"
     text = log.read_text(errors="replace")
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
+    if code != 100 and mode in ("new", "new-background", "project"):
+        print(f"--- {name} {mode}, exit code {code}, end of the output:", *(l[:300] for l in text.splitlines()[-20:]), "---", sep="\n", flush=True)
     if code == 100 and not extra:
         log.unlink()
     elif len(text) > 200000:
