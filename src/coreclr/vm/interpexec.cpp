@@ -14,6 +14,7 @@
 #include "comdelegate.h"
 #include "gchelpers.inl"
 #include "arraynative.inl"
+#include <minipal/intrinsics.h>
 
 #ifdef TARGET_WASMARCH
 extern "C" void SamplingProfiler_OnSamplepoint();
@@ -1006,6 +1007,19 @@ NOINLINE static void InterpTryActivateDelayedR2RCode(InterpreterFrame* pInterpre
 }
 #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
 
+static FORCEINLINE int32_t InterpPopCount(uint64_t value)
+{
+#ifdef _MSC_VER
+    // Not __popcnt64, which needs a check of the processor
+    value = value - ((value >> 1) & 0x5555555555555555);
+    value = (value & 0x3333333333333333) + ((value >> 2) & 0x3333333333333333);
+    value = (value + (value >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    return (int32_t)((value * 0x0101010101010101) >> 56);
+#else
+    return __builtin_popcountll(value);
+#endif
+}
+
 #define NULL_CHECK(o) do { if ((o) == NULL) { INTERP_THROW(kNullReferenceException); } } while (0)
 #define INTERP_THROW(exType) InterpThrow(pFrame, ip, exType)
 // Nothing is ever mapped this close to null. As for compiled code, an access there is an access to a null object: the
@@ -1731,9 +1745,13 @@ SWITCH_OPCODE:
                     ip++;
                     INTOP_NEXT;
 #endif // DEBUGGING_SUPPORTED
+#include "interpexecjops.inl"
                 INTOP_CASE(INTOP_INITLOCALS)
                     memset(LOCAL_VAR_ADDR(ip[1], void), 0, ip[2]);
                     ip += 3;
+                    INTOP_NEXT;
+                INTOP_CASE(INTOP_NOP) // only the optimizing compiler leaves these in the bytecode
+                    ip++;
                     INTOP_NEXT;
                 INTOP_CASE(INTOP_MEMBAR)
                     minipal_memory_barrier();
@@ -3676,7 +3694,8 @@ SWITCH_OPCODE:
                     int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
                     int32_t targetArgsSize = ip[5];
 
-                    DELEGATEREF delegateObj = (DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset);
+                    // The optimizing compiler may allocate the delegate in the frame, so it is not always an object on the heap.
+                    DelegateObject* delegateObj = LOCAL_VAR(callArgsOffset, DelegateObject*);
                     NULL_CHECK(delegateObj);
                     PCODE targetAddress = delegateObj->GetMethodPtr();
                     DelegateEEClass *pDelClass = (DelegateEEClass*)delegateObj->GetMethodTable()->GetClass();
@@ -3705,7 +3724,7 @@ SWITCH_OPCODE:
                         {
                             Object *pThisObj = LOCAL_VAR(callArgsOffset + INTERP_STACK_SLOT_SIZE, Object*);
                             NULL_CHECK(pThisObj);
-                            targetMethod = ResolveOpenVirtualDelegateTarget(delegateObj, pThisObj);
+                            targetMethod = ResolveOpenVirtualDelegateTarget((DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset), pThisObj);
                         }
                         else
                         {
@@ -3774,7 +3793,7 @@ SWITCH_OPCODE:
                     }
 
                     // Re-read the delegate from its slot: PrepareInterpreterCode above can trigger a GC.
-                    OBJECTREF targetMethodObj = ((DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset))->GetTarget();
+                    OBJECTREF targetMethodObj = LOCAL_VAR(callArgsOffset, DelegateObject*)->GetTarget();
                     SET_LOCAL_VAR_OBJREF(callArgsOffset, targetMethodObj);
 
                     if (((targetMethod = EntryPointToMethodDesc(targetAddress)) != NULL) ||
@@ -5160,7 +5179,6 @@ EXIT_FRAME_IN_LOOP:
                 // Labels for IR-only opcodes that are never emitted.
                 // The dispatch table needs valid labels for all enum values.
                 INTOP_CASE(INTOP_INVALID)
-                INTOP_CASE(INTOP_NOP)
                 INTOP_CASE(INTOP_DEF)
                 INTOP_CASE(INTOP_MOV_SRC_OFF)
                 INTOP_CASE(INTOP_LDIND_THIS_OFFSET)
