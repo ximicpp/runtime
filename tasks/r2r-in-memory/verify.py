@@ -44,6 +44,9 @@ def find(name):
 
 
 test = find("InMemoryAssembly.dll")
+if test and (test.parent / "IL_DLLS" / test.name).exists():
+    # The generated script has replaced the test with its precompiled version
+    test = test.parent / "IL_DLLS" / test.name
 scripts = {n: find(f"{n}.cmd") for n in ("InMemoryAssembly", "mainv1", "mainv2", "ExternalAssemblyProbe")} if WINDOWS else {}
 missing = [str(f) for f in (corerun, runtime, crossgen, dotnet, dac) if not f.exists()]
 missing += [n for n, f in {"InMemoryAssembly.dll": test, **scripts}.items() if f is None]
@@ -105,11 +108,11 @@ for source, target in ((work / "Many.cs", "library"), (kit / "DumpLibrary.cs", "
     tool("compile", dotnet, "exec", csc, "-nologo", "-noconfig", "-nostdlib", "-o+", "-unsafe", "-langversion:preview", "-nowarn:CS1701,CS1702", f"-target:{target}",
          f"-out:{work / source.with_suffix('.dll').name}", f"@{work / 'references.rsp'}", source)
 r2r = work / "r2r"
-shutil.copytree(test.parent, r2r, ignore=lambda _, names: [n for n in names if not n.endswith((".dll", ".json"))])
+shutil.copytree(test.parent.parent if test.parent.name == "IL_DLLS" else test.parent, r2r, ignore=lambda _, names: [n for n in names if not n.endswith((".dll", ".json"))])
 system = ["--targetos", "windows", "--targetarch", "x64"] if WINDOWS else ["--targetos", "osx", "--targetarch", "arm64"]
 for source in (test, work / "Many.dll", work / "DumpLibrary.dll"):
     (r2r / source.name).unlink(missing_ok=True)
-    extra = ["-r", test.parent / "*.dll"] if source == test else []
+    extra = ["-r", r2r / "*.dll"] if source == test else []
     tool("crossgen2", crossgen, source, "-o", r2r / source.name, "-r", core_root / "*.dll", *extra, *system, "-O")
 
 if a.reader:
@@ -161,7 +164,7 @@ def run_script(name):
     code, text = execute(["cmd", "/c", scripts[name]], base, out / f"script-{name}.log", scripts[name].parent)
     bad = asserts(text)
     ok = code == 0 and "END EXECUTION - PASSED" in text and not bad
-    add(f"script-{name}", ok, code, time.time() - start, (bad or re.findall(r".*(?:Error|error|exit code).*", text) or [""])[0].strip() if not ok else "", AFTER if name == "InMemoryAssembly" else True)
+    add(f"script-{name}", ok, code, time.time() - start, (bad or re.findall(r"compiled [1-9]\d* methods|.*(?:Error|error|exit ?code|FAILED).*", text) or [""])[0].strip() if not ok else "", AFTER if name == "InMemoryAssembly" else True)
 
 
 def run_many(job):

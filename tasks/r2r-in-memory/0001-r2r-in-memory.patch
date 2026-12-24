@@ -3,8 +3,8 @@ Subject: [PATCH] Use ReadyToRun code of assemblies loaded from memory
 ---
  src/coreclr/vm/peimagelayout.cpp              |  19 +--
  .../InMemoryAssembly/InMemoryAssembly.cs      | 142 ++++++++++++++++++
- .../InMemoryAssembly/InMemoryAssembly.csproj  |  16 ++
- 3 files changed, 164 insertions(+), 13 deletions(-)
+ .../InMemoryAssembly/InMemoryAssembly.csproj  |  80 ++++++++++
+ 3 files changed, 228 insertions(+), 13 deletions(-)
  create mode 100644 src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs
  create mode 100644 src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj
 
@@ -206,18 +206,23 @@ index 00000000000..6172e505c98
 +}
 diff --git a/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj
 new file mode 100644
-index 00000000000..0dbd7511797
+index 00000000000..9e11a9c5728
 --- /dev/null
 +++ b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,80 @@
 +<Project Sdk="Microsoft.NET.Sdk">
 +  <PropertyGroup>
-+    <!-- Needed for AlwaysUseCrossGen2, and the test counts the methods that are compiled -->
++    <!-- Needed for CLRTestBatchPreCommands and CLRTestBashPreCommands, and the test counts the methods that are compiled -->
 +    <RequiresProcessIsolation>true</RequiresProcessIsolation>
-+    <AlwaysUseCrossGen2>true</AlwaysUseCrossGen2>
++    <!-- The test compiles itself with crossgen2, because the components of a composite image can't be used from memory -->
++    <CrossGenTest>false</CrossGenTest>
 +    <Optimize>true</Optimize>
 +    <InterpreterIncompatible>true</InterpreterIncompatible>
 +    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <IlasmRoundTripIncompatible>true</IlasmRoundTripIncompatible>
++    <!-- crossgen2 needs a non-sanitized jitinterface library -->
++    <CLRTestTargetUnsupported Condition="'$(EnableNativeSanitizers)' != ''">true</CLRTestTargetUnsupported>
++    <CLRTestTargetUnsupported Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</CLRTestTargetUnsupported>
 +  </PropertyGroup>
 +  <ItemGroup>
 +    <Compile Include="InMemoryAssembly.cs" />
@@ -225,4 +230,63 @@ index 00000000000..0dbd7511797
 +  <ItemGroup>
 +    <ProjectReference Include="$(TestLibraryProjectPath)" />
 +  </ItemGroup>
++  <PropertyGroup>
++    <CLRTestBatchPreCommands><![CDATA[
++$(CLRTestBatchPreCommands)
++
++REM Suppress some DOTNET variables for the duration of Crossgen2 execution
++setlocal
++set "DOTNET_GCName="
++set "DOTNET_GCStress="
++set "DOTNET_HeapVerify="
++set "DOTNET_ReadyToRun="
++
++if not exist IL_DLLS\InMemoryAssembly.dll (
++    md IL_DLLS
++    copy /y InMemoryAssembly.dll IL_DLLS\InMemoryAssembly.dll
++)
++if not exist IL_DLLS\InMemoryAssembly.dll (
++    echo FAILED to copy InMemoryAssembly.dll to IL_DLLS
++    exit /b 1
++)
++
++%Core_Root%\crossgen2\crossgen2.exe -r:%Core_Root%\*.dll -o:InMemoryAssembly.dll IL_DLLS\InMemoryAssembly.dll
++
++set CrossGenStatus=!ERRORLEVEL!
++IF NOT !CrossGenStatus!==0 (
++    ECHO Crossgen failed with exitcode - !CrossGenStatus!
++    Exit /b 1
++)
++
++endlocal
++]]></CLRTestBatchPreCommands>
++    <CLRTestBashPreCommands><![CDATA[
++$(CLRTestBashPreCommands)
++
++# Suppress some DOTNET variables for the duration of Crossgen2 execution
++export -n DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
++
++if [ ! -f IL_DLLS/InMemoryAssembly.dll ]
++then
++  mkdir -p IL_DLLS
++  cp InMemoryAssembly.dll IL_DLLS/InMemoryAssembly.dll
++fi
++if [ ! -f IL_DLLS/InMemoryAssembly.dll ]
++then
++  echo Failed to copy InMemoryAssembly.dll to IL_DLLS
++  exit 1
++fi
++
++"$CORE_ROOT"/crossgen2/crossgen2 -r:"$CORE_ROOT"/*.dll -o:InMemoryAssembly.dll IL_DLLS/InMemoryAssembly.dll
++
++__cgExitCode=$?
++if [ $__cgExitCode -ne 0 ]
++then
++  echo Crossgen failed with exitcode: $__cgExitCode
++  exit 1
++fi
++
++export DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
++]]></CLRTestBashPreCommands>
++  </PropertyGroup>
 +</Project>
