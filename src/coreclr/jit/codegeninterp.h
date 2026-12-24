@@ -60,6 +60,14 @@ class InterpCodeGen
         bool     isAbs = false; // the address is the constant in offset
     };
 
+    struct ILMapping
+    {
+        int32_t          slot; // index in m_code
+        IPmappingDscKind kind;
+        ILLocation       location;
+        bool             isLabel; // first mapping of a block
+    };
+
     struct ArgRange
     {
         int32_t start;
@@ -106,12 +114,14 @@ class InterpCodeGen
     jitstd::vector<NodeInfo>    m_nodes;
     jitstd::vector<BranchReloc> m_relocs;
     jitstd::vector<ArgRange>    m_argRanges;
+    jitstd::vector<ILMapping>   m_ilMappings;
     jitstd::vector<int32_t>     m_toRelease; // temps consumed by the node that is being emitted
 
     int32_t*    m_blockOffset = nullptr;
     BasicBlock* m_block       = nullptr;
     int32_t     m_lastInstr   = -1; // start of the previous instruction in the same block
     bool        m_inLoop      = false;
+    bool        m_blockHasLabelMapping = false;
 
     [[noreturn]] void Bailout(const char* reason);
 
@@ -143,6 +153,7 @@ class InterpCodeGen
     int32_t   Constant(int64_t value, bool is8);
     int32_t   LocalOffset(GenTreeLclVarCommon* node);
     bool      IsSmallInPlace(LclVarDsc* varDsc);
+    bool      IsInParent(LclVarDsc* varDsc);
     bool      IsImm(GenTree* node, int32_t* value);
     AddrMode  GetAddr(GenTree* addr);
     bool      MatchAddr(GenTree* addr, AddrMode* am, bool mark, int32_t root);
@@ -164,6 +175,9 @@ class InterpCodeGen
     void    EmitStructMove(int32_t dst, int32_t src, unsigned size);
     void    EmitLoad(var_types type, int32_t dst, const AddrMode& am);
     void    EmitStore(var_types type, const AddrMode& am, int32_t src, bool barrier);
+    int32_t EmitBase(const AddrMode& am, int32_t* offset);
+    bool    IsScaledIndex(const AddrMode& am, var_types type);
+    bool    FillsSlots(GenTree* addr, unsigned size);
     void    EmitLocalStore(var_types type, int32_t dst, int32_t src);
     void    EmitLea(int32_t dst, const AddrMode& am);
     void    EmitStructTo(int32_t dst, GenTree* data, ClassLayout* layout);
@@ -184,6 +198,8 @@ class InterpCodeGen
     void PatchBranches();
     void BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize);
     void BuildEHInfo();
+    void AddILMapping(IPmappingDscKind kind, const DebugInfo& di);
+    void BuildILMappings();
     void BuildGCInfo(uint32_t codeSizeBytes);
 
 public:

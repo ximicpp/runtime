@@ -13887,6 +13887,10 @@ static void LogJitMethodEnd(MethodDesc* ftn)
 #endif // LOGGING
 }
 
+#ifdef FEATURE_INTERPRETER
+thread_local bool t_optimizeInterpreterCode; // set on the thread that recompiles interpreted methods
+#endif
+
 // ********************************************************************
 //                  README!!
 // ********************************************************************
@@ -13894,9 +13898,6 @@ static void LogJitMethodEnd(MethodDesc* ftn)
 // The reason that this is named UnsafeJitFunction is that this helper
 // method is not thread safe!  When multiple threads get in here for
 // the same pMD, ALL of them MUST return the SAME value.
-#ifdef FEATURE_INTERPRETER
-thread_local bool t_optimizeInterpreterCode; // set on the thread that recompiles interpreted methods
-#endif
 PCODE UnsafeJitFunction(PrepareCodeConfig* config,
                         _In_opt_ COR_ILMETHOD_DECODER* ILHeader,
                         _Out_ bool* isTier0,

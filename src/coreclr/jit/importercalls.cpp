@@ -5899,7 +5899,7 @@ GenTree* Compiler::impIntrinsic(CORINFO_CLASS_HANDLE    clsHnd,
     {
 #ifdef TARGET_WASM
         NYI_WASM("Unhandled must expand intrinsic");
-#else
+#elif !defined(TARGET_INTERP) // which leaves such methods to the simple interpreter compiler
         assert(!"Unhandled must expand intrinsic, throwing NotImplementedException");
 #endif
         return impUnsupportedNamedIntrinsic(CORINFO_HELP_THROW_NOT_IMPLEMENTED, method, sig, mustExpand);
@@ -9665,6 +9665,8 @@ bool Compiler::IsTargetIntrinsic(NamedIntrinsic intrinsicName)
         case NI_System_Math_Abs:
         case NI_System_Math_Ceiling:
         case NI_System_Math_Floor:
+        case NI_System_Math_MaxNative:
+        case NI_System_Math_MinNative:
         case NI_System_Math_Round:
         case NI_System_Math_Sqrt:
         case NI_System_Math_Truncate:
@@ -9994,7 +9996,9 @@ void Compiler::impDevirtualizeCall(GenTreeCall*            call,
     // It may or may not know enough to devirtualize...
     if (isInterface)
     {
+#ifndef TARGET_INTERP // which marks all virtual and interface calls as vtable calls
         assert(call->IsVirtualStub() || call->IsGenericVirtual(this));
+#endif // !TARGET_INTERP
         JITDUMP("--- base class is interface\n");
     }
 

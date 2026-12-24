@@ -10615,13 +10615,13 @@ ValueNum ValueNumStore::EvalMathFuncBinary(var_types typ, NamedIntrinsic gtMathF
                     break;
                 }
 
-#if defined(TARGET_RISCV64) || defined(TARGET_WASM)
+#if defined(TARGET_RISCV64) || defined(TARGET_WASM) || defined(TARGET_INTERP)
                 case NI_System_Math_MaxNative:
                 {
                     assert(typ == TypeOfVN(arg1VN));
                     double arg1Val = GetConstantDouble(arg1VN);
-#if defined(TARGET_WASM)
-                    // WASM lowers MaxNative to a NaN-propagating max instruction.
+#if defined(TARGET_WASM) || defined(TARGET_INTERP)
+                    // WASM and the interpreter lower MaxNative to a NaN-propagating max instruction.
                     res = FloatingPointUtils::maximum(arg0Val, arg1Val);
 #else
                     res = FloatingPointUtils::maximumNumber(arg0Val, arg1Val);
@@ -10633,15 +10633,15 @@ ValueNum ValueNumStore::EvalMathFuncBinary(var_types typ, NamedIntrinsic gtMathF
                 {
                     assert(typ == TypeOfVN(arg1VN));
                     double arg1Val = GetConstantDouble(arg1VN);
-#if defined(TARGET_WASM)
-                    // WASM lowers MinNative to a NaN-propagating min instruction.
+#if defined(TARGET_WASM) || defined(TARGET_INTERP)
+                    // WASM and the interpreter lower MinNative to a NaN-propagating min instruction.
                     res = FloatingPointUtils::minimum(arg0Val, arg1Val);
 #else
                     res = FloatingPointUtils::minimumNumber(arg0Val, arg1Val);
 #endif
                     break;
                 }
-#endif // TARGET_RISCV64 || TARGET_WASM
+#endif // TARGET_RISCV64 || TARGET_WASM || TARGET_INTERP
 
                 default:
                     // the above are the only binary math intrinsics at the time of this writing.
@@ -10785,9 +10785,9 @@ ValueNum ValueNumStore::EvalMathFuncBinary(var_types typ, NamedIntrinsic gtMathF
                 break;
 #endif // TARGET_RISCV64
 
-#if defined(TARGET_RISCV64) || defined(TARGET_WASM)
+#if defined(TARGET_RISCV64) || defined(TARGET_WASM) || defined(TARGET_INTERP)
             case NI_System_Math_MaxNative:
-#if defined(TARGET_WASM)
+#if defined(TARGET_WASM) || defined(TARGET_INTERP)
                 // WASM lowers MaxNative to a NaN-propagating max instruction.
                 vnf = VNF_Max;
 #else
@@ -10796,14 +10796,14 @@ ValueNum ValueNumStore::EvalMathFuncBinary(var_types typ, NamedIntrinsic gtMathF
                 break;
 
             case NI_System_Math_MinNative:
-#if defined(TARGET_WASM)
+#if defined(TARGET_WASM) || defined(TARGET_INTERP)
                 // WASM lowers MinNative to a NaN-propagating min instruction.
                 vnf = VNF_Min;
 #else
                 vnf = VNF_MinNumber;
 #endif
                 break;
-#endif // TARGET_RISCV64 || TARGET_WASM
+#endif // TARGET_RISCV64 || TARGET_WASM || TARGET_INTERP
 
             case NI_System_Math_Pow:
                 vnf = VNF_Pow;

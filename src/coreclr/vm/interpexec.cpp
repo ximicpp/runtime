@@ -14,6 +14,7 @@
 #include "comdelegate.h"
 #include "gchelpers.inl"
 #include "arraynative.inl"
+#include <minipal/intrinsics.h>
 
 #ifdef TARGET_WASM
 extern "C" void SamplingProfiler_OnSamplepoint();
@@ -941,25 +942,29 @@ NOINLINE static void InterpThrow(InterpMethodContextFrame* pFrame, const int32_t
     COMPlusThrow(exType);
 }
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#include <intrin.h>
-static FORCEINLINE int __builtin_clz(uint32_t v) { unsigned long i; _BitScanReverse(&i, v); return 31 - (int)i; }
-static FORCEINLINE int __builtin_ctz(uint32_t v) { unsigned long i; _BitScanForward(&i, v); return (int)i; }
-static FORCEINLINE int __builtin_clzll(uint64_t v) { unsigned long i; _BitScanReverse64(&i, v); return 63 - (int)i; }
-static FORCEINLINE int __builtin_ctzll(uint64_t v) { unsigned long i; _BitScanForward64(&i, v); return (int)i; }
-#ifdef HOST_ARM64
-static FORCEINLINE int __builtin_popcount(uint32_t v) { return (int)_CountOneBits(v); }
-static FORCEINLINE int __builtin_popcountll(uint64_t v) { return (int)_CountOneBits64(v); }
+static FORCEINLINE int32_t InterpPopCount(uint64_t value)
+{
+#ifdef _MSC_VER
+    // Not __popcnt64, which needs a check of the processor
+    value = value - ((value >> 1) & 0x5555555555555555);
+    value = (value & 0x3333333333333333) + ((value >> 2) & 0x3333333333333333);
+    value = (value + (value >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    return (int32_t)((value * 0x0101010101010101) >> 56);
 #else
-static FORCEINLINE int __builtin_popcount(uint32_t v) { return (int)__popcnt(v); }
-static FORCEINLINE int __builtin_popcountll(uint64_t v) { return (int)__popcnt64(v); }
+    return __builtin_popcountll(value);
 #endif
-#endif // _MSC_VER && !__clang__
+}
 
 #define NULL_CHECK(o) do { if ((o) == NULL) { INTERP_THROW(kNullReferenceException); } } while (0)
 #define INTERP_THROW(exType) InterpThrow(pFrame, ip, exType)
-// The optimizing compiler relies on small offsets from a null base faulting, so treat the first 64 KB as null.
-#define NULL_CHECK_SMALL(o) do { if (UNLIKELY((size_t)(o) < 0x10000)) { INTERP_THROW(kNullReferenceException); } } while (0)
+// Nothing is ever mapped this close to null. As for compiled code, an access there is an access to a null object: the
+// optimizing compiler adds small offsets to addresses without a null check.
+#ifdef TARGET_WASM
+#define INTERP_NULL_AREA_SIZE 1024 // static data can start here, see maxUncheckedOffsetForNullObject
+#else
+#define INTERP_NULL_AREA_SIZE (64 * 1024)
+#endif
+#define NULL_CHECK_SMALL(o) do { if (UNLIKELY((size_t)(o) < INTERP_NULL_AREA_SIZE)) { INTERP_THROW(kNullReferenceException); } } while (0)
 
 // When enabled, each opcode dispatches directly to the next one via an indirect goto,
 // avoiding the overhead of the central switch dispatch.
@@ -1642,6 +1647,9 @@ SWITCH_OPCODE:
                 INTOP_CASE(INTOP_INITLOCALS)
                     memset(LOCAL_VAR_ADDR(ip[1], void), 0, ip[2]);
                     ip += 3;
+                    INTOP_NEXT;
+                INTOP_CASE(INTOP_NOP) // only the optimizing compiler leaves these in the bytecode
+                    ip++;
                     INTOP_NEXT;
                 INTOP_CASE(INTOP_TIER_COUNT)
                 {
@@ -2864,7 +2872,7 @@ SWITCH_OPCODE:
 #define LDIND(dtype, ftype)                                 \
     do {                                                    \
         char *src = LOCAL_VAR(ip[2], char*);                \
-        NULL_CHECK_SMALL(src);                                    \
+        NULL_CHECK_SMALL(src);                              \
         LOCAL_VAR(ip[1], dtype) = *(ftype*)(src + ip[3]);   \
         ip += 4;                                            \
     } while (0)
@@ -2907,7 +2915,7 @@ SWITCH_OPCODE:
     do                                                              \
     {                                                               \
         char *dst = LOCAL_VAR(ip[1], char*);                        \
-        NULL_CHECK_SMALL(dst);                                            \
+        NULL_CHECK_SMALL(dst);                                      \
         *(ftype*)(dst + ip[3]) = (ftype)(LOCAL_VAR(ip[2], dtype));  \
         ip += 4;                                                    \
     } while (0)
@@ -3439,15 +3447,12 @@ SWITCH_OPCODE:
 #endif // FEATURE_CACHED_INTERFACE_DISPATCH
 #ifndef FEATURE_PORTABLE_ENTRYPOINTS
 // If we're not using portable entrypoints, we can use NonVirtualEntry2MethodDesc to figure out where tailcalls go. Since this is
-// somewhat expensive, we only do it for tailcalls which are relatively rare.
-// TODO-Interpreter: It is plausible that we might want to do the NonVirtualEntry2MethodDesc check for non-tailcall calli as well
-//                   or possibly a slight variant where we build a path for NonVitualEntry2MethodDesc which is lock-free but might fail
+// somewhat expensive, we only do it for tailcalls which are relatively rare. Other calls use EntryPointToMethodDesc, which
+// remembers its results, but does not recognize every entry point.
                     else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL)
                     {
                         goto CALL_INTERP_METHOD;
                     }
-#endif // !FEATURE_PORTABLE_ENTRYPOINTS
-#ifndef FEATURE_PORTABLE_ENTRYPOINTS
                     else if ((targetMethod = EntryPointToMethodDesc(calliFunctionPointer)) != NULL)
                     {
                         goto CALL_INTERP_METHOD;
@@ -3541,7 +3546,8 @@ SWITCH_OPCODE:
                     int32_t targetArgsSize = ip[5];
                     ip += 6;
 
-                    DELEGATEREF* delegateObj = LOCAL_VAR_ADDR(callArgsOffset, DELEGATEREF);
+                    // The optimizing compiler may allocate the delegate in the frame, so it is not always an object on the heap.
+                    DelegateObject** delegateObj = LOCAL_VAR_ADDR(callArgsOffset, DelegateObject*);
                     NULL_CHECK(*delegateObj);
                     PCODE targetAddress = (*delegateObj)->GetMethodPtr();
                     DelegateEEClass *pDelClass = (DelegateEEClass*)(*delegateObj)->GetMethodTable()->GetClass();
@@ -3570,7 +3576,7 @@ SWITCH_OPCODE:
                         {
                             OBJECTREF *pThisArg = LOCAL_VAR_ADDR(callArgsOffset + INTERP_STACK_SLOT_SIZE, OBJECTREF);
                             NULL_CHECK(*pThisArg);
-                            targetMethod = ResolveOpenVirtualDelegateTarget(*delegateObj, pThisArg);
+                            targetMethod = ResolveOpenVirtualDelegateTarget((DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset), pThisArg);
                         }
                         else
                         {
@@ -3814,7 +3820,7 @@ CALL_INTERP_METHOD:
                 INTOP_CASE(INTOP_ZEROBLK_IMM)
                 {
                     void* dst = LOCAL_VAR(ip[1], void*);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     memset(dst, 0, ip[2]);
                     ip += 3;
                     INTOP_NEXT;
@@ -4348,7 +4354,7 @@ do {                                                                           \
                 INTOP_CASE(INTOP_COMPARE_EXCHANGE_U1)
                 {
                     uint8_t* dst = LOCAL_VAR(ip[2], uint8_t*);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     uint8_t newValue = LOCAL_VAR(ip[3], uint8_t);
                     uint8_t comparand = LOCAL_VAR(ip[4], uint8_t);
                     // Since our Interlocked API doesn't support 8-bit exchange, we implement this via a loop and CompareExchange
@@ -4379,7 +4385,7 @@ do {                                                                           \
                 INTOP_CASE(INTOP_COMPARE_EXCHANGE_U2)
                 {
                     uint16_t* dst = LOCAL_VAR(ip[2], uint16_t*);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     uint16_t newValue = LOCAL_VAR(ip[3], uint16_t);
                     uint16_t comparand = LOCAL_VAR(ip[4], uint16_t);
                     // Since our Interlocked API doesn't support 16-bit exchange, we implement this via a loop and CompareExchange
@@ -4417,7 +4423,7 @@ do {                                                                           \
 do                                                                      \
 {                                                                       \
     type* dst = (type*)LOCAL_VAR(ip[2], void*);                         \
-    NULL_CHECK(dst);                                                    \
+    NULL_CHECK_SMALL(dst);                                              \
     type newValue = LOCAL_VAR(ip[3], type);                             \
     type comparand = LOCAL_VAR(ip[4], type);                            \
     type old = InterlockedCompareExchangeT(dst, newValue, comparand);   \
@@ -4441,7 +4447,7 @@ do                                                                      \
 do                                                                      \
 {                                                                       \
     type* dst = LOCAL_VAR(ip[2], type*);                                \
-    NULL_CHECK(dst);                                                    \
+    NULL_CHECK_SMALL(dst);                                              \
     type newValue = LOCAL_VAR(ip[3], type);                             \
     type old = InterlockedExchangeT(dst, newValue);                     \
     LOCAL_VAR(ip[1], type) = old;                                       \
@@ -4451,7 +4457,7 @@ do                                                                      \
                 INTOP_CASE(INTOP_EXCHANGE_U1)
                 {
                     uint8_t* dst = LOCAL_VAR(ip[2], uint8_t*);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     uint8_t newValue = LOCAL_VAR(ip[3], uint8_t);
                     // Since our Interlocked API doesn't support 8-bit exchange, we implement this via a loop and CompareExchange
                     // This is not optimal, but 8-bit exchange is not a common operation.
@@ -4475,7 +4481,7 @@ do                                                                      \
                 INTOP_CASE(INTOP_EXCHANGE_U2)
                 {
                     uint16_t* dst = LOCAL_VAR(ip[2], uint16_t*);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     uint16_t newValue = LOCAL_VAR(ip[3], uint16_t);
                     // Since our Interlocked API doesn't support 16-bit exchange, we implement this via a loop and CompareExchange
                     // This is not optimal, but 16-bit exchange is not a common operation.
@@ -4517,7 +4523,7 @@ do                                                                      \
                 INTOP_CASE(INTOP_EXCHANGEADD_I4)
                 {
                     LONG* dst = LOCAL_VAR(ip[2], LONG*);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     LONG newValue = LOCAL_VAR(ip[3], LONG);
                     LONG old = InterlockedExchangeAdd(dst, newValue);
                     LOCAL_VAR(ip[1], LONG) = old;
@@ -4528,7 +4534,7 @@ do                                                                      \
                 INTOP_CASE(INTOP_EXCHANGEADD_I8)
                 {
                     LONG64* dst = LOCAL_VAR(ip[2], LONG64*);
-                    NULL_CHECK(dst);
+                    NULL_CHECK_SMALL(dst);
                     LONG64 newValue = LOCAL_VAR(ip[3], LONG64);
                     LONG64 old = InterlockedExchangeAdd64(dst, newValue);
                     LOCAL_VAR(ip[1], LONG64) = old;
@@ -4927,7 +4933,6 @@ do                                                                      \
                 // Labels for IR-only opcodes that are never emitted.
                 // The dispatch table needs valid labels for all enum values.
                 INTOP_CASE(INTOP_INVALID)
-                INTOP_CASE(INTOP_NOP)
                 INTOP_CASE(INTOP_DEF)
                 INTOP_CASE(INTOP_MOV_SRC_OFF)
                     EEPOLICY_HANDLE_FATAL_ERROR_WITH_MESSAGE(COR_E_EXECUTIONENGINE, W("Unimplemented or invalid interpreter opcode\n"));

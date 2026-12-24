@@ -9,6 +9,16 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <atomic>
+#ifdef HOST_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 /*****************************************************************************/
 ICorJitHost* g_interpHost        = nullptr;
@@ -60,16 +70,6 @@ static CORINFO_MODULE_HANDLE g_interpModule = NULL;
 //****************************************************************************
 // The optimizing compiler is a RyuJIT build that produces interpreter bytecode. It returns CORJIT_SKIPPED
 // for the methods that it does not support.
-#include <atomic>
-#include <stdlib.h>
-#ifdef HOST_WINDOWS
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
 static ICorJitCompiler* LoadOptimizingCompiler()
 {
     const char* path = getenv("DOTNET_InterpJitPath");

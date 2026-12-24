@@ -7491,8 +7491,8 @@ unsigned Compiler::gtSetEvalOrder(GenTree* tree)
                         level++;
                         break;
                     }
-#elif defined(TARGET_WASM)
-                    // WASM lowers MaxNative/MinNative to native min/max instructions. Used
+#elif defined(TARGET_WASM) || defined(TARGET_INTERP)
+                    // WASM and the interpreter lower MaxNative/MinNative to native min/max instructions. Used
                     // both by user calls and by morph's float -> small int saturating clamp.
                     case NI_System_Math_MaxNative:
                     case NI_System_Math_MinNative:
@@ -7500,7 +7500,7 @@ unsigned Compiler::gtSetEvalOrder(GenTree* tree)
                         level++;
                         break;
                     }
-#endif // TARGET_RISCV64 || TARGET_WASM
+#endif // TARGET_RISCV64 || TARGET_WASM || TARGET_INTERP
 
                     default:
                         assert(!"Unknown binary GT_INTRINSIC operator");

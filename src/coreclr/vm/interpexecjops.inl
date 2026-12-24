@@ -866,6 +866,20 @@
                     ip += 3;
                     INTOP_NEXT;
                 }
+                INTOP_CASE(INTOP_J_MAX_R4) // returns NaN if one of the operands is NaN
+                {
+                    float a = LOCAL_VAR(ip[2], float), b = LOCAL_VAR(ip[3], float);
+                    LOCAL_VAR(ip[1], float) = ((a != a) || (a > b)) ? a : b;
+                    ip += 4;
+                    INTOP_NEXT;
+                }
+                INTOP_CASE(INTOP_J_MIN_R4) // returns NaN if one of the operands is NaN
+                {
+                    float a = LOCAL_VAR(ip[2], float), b = LOCAL_VAR(ip[3], float);
+                    LOCAL_VAR(ip[1], float) = ((a != a) || (a < b)) ? a : b;
+                    ip += 4;
+                    INTOP_NEXT;
+                }
                 INTOP_CASE(INTOP_J_ROUND_R4)
                 {
                     LOCAL_VAR(ip[1], float) = rintf(LOCAL_VAR(ip[2], float));
@@ -917,6 +931,20 @@
                     ip += 3;
                     INTOP_NEXT;
                 }
+                INTOP_CASE(INTOP_J_MAX_R8) // returns NaN if one of the operands is NaN
+                {
+                    double a = LOCAL_VAR(ip[2], double), b = LOCAL_VAR(ip[3], double);
+                    LOCAL_VAR(ip[1], double) = ((a != a) || (a > b)) ? a : b;
+                    ip += 4;
+                    INTOP_NEXT;
+                }
+                INTOP_CASE(INTOP_J_MIN_R8) // returns NaN if one of the operands is NaN
+                {
+                    double a = LOCAL_VAR(ip[2], double), b = LOCAL_VAR(ip[3], double);
+                    LOCAL_VAR(ip[1], double) = ((a != a) || (a < b)) ? a : b;
+                    ip += 4;
+                    INTOP_NEXT;
+                }
                 INTOP_CASE(INTOP_J_ROUND_R8)
                 {
                     LOCAL_VAR(ip[1], double) = rint(LOCAL_VAR(ip[2], double));
@@ -925,7 +953,9 @@
                 }
                 INTOP_CASE(INTOP_J_LDX_I1)
                 {
-                    LOCAL_VAR(ip[1], int32_t) = *(int8_t*)(LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int8_t) + ip[4]);
+                    char* addr = LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int8_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    LOCAL_VAR(ip[1], int32_t) = *(int8_t*)addr;
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -937,7 +967,9 @@
                 }
                 INTOP_CASE(INTOP_J_LDX_U1)
                 {
-                    LOCAL_VAR(ip[1], int32_t) = *(uint8_t*)(LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(uint8_t) + ip[4]);
+                    char* addr = LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(uint8_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    LOCAL_VAR(ip[1], int32_t) = *(uint8_t*)addr;
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -949,7 +981,9 @@
                 }
                 INTOP_CASE(INTOP_J_LDX_I2)
                 {
-                    LOCAL_VAR(ip[1], int32_t) = *(int16_t*)(LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int16_t) + ip[4]);
+                    char* addr = LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int16_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    LOCAL_VAR(ip[1], int32_t) = *(int16_t*)addr;
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -961,7 +995,9 @@
                 }
                 INTOP_CASE(INTOP_J_LDX_U2)
                 {
-                    LOCAL_VAR(ip[1], int32_t) = *(uint16_t*)(LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(uint16_t) + ip[4]);
+                    char* addr = LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(uint16_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    LOCAL_VAR(ip[1], int32_t) = *(uint16_t*)addr;
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -973,7 +1009,9 @@
                 }
                 INTOP_CASE(INTOP_J_LDX_4)
                 {
-                    LOCAL_VAR(ip[1], int32_t) = *(int32_t*)(LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int32_t) + ip[4]);
+                    char* addr = LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int32_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    LOCAL_VAR(ip[1], int32_t) = *(int32_t*)addr;
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -985,7 +1023,9 @@
                 }
                 INTOP_CASE(INTOP_J_LDX_8)
                 {
-                    LOCAL_VAR(ip[1], int64_t) = *(int64_t*)(LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int64_t) + ip[4]);
+                    char* addr = LOCAL_VAR(ip[2], char*) + (size_t)LOCAL_VAR(ip[3], uint32_t) * sizeof(int64_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    LOCAL_VAR(ip[1], int64_t) = *(int64_t*)addr;
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -997,7 +1037,9 @@
                 }
                 INTOP_CASE(INTOP_J_STX_1)
                 {
-                    *(int8_t*)(LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int8_t) + ip[4]) = (int8_t)LOCAL_VAR(ip[3], int32_t);
+                    char* addr = LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int8_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    *(int8_t*)addr = (int8_t)LOCAL_VAR(ip[3], int32_t);
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -1009,7 +1051,9 @@
                 }
                 INTOP_CASE(INTOP_J_STX_2)
                 {
-                    *(int16_t*)(LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int16_t) + ip[4]) = (int16_t)LOCAL_VAR(ip[3], int32_t);
+                    char* addr = LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int16_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    *(int16_t*)addr = (int16_t)LOCAL_VAR(ip[3], int32_t);
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -1021,7 +1065,9 @@
                 }
                 INTOP_CASE(INTOP_J_STX_4)
                 {
-                    *(int32_t*)(LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int32_t) + ip[4]) = (int32_t)LOCAL_VAR(ip[3], int32_t);
+                    char* addr = LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int32_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    *(int32_t*)addr = (int32_t)LOCAL_VAR(ip[3], int32_t);
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -1033,7 +1079,9 @@
                 }
                 INTOP_CASE(INTOP_J_STX_8)
                 {
-                    *(int64_t*)(LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int64_t) + ip[4]) = (int64_t)LOCAL_VAR(ip[3], int64_t);
+                    char* addr = LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(int64_t) + ip[4];
+                    NULL_CHECK_SMALL(addr);
+                    *(int64_t*)addr = (int64_t)LOCAL_VAR(ip[3], int64_t);
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -1045,8 +1093,10 @@
                 }
                 INTOP_CASE(INTOP_J_STX_REF)
                 {
+                    char* addr = LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(void*) + ip[4];
+                    NULL_CHECK_SMALL(addr);
                     OBJECTREF storeObj = LOCAL_VAR_OBJREF(ip[3]);
-                    SetObjectReferenceUnchecked((OBJECTREF*)(LOCAL_VAR(ip[1], char*) + (size_t)LOCAL_VAR(ip[2], uint32_t) * sizeof(void*) + ip[4]), storeObj);
+                    SetObjectReferenceUnchecked((OBJECTREF*)addr, storeObj);
                     ip += 5;
                     INTOP_NEXT;
                 }
@@ -1245,37 +1295,37 @@
                 }
                 INTOP_CASE(INTOP_J_LZCNT_I4)
                 {
-                    uint32_t v = LOCAL_VAR(ip[2], uint32_t); LOCAL_VAR(ip[1], int32_t) = v ? __builtin_clz(v) : 32;
+                    uint32_t v = LOCAL_VAR(ip[2], uint32_t); uint32_t i; LOCAL_VAR(ip[1], int32_t) = minipal_bit_scan_reverse(&i, v) ? 31 - (int32_t)i : 32;
                     ip += 3;
                     INTOP_NEXT;
                 }
                 INTOP_CASE(INTOP_J_TZCNT_I4)
                 {
-                    uint32_t v = LOCAL_VAR(ip[2], uint32_t); LOCAL_VAR(ip[1], int32_t) = v ? __builtin_ctz(v) : 32;
+                    uint32_t v = LOCAL_VAR(ip[2], uint32_t); uint32_t i; LOCAL_VAR(ip[1], int32_t) = minipal_bit_scan_forward(&i, v) ? (int32_t)i : 32;
                     ip += 3;
                     INTOP_NEXT;
                 }
                 INTOP_CASE(INTOP_J_POPCNT_I4)
                 {
-                    LOCAL_VAR(ip[1], int32_t) = __builtin_popcount(LOCAL_VAR(ip[2], uint32_t));
+                    LOCAL_VAR(ip[1], int32_t) = InterpPopCount(LOCAL_VAR(ip[2], uint32_t));
                     ip += 3;
                     INTOP_NEXT;
                 }
                 INTOP_CASE(INTOP_J_LZCNT_I8)
                 {
-                    uint64_t v = LOCAL_VAR(ip[2], uint64_t); LOCAL_VAR(ip[1], int32_t) = v ? __builtin_clzll(v) : 64;
+                    uint64_t v = LOCAL_VAR(ip[2], uint64_t); uint32_t i; LOCAL_VAR(ip[1], int32_t) = minipal_bit_scan_reverse64(&i, v) ? 63 - (int32_t)i : 64;
                     ip += 3;
                     INTOP_NEXT;
                 }
                 INTOP_CASE(INTOP_J_TZCNT_I8)
                 {
-                    uint64_t v = LOCAL_VAR(ip[2], uint64_t); LOCAL_VAR(ip[1], int32_t) = v ? __builtin_ctzll(v) : 64;
+                    uint64_t v = LOCAL_VAR(ip[2], uint64_t); uint32_t i; LOCAL_VAR(ip[1], int32_t) = minipal_bit_scan_forward64(&i, v) ? (int32_t)i : 64;
                     ip += 3;
                     INTOP_NEXT;
                 }
                 INTOP_CASE(INTOP_J_POPCNT_I8)
                 {
-                    LOCAL_VAR(ip[1], int32_t) = __builtin_popcountll(LOCAL_VAR(ip[2], uint64_t));
+                    LOCAL_VAR(ip[1], int32_t) = InterpPopCount(LOCAL_VAR(ip[2], uint64_t));
                     ip += 3;
                     INTOP_NEXT;
                 }
