@@ -68,6 +68,26 @@
     "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
     "release": "clr",
     "arguments": "/p:FeatureInterpreter=true",
+    "after": "RESULT: all 17 checks pass; all "
+  },
+  "interp-jit-checked": {
+    "directory": "interp-jit",
+    "script": "interp-main",
+    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
+    "release": "clr+libs",
+    "configuration": "Checked",
+    "arguments": "/p:LibrariesConfiguration=Release",
+    "tests": [{"dirs": ["JIT/interpreter"], "tree": true}],
+    "after": "RESULT: all"
+  },
+  "interp-jit-tests": {
+    "directory": "interp-jit",
+    "script": "interp-main",
+    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
+    "release": "clr+libs",
+    "configuration": "Checked",
+    "arguments": "/p:LibrariesConfiguration=Release",
+    "tests": [{"dirs": ["JIT/Directed", "JIT/Regression"], "tree": true, "standalone": true}],
     "after": "RESULT: all"
   },
   "interp-main-release": {

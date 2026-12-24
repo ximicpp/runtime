@@ -46,7 +46,8 @@ def copy_runtime():
 
 def check(phase):
     results.mkdir(parents=True, exist_ok=True)
-    verify = directory / "verify.py"
+    # A task can use the patches of one directory and the script of another
+    verify = kit / "tasks" / settings.get("script", directory.name) / "verify.py"
     command = [sys.executable, "-u", str(verify), "--repo", str(repo), "--phase", phase, "--out", str(results),
                "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout)]
     # The scripts of the crossgen tests start R2RDump with this .NET, the one of the machine is too old

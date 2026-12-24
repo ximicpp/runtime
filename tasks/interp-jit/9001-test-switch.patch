@@ -1,20 +1,20 @@
 diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
-index 8116023584a90357cf714097d754079212d833b5..176082933d0e90979d8865dfcc84160fb71cfb8b 100644
+index e1d5c77674fa5f9cbbf16b1cbc72af5ddded69b8..daa7cea27c9f57e8e20402d88c696591878c0477 100644
 --- a/src/coreclr/inc/clrconfigvalues.h
 +++ b/src/coreclr/inc/clrconfigvalues.h
-@@ -307,6 +307,7 @@ RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpreterName, W("InterpreterName"), "Prima
- CONFIG_STRING_INFO(INTERNAL_InterpreterPath, W("InterpreterPath"), "Full path to the interpreter to use")
- RETAIL_CONFIG_STRING_INFO(EXTERNAL_Interpreter, W("Interpreter"), "Enables Interpreter and selectively limits it to the specified methods.")
+@@ -309,6 +309,7 @@ RETAIL_CONFIG_STRING_INFO(EXTERNAL_Interpreter, W("Interpreter"), "Enables Inter
  RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpMode, W("InterpMode"), 0, "Enables Interpreter for a subset of all methods depending on the specified mode.")
+ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpTieredCompilation, W("InterpTieredCompilation"), 0, "1: compile interpreted methods that run often again with an optimizing compiler, on a background thread; 2: on the thread that runs them, for testing.")
+ RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpOptimizerName, W("InterpOptimizerName"), "Optimizing compiler to use for InterpTieredCompilation")
 +RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpAssemblies, W("InterpAssemblies"), "Test only: with InterpMode=1, interpret only the code of these assemblies (simple names, separated by semicolons)")
  #endif // FEATURE_INTERPRETER
  
  RETAIL_CONFIG_DWORD_INFO(EXTERNAL_JitHostMaxSlabCache, W("JitHostMaxSlabCache"), 0x1000000, "Sets jit host max slab cache size, 16MB default")
 diff --git a/src/coreclr/interpreter/eeinterp.cpp b/src/coreclr/interpreter/eeinterp.cpp
-index aec7c5ca1e68618faa742c74a0faae7dbf7184d9..4c207d367f1efba959ed9acacd7196e972c21cfa 100644
+index 0f827b52b79a6d4affb9ad7a00224565d0697eaf..1d4e4fedcbda11a0dd379a99569d1ac9ccd8ca3c 100644
 --- a/src/coreclr/interpreter/eeinterp.cpp
 +++ b/src/coreclr/interpreter/eeinterp.cpp
-@@ -142,7 +142,8 @@ CorJitResult CILInterp::compileMethod(ICorJitInfo*         compHnd,
+@@ -83,7 +83,8 @@ CorJitResult CILInterp::compileMethod(ICorJitInfo*         compHnd,
              {
                  doInterpret = true;
                  const char *assemblyName = compHnd->getClassAssemblyName(compHnd->getMethodClass(methodInfo->ftn));
@@ -25,22 +25,76 @@ index aec7c5ca1e68618faa742c74a0faae7dbf7184d9..4c207d367f1efba959ed9acacd7196e9
                  break;
              }
 diff --git a/src/coreclr/interpreter/interpconfigvalues.h b/src/coreclr/interpreter/interpconfigvalues.h
-index eb9291bfcd81d513e8c6c97151707087a7ef0ca4..2eb47b6cb2a533e0e7afefa4a189feffd395dc37 100644
+index 685157530ddc28f3f054975d91a44f336c5538d3..c609eadbb8b12078bfbbc886004ced52cc2d184f 100644
 --- a/src/coreclr/interpreter/interpconfigvalues.h
 +++ b/src/coreclr/interpreter/interpconfigvalues.h
-@@ -31,6 +31,7 @@ CONFIG_INTEGER(InterpDirectAlloc, "InterpDirectAlloc", 0); // Use direct malloc/
+@@ -30,6 +30,7 @@ CONFIG_INTEGER(JitOptimizeAwait, "JitOptimizeAwait", 1); // Enable optimizations
+ CONFIG_INTEGER(InterpDirectAlloc, "InterpDirectAlloc", 0); // Use direct malloc/free for interpreter allocations, to enable pageheap and other gflags
  CONFIG_INTEGER(ShouldInjectFault, "InjectFault", 0); // Enable fault injection in the interpreter allocator
- RELEASE_CONFIG_INTEGER(InterpJitTier, "InterpJitTier", 0); // 1: compile quickly first, optimize methods that run often in the background
- RELEASE_CONFIG_INTEGER(InterpJitLimit, "InterpJitLimit", 0x7FFFFFFF); // Number of methods that the optimizing compiler may compile
+ RELEASE_CONFIG_INTEGER(InterpTieringThreshold, "InterpTieringThreshold", 1000); // With DOTNET_InterpTieredCompilation: count at which a method is optimized. A call counts 32, a loop iteration 1.
 +RELEASE_CONFIG_STRING(InterpAssemblies, "InterpAssemblies") // Test only: the runtime asks only for the methods of these assemblies, interpret all of them
  RELEASE_CONFIG_INTEGER(InterpMode, "InterpMode", 0); // Interpreter mode, one of the following:
  // 0: default, do not use interpreter except explicit opt-in via DOTNET_Interpreter
  // 1: use interpreter for everything except (1) methods that have R2R compiled code and (2) all code in System.Private.CoreLib. All code in System.Private.CoreLib falls back to JIT if there is no R2R available for it.
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index e244d212263b9dfb3817011e2bd944e9c68508b2..dc0b0639103f21cbccbc4acfdf4397794cabfa8c 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -64,6 +64,11 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)
+ void InterpCodeGen::Bailout(const char* reason)
+ {
+     JITDUMP("Interpreter codegen bailout: %s\n", reason);
++    if (JitConfig.InterpJitTrace() != 0)
++    {
++        fprintf(stderr, "interpjit: skipped %s: %s\n",
++                m_compiler->eeGetMethodName(m_compiler->info.compMethodHnd), reason);
++    }
+     fatal(CORJIT_SKIPPED);
+ }
+ 
+@@ -3324,6 +3329,10 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+ #endif
+ 
+     BuildOutput(methodCodePtr, methodCodeSize);
++    if (JitConfig.InterpJitTrace() != 0)
++    {
++        fprintf(stderr, "interpjit: compiled %s\n", comp->eeGetMethodName(comp->info.compMethodHnd));
++    }
+ }
+ 
+ //------------------------------------------------------------------------
+diff --git a/src/coreclr/jit/jitconfigvalues.h b/src/coreclr/jit/jitconfigvalues.h
+index 194892fceabc8e1b255dbcb62a976139fdb25600..86b31204f1a50c95c8a85ca5422e91b8f1d82318 100644
+--- a/src/coreclr/jit/jitconfigvalues.h
++++ b/src/coreclr/jit/jitconfigvalues.h
+@@ -922,6 +922,7 @@ RELEASE_CONFIG_INTEGER(JitWasmFunclets, "JitWasmFunclets", 1)
+ #if defined(TARGET_INTERP)
+ // Methods to compile to interpreter bytecode. This is the same opt-in list the interpreter library reads.
+ RELEASE_CONFIG_METHODSET(Interpreter, "Interpreter")
++RELEASE_CONFIG_INTEGER(InterpJitTrace, "InterpJitTrace", 0) // Test only: list the methods that are compiled and skipped
+ #endif // defined(TARGET_INTERP)
+ 
+ // Allow to enregister locals with struct type.
+diff --git a/src/coreclr/jit/morph.cpp b/src/coreclr/jit/morph.cpp
+index 405da6375abb4b4ee4e085d872fd683daf8da07d..efe196fed62dd0549687470b08a3cb1994995fb7 100644
+--- a/src/coreclr/jit/morph.cpp
++++ b/src/coreclr/jit/morph.cpp
+@@ -4690,6 +4690,10 @@ GenTree* Compiler::fgMorphPotentialTailCall(GenTreeCall* call)
+ #ifdef TARGET_INTERP
+         // The helpers find the caller by the address of its return address, which an interpreted method doesn't have.
+         // Leave the method to the simple interpreter compiler, which has instructions for tail calls.
++        if (JitConfig.InterpJitTrace() != 0)
++        {
++            fprintf(stderr, "interpjit: skipped %s: explicit tail call\n", eeGetMethodName(info.compMethodHnd));
++        }
+         fatal(CORJIT_SKIPPED);
+ #endif // TARGET_INTERP
+ 
 diff --git a/src/coreclr/vm/jitinterface.cpp b/src/coreclr/vm/jitinterface.cpp
-index 31030e5fdc22c6c212c2db59e2c507ef041d8d69..b24241af94a615497c70fbf0bf911fff61120ee4 100644
+index fc668a43ac215e6243c47f4aceffb6768d79cb22..4a985173f700c29d99d86711749f6e848088a466 100644
 --- a/src/coreclr/vm/jitinterface.cpp
 +++ b/src/coreclr/vm/jitinterface.cpp
-@@ -7910,6 +7910,50 @@ CORINFO_CLASS_HANDLE CEEInfo::getTypeDefinition(CORINFO_CLASS_HANDLE type)
+@@ -7911,6 +7911,50 @@ CORINFO_CLASS_HANDLE CEEInfo::getTypeDefinition(CORINFO_CLASS_HANDLE type)
   * i.e. do not inline across assemblies
   *************************************************************/
  
@@ -91,7 +145,7 @@ index 31030e5fdc22c6c212c2db59e2c507ef041d8d69..b24241af94a615497c70fbf0bf911fff
  CorInfoInline CEEInfo::canInline (CORINFO_METHOD_HANDLE hCaller,
                                    CORINFO_METHOD_HANDLE hCallee)
  {
-@@ -7963,6 +8007,16 @@ CorInfoInline CEEInfo::canInline (CORINFO_METHOD_HANDLE hCaller,
+@@ -7964,6 +8008,16 @@ CorInfoInline CEEInfo::canInline (CORINFO_METHOD_HANDLE hCaller,
      Module *      pOrigCallerModule;
      pOrigCallerModule = pOrigCaller->GetLoaderModule();
  
@@ -108,7 +162,7 @@ index 31030e5fdc22c6c212c2db59e2c507ef041d8d69..b24241af94a615497c70fbf0bf911fff
      if (pCallee->IsNotInline())
      {
          result = INLINE_NEVER;
-@@ -13941,7 +13995,7 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
+@@ -13957,7 +14011,7 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
      }
  
      // If the interpreter was loaded, use it.
@@ -116,4 +170,4 @@ index 31030e5fdc22c6c212c2db59e2c507ef041d8d69..b24241af94a615497c70fbf0bf911fff
 +    if (interpreterMgr->IsInterpreterLoaded() && UsesInterpreter(ftn))
      {
          CInterpreterJitInfo interpreterJitInfo{ config, ftn, ILHeader, interpreterMgr };
-         if (t_optimizeInterpreterCode)
+         const bool isForInterpreterTier1 = config->IsForInterpreterTier1();

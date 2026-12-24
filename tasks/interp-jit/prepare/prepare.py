@@ -8,8 +8,9 @@ import argparse, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, s
 from concurrent.futures import ThreadPoolExecutor
 
 BASE = "ee358105ac01d75539f3b08a5afd8230664af4ff"  # v11.0.1
-TREE = "6e441955de8388604d289677385ca539c340c7a9"  # v11.0.1 with the patches in this directory
+TREE = "7d9a85f2c4eeaef39983bfb7989925c62c38ad12"  # v11.0.1 with the patches in this directory
 WINDOWS = os.name == "nt"
+sys.stdout.reconfigure(errors="replace")
 OPTIMIZER = "clrjit_universal_interp_x64" if WINDOWS else "clrjit_universal_interp_arm64"
 
 p = argparse.ArgumentParser()
@@ -131,19 +132,23 @@ def compile(target, source, *extra):
 library, host = work / "InterpCheckLibrary.dll", work / "InterpCheck.dll"
 compile(library, here / "checks/InterpCheckLibrary.cs", "-t:library", "-nullable:enable")
 compile(host, here / "checks/InterpCheck.cs", f"-r:{library}")
+tail = work / "TailCalls.dll"
+compile(tail, here / "checks/TailCalls.cs", "-nullable:enable")
+shutil.copy2(tail, root / tail.name)  # for its command "scan"
 
 # 4. Run them. The first mode is the reference
 JIT = {"DOTNET_TieredCompilation": "0"}
-SELECTED = {"DOTNET_InterpMode": "1", "DOTNET_InterpAssemblies": "Other;interpchecklibrary"}  # the case of the names does not matter
+SELECTED = {"DOTNET_InterpMode": "1", "DOTNET_InterpAssemblies": "Other;interpchecklibrary;InterpCheckTail"}  # the case of the names does not matter
 ALL = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
-NEW = {"DOTNET_InterpJitPath": str(root / native(OPTIMIZER)), "DOTNET_InterpJitTier": "1"}
+NEW = {"DOTNET_InterpTieredCompilation": "1"}  # methods that run often get new bytecode in the background, the optimizer is loaded from the directory of the runtime
+FIRST_CALL = {"DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}  # every method gets it at its first call
 MODES = {"jit": JIT, "selected-old": SELECTED, "selected-new": {**SELECTED, **NEW}, "all-old": ALL, "all-new": {**ALL, **NEW},
-         "selected-new-no-tier": {**SELECTED, **NEW, "DOTNET_InterpJitTier": "0"}}
+         "selected-new-first-call": {**SELECTED, **FIRST_CALL}, "all-new-first-call": {**ALL, **FIRST_CALL}}
 
 
-def start(name, env, *args):
+def start(name, env, *args, command=None):
     try:
-        r = subprocess.run([str(corerun), str(host), args[0], str(library), *args[1:]], cwd=work, timeout=900, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        r = subprocess.run([str(corerun), *(command or [str(host), args[0], str(library), *args[1:]])], cwd=work, timeout=900, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                            env={**clean, "CORE_ROOT": str(root), "CORE_LIBRARIES": str(root), "DOTNET_DbgEnableMiniDump": "0", **env})
         code, text = r.returncode, r.stdout
     except subprocess.TimeoutExpired as e:
@@ -171,9 +176,16 @@ for mode, (code, got) in results.items():
             text += ", alone these fail: " + ", ".join(f"{n} ({c})" for n, c in zip(expected, pool.map(alone, expected)) if c != 100)
     check(mode, code == 100 and expected and not wrong, text)
 
+# Explicit tail calls, with a library that the program writes itself
+made = work / "InterpCheckTail.dll"
+start("tail-make", JIT, command=[str(tail), "make", str(made)])
+with ThreadPoolExecutor(3) as pool:
+    codes = dict(zip(MODES, pool.map(lambda m: start(f"tail-{m}", MODES[m], command=[str(tail), "run", str(made)])[0], MODES)))
+check("explicit tail calls", all(c == 100 for c in codes.values()), ", ".join(f"{m} {c}" for m, c in codes.items() if c != 100) or f"{len(codes)} modes")
+
 # 5. Is the code really run by what the switches say? The optimizer writes a line for every method when it is asked to
 for name, assemblies, some in (("listed", "InterpCheckLibrary", True), ("not-listed", "Other", False)):
-    code, text = start(f"trace-{name}", {**SELECTED, **NEW, "DOTNET_InterpAssemblies": assemblies, "DOTNET_InterpJitTrace": "1"}, "time")
+    code, text = start(f"trace-{name}", {**SELECTED, **FIRST_CALL, "DOTNET_InterpAssemblies": assemblies, "DOTNET_InterpJitTrace": "1"}, "time")
     methods = re.findall(r"^interpjit: compiled (\S+)", text, re.M)
     check(f"library {name}", code == 100 and ("Work" in methods) == some and (some or not methods), f"{len(methods)} methods optimized for the interpreter")
 times = {}
@@ -197,7 +209,7 @@ if all(ok for _, ok, _ in rows):
             shutil.copy2(products / "PDB" / f"{n}.pdb", pdb)
     files = {f.name: sha256(f) for f in sorted(target.iterdir())}
     version = {"base": BASE, "tree": TREE if not a.products else "not checked", "configuration": "windows.x64.Release",
-               "patches": {f.name: sha256(f) for f in sorted(here.glob("*.patch"))}, "framework_of_the_checks": framework.name,
+               "patches": {f.name: sha256(f) for f in sorted([*here.glob("*.patch"), *here.parent.glob("*.patch")])}, "framework_of_the_checks": framework.name,
                "checks": "passed", "created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "files": files}
     # Written last, so that an incomplete directory is never used
     (dest / "VERSION.json").write_text(json.dumps(version, indent=2) + "\n", encoding="utf-8")
