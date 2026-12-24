@@ -355,9 +355,10 @@
         ret
     }
 
-    .method public static void TestEntryPoint() cil managed noinlining
+    .method public static int32 Main() cil managed noinlining
     {
         .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = ( 01 00 00 00 )
+        .entrypoint
         .maxstack 8
         .locals init (native int[], native int)
         ldc.i4.2
@@ -475,6 +476,7 @@
         call native int StoreInt32ToNativeInt::CompareExchange(int64, int32, native int[], native int&)
         ldstr "CompareExchange"
         call void StoreInt32ToNativeInt::Check(native int, string)
+        ldc.i4.s 100
         ret
     }
 
