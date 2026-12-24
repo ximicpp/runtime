@@ -43,5 +43,15 @@
     "tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}],
     "before": "RESULT: the hot method waits for all other methods, all 62 checks as expected",
     "after": "RESULT: all 312 checks pass"
+  },
+  "mcj-app-code": {
+    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
+    "before": "RESULT: the deadlock is reproduced",
+    "after": "RESULT: all 14 checks pass"
+  },
+  "mcj-app-code-in-memory": {
+    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
+    "before": "RESULT: the deadlock is reproduced",
+    "after": "RESULT: all 19 checks pass"
   }
 }
