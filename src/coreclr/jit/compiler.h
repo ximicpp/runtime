@@ -7457,6 +7457,9 @@ public:
     void fgSsaLiveness();
     void fgAsyncLiveness();
     void fgPostLowerLiveness();
+#ifdef TARGET_INTERP
+    void fgLateLiveness();
+#endif
     PhaseStatus fgEarlyLiveness();
 
     void fgAddHandlerLiveVars(BasicBlock* block, VARSET_TP& ehHandlerLiveVars, MemoryKindSet& memoryLiveness);

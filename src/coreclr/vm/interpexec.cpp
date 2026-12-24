@@ -899,6 +899,39 @@ static void InterpBreakpoint(const int32_t *ip, const InterpMethodContextFrame *
 
 #define LOCAL_VAR_ADDR(offset,type) ((type*)(stack + (offset)))
 #define LOCAL_VAR(offset,type) (*LOCAL_VAR_ADDR(offset, type))
+#define LOCAL_VAR_OBJREF(offset) ObjectToOBJECTREF(LOCAL_VAR(offset, Object*))
+
+#ifndef UNLIKELY
+#if defined(__GNUC__) || defined(__clang__)
+#define UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define UNLIKELY(x) (x)
+#endif
+#endif // !UNLIKELY
+
+NOINLINE static void InterpHandleThreadTrap()
+{
+    CONTRACTL
+    {
+        THROWS;
+        GC_TRIGGERS;
+        MODE_COOPERATIVE;
+    }
+    CONTRACTL_END;
+
+    Thread* pThread = GetThread();
+    if (pThread->IsAbortRequested())
+    {
+        CallWithSEHWrapper(
+        [&pThread]() {
+            pThread->HandleThreadAbort();
+            return 0;
+        });
+    }
+
+    // Transition into preemptive mode to allow the GC to suspend us
+    GCX_PREEMP();
+}
 
 // Helper that saves the current IP into the frame before throwing.
 // This ensures EH and GC can unwind the interpreter frame correctly.

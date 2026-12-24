@@ -3142,6 +3142,34 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
 }
 
 //------------------------------------------------------------------------
+// fgLateLiveness: Compute the liveness of the LIR. Lowering, which does this for the native targets,
+//    does not run for the interpreter target.
+//
+void Compiler::fgLateLiveness()
+{
+    assert(opts.OptimizationEnabled());
+    assert(m_dfsTree != nullptr);
+
+    // Recompute local var ref counts before potentially sorting for liveness.
+    const bool isRecompute    = true;
+    const bool setSlotNumbers = false;
+    lvaComputeRefCounts(isRecompute, setSlotNumbers);
+
+    fgPostLowerLiveness();
+    // local var liveness can delete code, which may create empty blocks
+    if (fgUpdateFlowGraph(/* doTailDuplication */ false, /* isPhase */ false))
+    {
+        fgDfsBlocksAndRemove();
+        fgPostLowerLiveness();
+    }
+
+    // The liveness may have removed dead code.
+    lvaComputeRefCounts(isRecompute, setSlotNumbers);
+
+    fgInvalidateDfsTree();
+}
+
+//------------------------------------------------------------------------
 // CompileMethod: Translate the method's LIR into interpreter bytecode and publish it.
 //
 void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize)
