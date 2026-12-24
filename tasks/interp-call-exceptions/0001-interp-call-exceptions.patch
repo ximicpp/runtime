@@ -1,0 +1,212 @@
+diff --git a/src/coreclr/vm/excep.cpp b/src/coreclr/vm/excep.cpp
+index 69c00634cea647dd6257fcf9fab2bcdd1138d45c..bc442c9955bc5fe90418a30023fd807b50bc2c48 100644
+--- a/src/coreclr/vm/excep.cpp
++++ b/src/coreclr/vm/excep.cpp
+@@ -6594,7 +6594,7 @@ VOID DECLSPEC_NORETURN UnwindAndContinueRethrowHelperAfterCatch(Frame* pEntryFra
+ #ifdef FEATURE_INTERPRETER
+             if ((pEntryFrame != FRAME_TOP) && (pEntryFrame->GetFrameIdentifier() == FrameIdentifier::InterpreterFrame))
+             {
+-                ((InterpreterFrame*)pEntryFrame)->SetIsFaulting(true);
++                ((InterpreterFrame*)pEntryFrame)->SetIsFaultingOrPreparingCall();
+             }
+ #endif // FEATURE_INTERPRETER
+             DispatchManagedException(orThrowable);
+diff --git a/src/coreclr/vm/frames.h b/src/coreclr/vm/frames.h
+index 075fdf93b94f91e11a80875aa32d5c071639c2d0..f02670507602bda994693cdfed0af47118e80546 100644
+--- a/src/coreclr/vm/frames.h
++++ b/src/coreclr/vm/frames.h
+@@ -2288,7 +2288,8 @@ public:
+     InterpreterFrame(TransitionBlock* pTransitionBlock, InterpMethodContextFrame* pContextFrame)
+         : FramedMethodFrame(FrameIdentifier::InterpreterFrame, pTransitionBlock, NULL),
+         m_pTopInterpMethodContextFrame(pContextFrame),
+-        m_isFaulting(false)
++        m_isFaulting(false),
++        m_isPreparingCall(false)
+ #if defined(HOST_AMD64) && defined(HOST_WINDOWS)
+         , m_SSP(0)
+ #endif
+@@ -2355,6 +2356,20 @@ public:
+         m_isFaulting = isFaulting;
+     }
+ 
++    void SetIsPreparingCall(bool isPreparingCall)
++    {
++        LIMITED_METHOD_CONTRACT;
++        m_isPreparingCall = isPreparingCall;
++    }
++
++    // Called for an exception that the runtime has thrown on behalf of the topmost interpreted frame. Its IP is the
++    // address of the instruction that throws, or a return address if the target of a call could not be prepared.
++    void SetIsFaultingOrPreparingCall()
++    {
++        LIMITED_METHOD_CONTRACT;
++        m_isFaulting = !m_isPreparingCall;
++    }
++
+     Interception GetInterception_Impl()
+     {
+         LIMITED_METHOD_DAC_CONTRACT;
+@@ -2389,6 +2404,8 @@ private:
+     PTR_InterpMethodContextFrame m_pTopInterpMethodContextFrame;
+     // Set to true to indicate that the topmost interpreted frame has thrown an exception
+     bool m_isFaulting;
++    // Set to true while the target of a call from the topmost interpreted frame is prepared, see PrepareInterpreterCode
++    bool m_isPreparingCall;
+ #if defined(HOST_AMD64) && defined(HOST_WINDOWS)
+     // Saved SSP of the InterpExecMethod for resuming after catch into interpreter frames.
+     TADDR m_SSP;
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b682946419a22167e9c79b27499ae60..76e1990ad85f73b8e4075823af6fbf0fe13a1fce 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -1502,6 +1502,9 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+     pFrame->ip = ip;
+     pInterpreterFrame->SetTopInterpMethodContextFrame(pFrame);
+ 
++    // ip is already the return address of the call. This matters to an exception from the code below.
++    pInterpreterFrame->SetIsPreparingCall(true);
++
+ #ifdef FEATURE_PORTABLE_ENTRYPOINTS
+     // Resolve .override before compilation: if a MethodImpl has remapped
+     // targetMethod's vtable slot, switch to the overriding method so we
+@@ -1525,6 +1528,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+         }
+         GCX_PREEMP_REGION_END();
+     }
++    pInterpreterFrame->SetIsPreparingCall(false);
++
+     InterpByteCodeStart* targetIp = targetMethod->GetInterpreterCode();
+ 
+     if (targetIp == NULL)
+@@ -3623,7 +3628,6 @@ SWITCH_OPCODE:
+                     // from the argument list while preserving 16-byte alignment for V128 arguments.
+                     int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
+                     int32_t targetArgsSize = ip[5];
+-                    ip += 6;
+ 
+                     DELEGATEREF delegateObj = (DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset);
+                     NULL_CHECK(delegateObj);
+@@ -3661,6 +3665,9 @@ SWITCH_OPCODE:
+                             targetMethod = NonVirtualEntry2MethodDesc(actualTarget);
+                         }
+ 
++                        // Not before the null checks above: they throw at ip.
++                        ip += 6;
++
+                         PTR_InterpByteCodeStart targetIp;
+                         if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
+                         {
+@@ -3710,6 +3717,10 @@ SWITCH_OPCODE:
+                             goto CALL_INTERP_METHOD;
+                         }
+                     }
++                    else
++                    {
++                        ip += 6;
++                    }
+ 
+                     // Re-read the delegate from its slot: PrepareInterpreterCode above can trigger a GC.
+                     OBJECTREF targetMethodObj = ((DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset))->GetTarget();
+@@ -5156,6 +5167,7 @@ RESUME_AFTER_CATCH:
+         pThreadContext->pStackPointer = pFrame->pStack + pMethod->allocaSize;
+ 
+         pInterpreterFrame->SetIsFaulting(false);
++        pInterpreterFrame->SetIsPreparingCall(false);
+ 
+         // A tail call that threw before it was dispatched (e.g. on a null 'this') leaves the flag set, and the
+         // handlers that jump to the shared call path rely on it being clear.
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 98ee0749fcdf74c3820993e682bf8155ba6bb709..5feab718f09ca2487125998592bd9e9524401a46 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -1052,6 +1052,7 @@ public static void TestExceptionHandling()
+         TestFilterFailedCatchFinallyNested();
+         TestFinallyBeforeCatch();
+         TestModifyAlias();
++        TestCallThrowsNextToTry();
+ 
+         TestThrowWithinCatch();
+         TestThrowWithinFinally();
+@@ -1222,6 +1223,82 @@ public static unsafe void TestModifyAlias()
+         }
+     }
+ 
++    // Marshalling an int as a string is not valid, so this can't be called
++    [DllImport("pinvoke")]
++    static extern void InvalidMarshalling([MarshalAs(UnmanagedType.LPStr)] int value);
++
++    // These calls throw before the target runs. The exception belongs to the call and not to the instruction after it.
++    public static void TestCallThrowsNextToTry()
++    {
++        int x = 0;
++        try
++        {
++            InvalidMarshalling(0);
++            try
++            {
++                x = 1;
++            }
++            catch (Exception)
++            {
++                x = 2;
++            }
++        }
++        catch (MarshalDirectiveException)
++        {
++            x += 10;
++        }
++        if (x != 10)
++        {
++            throw null;
++        }
++
++        // The call is the last one in the inner try
++        x = 0;
++        try
++        {
++            try
++            {
++                InvalidMarshalling(0);
++            }
++            finally
++            {
++                x = 1;
++            }
++        }
++        catch (MarshalDirectiveException)
++        {
++            x += 10;
++        }
++        if (x != 11)
++        {
++            throw null;
++        }
++
++        // An open delegate for a virtual method, without an object to call it on
++        Func<BaseClass, int> func = typeof(BaseClass).GetMethod(nameof(BaseClass.VirtualMethod)).CreateDelegate<Func<BaseClass, int>>();
++        x = 0;
++        try
++        {
++            func(null);
++            try
++            {
++                x = 1;
++            }
++            finally
++            {
++                x += 2;
++            }
++        }
++        catch (NullReferenceException)
++        {
++            x += 10;
++        }
++        if (x != 10)
++        {
++            throw null;
++        }
++    }
++
+     public static void TestThrowWithinCatch()
+     {
+         try
