@@ -1644,7 +1644,7 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
     {
         cond = ReverseCond(cond, t >= 2);
     }
-    int32_t imm;
+    int32_t imm = 0;
     if ((t < 2) && IsImm(op1, &imm) && !IsImm(op2, &imm))
     {
         std::swap(op1, op2);
