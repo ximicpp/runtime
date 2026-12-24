@@ -2,9 +2,9 @@ Subject: [PATCH] Use ReadyToRun code of assemblies loaded from memory
 
 ---
  src/coreclr/vm/peimagelayout.cpp              |  19 +--
- .../InMemoryAssembly/InMemoryAssembly.cs      | 142 ++++++++++++++++++
+ .../InMemoryAssembly/InMemoryAssembly.cs      | 144 ++++++++++++++++++
  .../InMemoryAssembly/InMemoryAssembly.csproj  |  80 ++++++++++
- 3 files changed, 228 insertions(+), 13 deletions(-)
+ 3 files changed, 230 insertions(+), 13 deletions(-)
  create mode 100644 src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs
  create mode 100644 src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj
 
@@ -58,14 +58,15 @@ index 1004eeaa87f..e40310a86ad 100644
          // otherwise R2R will be disabled for this image.
 diff --git a/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs
 new file mode 100644
-index 00000000000..6172e505c98
+index 00000000000..0f1cd8de6b6
 --- /dev/null
 +++ b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,144 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
 +using System;
++using System.Diagnostics;
 +using System.IO;
 +using System.Reflection;
 +using System.Runtime;
@@ -161,7 +162,8 @@ index 00000000000..6172e505c98
 +        {
 +            return ThrowInner(value);
 +        }
-+        catch (InvalidOperationException e) when (e.StackTrace.Contains(nameof(ThrowInner)))
++        // Don't look for the PDB, that runs other framework code for a file than for an image in memory
++        catch (InvalidOperationException e) when (new StackTrace(e, fNeedFileInfo: false).GetFrame(0).GetMethod().Name == nameof(ThrowInner))
 +        {
 +            return value;
 +        }
