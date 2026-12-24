@@ -1,0 +1,228 @@
+Subject: [PATCH] Use ReadyToRun code of assemblies loaded from memory
+
+---
+ src/coreclr/vm/peimagelayout.cpp              |  19 +--
+ .../InMemoryAssembly/InMemoryAssembly.cs      | 142 ++++++++++++++++++
+ .../InMemoryAssembly/InMemoryAssembly.csproj  |  16 ++
+ 3 files changed, 164 insertions(+), 13 deletions(-)
+ create mode 100644 src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs
+ create mode 100644 src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj
+
+diff --git a/src/coreclr/vm/peimagelayout.cpp b/src/coreclr/vm/peimagelayout.cpp
+index 1004eeaa87f..e40310a86ad 100644
+--- a/src/coreclr/vm/peimagelayout.cpp
++++ b/src/coreclr/vm/peimagelayout.cpp
+@@ -19,21 +19,14 @@ extern "C"
+ }
+ #endif
+ 
+-static bool AllowR2RForImage(PEImage* pOwner)
++static bool AllowR2R()
+ {
+ #if defined(TARGET_IOS) || defined(TARGET_TVOS) || defined(TARGET_MACCATALYST)
+     return false;
+ #else
+-    // Allow R2R for files
+-    if (pOwner->IsFile())
+-        return true;
+-
+-    // Allow R2R for externally provided images
+-    INT64 size;
+-    if (pOwner->GetExternalData(&size) != NULL && size > 0)
+-        return true;
+-
+-    return false;
++    // Images that can't be mapped from a file, like the ones provided by the host or loaded from a byte array,
++    // are copied into memory with the right protection.
++    return true;
+ #endif
+ }
+ 
+@@ -113,7 +106,7 @@ PEImageLayout* PEImageLayout::LoadConverted(PEImage* pOwner, bool disableMapping
+ 
+     // If the image is R2R with native code (that is, not a component assembly of composite R2R) or has writeable sections,
+     // we need to actually load/map it into virtual addresses
+-    if ((pFlat->HasReadyToRunHeader() && !pFlat->IsComponentAssembly() && AllowR2RForImage(pOwner))
++    if ((pFlat->HasReadyToRunHeader() && !pFlat->IsComponentAssembly() && AllowR2R())
+         || pFlat->HasWriteableSections())
+     {
+         return new ConvertedImageLayout(pFlat, disableMapping);
+@@ -614,7 +607,7 @@ ConvertedImageLayout::ConvertedImageLayout(FlatImageLayout* source, bool disable
+ 
+     IfFailThrow(m_peDecoder.Init(loadedImage));
+ 
+-    if (AllowR2RForImage(m_pOwner) && IsNativeMachineFormat())
++    if (AllowR2R() && IsNativeMachineFormat())
+     {
+         // Do base relocation and exception hookup, if necessary.
+         // otherwise R2R will be disabled for this image.
+diff --git a/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs
+new file mode 100644
+index 00000000000..6172e505c98
+--- /dev/null
++++ b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.cs
+@@ -0,0 +1,142 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.IO;
++using System.Reflection;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using Xunit;
++
++// Loads a copy of this assembly from memory, and checks that the ReadyToRun code of the copy is used.
++public static class InMemoryAssembly
++{
++    [Fact]
++    public static void LoadFromByteArray() =>
++        RunCopy(static image => Assembly.Load(image));
++
++    [Fact]
++    public static void LoadFromStream() =>
++        RunCopy(static image => new AssemblyLoadContext("custom").LoadFromStream(new MemoryStream(image)));
++
++    // ReadyToRun code is not used in collectible assemblies
++    [Fact]
++    public static void LoadFromStreamCollectible() =>
++        RunCopy(static image => new AssemblyLoadContext("collectible", isCollectible: true).LoadFromStream(new MemoryStream(image)), usesReadyToRunCode: false);
++
++    private static void RunCopy(Func<byte[], Assembly> load, bool usesReadyToRunCode = true)
++    {
++        // Compile the code used for the measurement, and the framework code used by Run
++        CountCompiledMethods(InMemoryAssemblyCode.Run, out _);
++
++        Assembly copy = load(File.ReadAllBytes(typeof(InMemoryAssembly).Assembly.Location));
++        Assert.Empty(copy.Location);
++        Assert.NotEqual(typeof(InMemoryAssembly).Assembly, copy);
++
++        Func<int> run = copy.GetType(nameof(InMemoryAssemblyCode)).GetMethod(nameof(InMemoryAssemblyCode.Run)).CreateDelegate<Func<int>>();
++        long compiled = CountCompiledMethods(run, out int result);
++        Console.WriteLine($"{AssemblyLoadContext.GetLoadContext(copy).Name}: compiled {compiled} methods");
++        Assert.Equal(42, result);
++
++        if (Environment.GetEnvironmentVariable("DOTNET_ReadyToRun") == "0")
++        {
++            return;
++        }
++
++        if (usesReadyToRunCode)
++        {
++            Assert.Equal(0, compiled);
++        }
++        else
++        {
++            Assert.NotEqual(0, compiled);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Func<int> func, out int result)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        result = func();
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++}
++
++public static class InMemoryAssemblyCode
++{
++    private static readonly int[] s_values = [1, 2, 3, 4];
++
++    public static int Run()
++    {
++        int result = Sum(s_values);                         // 10, the values need the data of the image and a static constructor
++        result += Throw(result);                            // 20, unwinds through the code of the image
++        result += new Derived().Virtual();                  // 30
++        result += Generic(new object()) + Generic(1);       // 40
++        GC.Collect();
++        result += NullReference(null);                      // 42, a hardware exception in the code of the image
++        return result;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Sum(int[] values)
++    {
++        int sum = 0;
++        foreach (int value in values)
++        {
++            sum += value;
++        }
++
++        return sum;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Throw(int value)
++    {
++        try
++        {
++            return ThrowInner(value);
++        }
++        catch (InvalidOperationException e) when (e.StackTrace.Contains(nameof(ThrowInner)))
++        {
++            return value;
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int ThrowInner(int value) => value == 0 ? 0 : throw new InvalidOperationException();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Generic<T>(T value) => value is null ? 0 : 5;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int NullReference(int[] values)
++    {
++        int result = 0;
++        try
++        {
++            result = values.Length;
++        }
++        catch (NullReferenceException)
++        {
++            result++;
++        }
++        finally
++        {
++            result++;
++        }
++
++        return result;
++    }
++
++    private abstract class Base
++    {
++        public abstract int Virtual();
++    }
++
++    private sealed class Derived : Base
++    {
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public override int Virtual() => 10;
++    }
++}
+diff --git a/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj
+new file mode 100644
+index 00000000000..0dbd7511797
+--- /dev/null
++++ b/src/tests/readytorun/InMemoryAssembly/InMemoryAssembly.csproj
+@@ -0,0 +1,16 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for AlwaysUseCrossGen2, and the test counts the methods that are compiled -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <AlwaysUseCrossGen2>true</AlwaysUseCrossGen2>
++    <Optimize>true</Optimize>
++    <InterpreterIncompatible>true</InterpreterIncompatible>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="InMemoryAssembly.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>

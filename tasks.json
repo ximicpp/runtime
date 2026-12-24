@@ -33,5 +33,10 @@
     "tests": [{"dirs": ["baseservices/exceptions/unhandled"]}],
     "before": "RESULT: the crash is reproduced",
     "after": "RESULT: all 64 checks pass"
+  },
+  "r2r-in-memory": {
+    "tests": [{"dirs": ["readytorun/InMemoryAssembly", "readytorun/tests", "Loader/ExternalAssemblyProbe"]}],
+    "before": "RESULT: the code is not used, all 30 checks as expected",
+    "after": "RESULT: all 30 checks pass"
   }
 }
