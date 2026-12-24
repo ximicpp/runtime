@@ -63,5 +63,11 @@
     "tests": [{"dirs": ["readytorun/tests", "readytorun/crossgen2"]}],
     "before": "RESULT: all",
     "after": "RESULT: all"
+  },
+  "interp-jit": {
+    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
+    "release": "clr",
+    "arguments": "/p:FeatureInterpreter=true",
+    "after": "RESULT: all"
   }
 }

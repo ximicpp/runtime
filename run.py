@@ -4,7 +4,8 @@ import json, os, pathlib, shutil, subprocess, sys
 step, task, arch = sys.argv[1:]
 kit = pathlib.Path(__file__).resolve().parent
 config = json.loads((kit / "tasks.json").read_text())
-base, settings = config["base"], config[task]
+settings = config[task]
+base = settings.get("base", config["base"])
 LINUX = sys.platform == "linux"
 system = "linux" if LINUX else "windows"
 repo = pathlib.Path(os.environ.get("REPO", r"C:\r"))
@@ -61,6 +62,27 @@ def check(phase):
     shutil.rmtree(results / phase / "work", ignore_errors=True)
 
 
+def release():
+    """A task with a Release build of the runtime only. Its script does everything else"""
+    subset, extra = settings["release"], settings.get("arguments", "")
+    command = f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build /p:Subset={subset} /p:Configuration=Release /p:TargetArchitecture={arch} {extra}; exit $LASTEXITCODE"
+    code = run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command", command, check=False)
+    disk("after the build")
+    objects = repo / f"artifacts/obj/coreclr/windows.{arch}.Release"
+    if code and (objects / "build.ninja").exists():
+        # All errors of the native code in one run, not only the first ones
+        results.mkdir(parents=True, exist_ok=True)
+        script = repo / "artifacts/errors.cmd"
+        script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" -k 0\n')
+        text = subprocess.run(["cmd", "/d", "/c", str(script)], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+        (results / "ninja.log").write_text(text, encoding="utf-8")
+        errors = list(dict.fromkeys(l.strip() for l in text.splitlines() if ": error " in l or ": fatal error " in l))
+        (results / "errors.txt").write_text("\n".join(errors) + "\n", encoding="utf-8")
+        print(f"{len(errors)} errors", *errors[:200], sep="\n", flush=True)
+    if code:
+        sys.exit(f"Failed with exit code {code}")
+
+
 if step == "source":
     repo.mkdir()
     run("git", "init", "-q")
@@ -72,6 +94,10 @@ if step == "source":
     run("git", "-c", "user.name=check", "-c", "user.email=check@localhost", "commit", "-q", "-m", "patched")
     run("git", "show", "--stat", "--format=")
     disk("with the sources")
+elif step in ("build-before", "check-before") and "release" in settings:
+    print("Nothing to do, this task has only one build")
+elif step == "build-after" and "release" in settings:
+    release()
 elif step == "build-before":
     # The new tests stay, only the runtime goes back
     run("git", "checkout", base, "--", "src/coreclr")
@@ -94,14 +120,15 @@ elif step in ("check-before", "check-after"):
     check(step[6:])
 elif step == "result":
     ok, text = True, [f"## {task}, {system} {arch}", ""]
-    for phase in ("before", "after"):
+    phases = ("after",) if "release" in settings else ("before", "after")
+    for phase in phases:
         file = results / f"{phase}.txt"
         actual = file.read_text().strip() if file.exists() else "did not run"
         expected = settings[phase]
         good = actual.startswith(expected)
         ok &= good
         text += [f"- {phase}: {'as expected' if good else 'NOT as expected'}: `{actual}`"]
-    for phase in ("before", "after"):
+    for phase in phases:
         summary = results / phase / "summary.md"
         if summary.exists():
             text += ["", summary.read_text()]

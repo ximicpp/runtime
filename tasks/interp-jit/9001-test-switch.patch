@@ -1,0 +1,119 @@
+diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
+index 8116023584a90357cf714097d754079212d833b5..176082933d0e90979d8865dfcc84160fb71cfb8b 100644
+--- a/src/coreclr/inc/clrconfigvalues.h
++++ b/src/coreclr/inc/clrconfigvalues.h
+@@ -307,6 +307,7 @@ RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpreterName, W("InterpreterName"), "Prima
+ CONFIG_STRING_INFO(INTERNAL_InterpreterPath, W("InterpreterPath"), "Full path to the interpreter to use")
+ RETAIL_CONFIG_STRING_INFO(EXTERNAL_Interpreter, W("Interpreter"), "Enables Interpreter and selectively limits it to the specified methods.")
+ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpMode, W("InterpMode"), 0, "Enables Interpreter for a subset of all methods depending on the specified mode.")
++RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpAssemblies, W("InterpAssemblies"), "Test only: with InterpMode=1, interpret only the code of these assemblies (simple names, separated by semicolons)")
+ #endif // FEATURE_INTERPRETER
+ 
+ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_JitHostMaxSlabCache, W("JitHostMaxSlabCache"), 0x1000000, "Sets jit host max slab cache size, 16MB default")
+diff --git a/src/coreclr/interpreter/eeinterp.cpp b/src/coreclr/interpreter/eeinterp.cpp
+index 9ff51ca520ff6641ded9ef79f518454e13277bf9..b12788e477da461023d5f81294b2811b4e329e19 100644
+--- a/src/coreclr/interpreter/eeinterp.cpp
++++ b/src/coreclr/interpreter/eeinterp.cpp
+@@ -142,7 +142,8 @@ CorJitResult CILInterp::compileMethod(ICorJitInfo*         compHnd,
+             {
+                 doInterpret = true;
+                 const char *assemblyName = compHnd->getClassAssemblyName(compHnd->getMethodClass(methodInfo->ftn));
+-                if (assemblyName && !strcmp(assemblyName, "System.Private.CoreLib"))
++                const char *assemblies = InterpConfig.InterpAssemblies();
++                if (((assemblies == nullptr) || (assemblies[0] == 0)) && assemblyName && !strcmp(assemblyName, "System.Private.CoreLib"))
+                     doInterpret = false;
+                 break;
+             }
+diff --git a/src/coreclr/interpreter/interpconfigvalues.h b/src/coreclr/interpreter/interpconfigvalues.h
+index eb9291bfcd81d513e8c6c97151707087a7ef0ca4..2eb47b6cb2a533e0e7afefa4a189feffd395dc37 100644
+--- a/src/coreclr/interpreter/interpconfigvalues.h
++++ b/src/coreclr/interpreter/interpconfigvalues.h
+@@ -31,6 +31,7 @@ CONFIG_INTEGER(InterpDirectAlloc, "InterpDirectAlloc", 0); // Use direct malloc/
+ CONFIG_INTEGER(ShouldInjectFault, "InjectFault", 0); // Enable fault injection in the interpreter allocator
+ RELEASE_CONFIG_INTEGER(InterpJitTier, "InterpJitTier", 0); // 1: compile quickly first, optimize methods that run often in the background
+ RELEASE_CONFIG_INTEGER(InterpJitLimit, "InterpJitLimit", 0x7FFFFFFF); // Number of methods that the optimizing compiler may compile
++RELEASE_CONFIG_STRING(InterpAssemblies, "InterpAssemblies") // Test only: the runtime asks only for the methods of these assemblies, interpret all of them
+ RELEASE_CONFIG_INTEGER(InterpMode, "InterpMode", 0); // Interpreter mode, one of the following:
+ // 0: default, do not use interpreter except explicit opt-in via DOTNET_Interpreter
+ // 1: use interpreter for everything except (1) methods that have R2R compiled code and (2) all code in System.Private.CoreLib. All code in System.Private.CoreLib falls back to JIT if there is no R2R available for it.
+diff --git a/src/coreclr/vm/jitinterface.cpp b/src/coreclr/vm/jitinterface.cpp
+index 31030e5fdc22c6c212c2db59e2c507ef041d8d69..b24241af94a615497c70fbf0bf911fff61120ee4 100644
+--- a/src/coreclr/vm/jitinterface.cpp
++++ b/src/coreclr/vm/jitinterface.cpp
+@@ -7910,6 +7910,50 @@ CORINFO_CLASS_HANDLE CEEInfo::getTypeDefinition(CORINFO_CLASS_HANDLE type)
+  * i.e. do not inline across assemblies
+  *************************************************************/
+ 
++#ifdef FEATURE_INTERPRETER
++// Test only: DOTNET_InterpAssemblies=A;B limits the interpreter to the code of the listed assemblies and to generic code
++// that is instantiated over their types. Everything else is compiled by the JIT. It needs DOTNET_InterpMode=1.
++static bool IsInterpretedAssembly(Module* pModule, LPCUTF8 list)
++{
++    LPCUTF8 name = pModule->GetAssembly()->GetSimpleName();
++    size_t length = strlen(name);
++    while (*list != 0)
++    {
++        size_t entry = strcspn(list, ";");
++        if ((entry == length) && (_strnicmp(list, name, length) == 0))
++            return true;
++        list += entry;
++        if (*list == ';')
++            list++;
++    }
++    return false;
++}
++
++static LPCUTF8 GetInterpretedAssemblies()
++{
++    static LPCUTF8 volatile s_list = NULL;
++    if (s_list == NULL)
++    {
++        LPWSTR value = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_InterpAssemblies);
++        LPUTF8 list = NULL;
++        if (value != NULL)
++        {
++            int size = WideCharToMultiByte(CP_UTF8, 0, value, -1, NULL, 0, NULL, NULL);
++            list = new char[size];
++            WideCharToMultiByte(CP_UTF8, 0, value, -1, list, size, NULL, NULL);
++        }
++        s_list = (list != NULL) ? list : "";
++    }
++    return s_list;
++}
++
++static bool UsesInterpreter(MethodDesc* pMD)
++{
++    LPCUTF8 list = GetInterpretedAssemblies();
++    return (*list == 0) || IsInterpretedAssembly(pMD->GetModule(), list) || IsInterpretedAssembly(pMD->GetLoaderModule(), list);
++}
++#endif // FEATURE_INTERPRETER
++
+ CorInfoInline CEEInfo::canInline (CORINFO_METHOD_HANDLE hCaller,
+                                   CORINFO_METHOD_HANDLE hCallee)
+ {
+@@ -7963,6 +8007,16 @@ CorInfoInline CEEInfo::canInline (CORINFO_METHOD_HANDLE hCaller,
+     Module *      pOrigCallerModule;
+     pOrigCallerModule = pOrigCaller->GetLoaderModule();
+ 
++#ifdef FEATURE_INTERPRETER
++    // Precompiled code does not inline the methods of an assembly that is replaced later
++    if (*GetInterpretedAssemblies() != 0 && UsesInterpreter(pCallee) && !UsesInterpreter(pOrigCaller))
++    {
++        result = INLINE_FAIL;
++        szFailReason = "Inlinee is interpreted";
++        goto exit;
++    }
++#endif // FEATURE_INTERPRETER
++
+     if (pCallee->IsNotInline())
+     {
+         result = INLINE_NEVER;
+@@ -13941,7 +13995,7 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
+     }
+ 
+     // If the interpreter was loaded, use it.
+-    if (interpreterMgr->IsInterpreterLoaded())
++    if (interpreterMgr->IsInterpreterLoaded() && UsesInterpreter(ftn))
+     {
+         CInterpreterJitInfo interpreterJitInfo{ config, ftn, ILHeader, interpreterMgr };
+         if (t_optimizeInterpreterCode)
