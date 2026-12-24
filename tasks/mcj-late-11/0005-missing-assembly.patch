@@ -1,0 +1,569 @@
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 5001f96fc05..75844302a47 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -611,6 +611,8 @@ unsigned MulticoreJitRecorder::GetOrAddModuleIndex(Module * pModule)
+         {
+             return UINT_MAX;
+         }
++
++        m_ModuleList[slot].flags |= MulticoreJitManager::GetLoadContextFlag(pModule, m_pBinder);
+     }
+ 
+     return slot;
+@@ -1443,7 +1445,7 @@ void MulticoreJitManager::RecordModuleLoad(Module * pModule, FileLoadLevel loadL
+ {
+     STANDARD_VM_CONTRACT;
+ 
+-
++    m_moduleLoadCount.Increment();
+ 
+     if (m_fRecorderActive)
+     {
+diff --git a/src/coreclr/vm/multicorejit.h b/src/coreclr/vm/multicorejit.h
+index c74b5303861..502bbf9daae 100644
+--- a/src/coreclr/vm/multicorejit.h
++++ b/src/coreclr/vm/multicorejit.h
+@@ -231,6 +231,7 @@ private:
+     bool                    m_fRecorderActive;         // Manager open for recording/event, turned on when initialized properly, turned off when at full capacity
+     CrstExplicitInit        m_playerLock;              // Thread protection (accessing m_pMulticoreJitRecorder)
+     MulticoreJitPlayerStat  m_stats;                   // Statistics: normally gathered by player, written to profile
++    MulticoreJitCounter     m_moduleLoadCount;         // Incremented when a module reaches a load level, tells the player to look for new modules
+ 
+     MulticoreJitCodeStorage m_MulticoreJitCodeStorage;
+ 
+@@ -273,6 +274,13 @@ public:
+         return m_ProfileSession;
+     }
+ 
++    inline MulticoreJitCounter & GetModuleLoadCount()
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        return m_moduleLoadCount;
++    }
++
+     // Check for environment variable to automatically start multicore JIT
+     void AutoStartProfile(AppDomain * pDomain);
+ 
+@@ -334,6 +342,8 @@ public:
+ 
+     static void ThrowIfPreparingInBackground();
+ 
++    static unsigned short GetLoadContextFlag(Module * pModule, AssemblyBinder * pProfileBinder);
++
+     static bool ModuleHasNoCode(Module * pModule);
+ 
+     static DWORD EncodeModuleHelper(void * pModuleContext,
+diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
+index dd84a75064b..311f6e62c9a 100644
+--- a/src/coreclr/vm/multicorejitimpl.h
++++ b/src/coreclr/vm/multicorejitimpl.h
+@@ -194,6 +194,11 @@ const unsigned int VERSIONFLAG_LOADCTX_LOADFROM = 0x40000000;
+ // Flags of a module record
+ const unsigned short MODULE_FLAG_IN_MEMORY = 0x1;       // the module was loaded from memory, it can't be loaded by name
+ 
++// Flags of a module record, neither of them is set if the module is in the load context of the profile
++const unsigned short MODULE_FLAG_DEFAULT_CONTEXT = 0x2; // the module is in the default load context, the profile is not
++const unsigned short MODULE_FLAG_OTHER_CONTEXT   = 0x4; // the module is in another load context, the player can't load it by name
++const unsigned short MODULE_FLAG_CONTEXT_MASK    = MODULE_FLAG_DEFAULT_CONTEXT | MODULE_FLAG_OTHER_CONTEXT;
++
+ // Module record stored in the profile without the name
+ 
+ class ModuleRecord
+@@ -244,6 +249,13 @@ public:
+         return (flags & MODULE_FLAG_IN_MEMORY) != 0;
+     }
+ 
++    unsigned short GetLoadContextFlag() const
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        return flags & MODULE_FLAG_CONTEXT_MASK;
++    }
++
+     void SetLoadLevel(FileLoadLevel loadLevel)
+     {
+         LIMITED_METHOD_CONTRACT;
+@@ -292,6 +304,7 @@ private:
+     unsigned                           m_nMissingModule;
+ 
+     int                                m_nLoadedModuleCount;
++    LONG                               m_moduleLoadCount;       // Value of MulticoreJitManager::GetModuleLoadCount at the last check
+ 
+     unsigned                           m_headerModuleCount;
+     unsigned                           m_moduleCount;
+@@ -334,7 +347,7 @@ public:
+ 
+     HRESULT OnModule(Module * pModule);
+ 
+-    Module * GetModuleFromIndex(DWORD ix) const;
++    Module * GetModuleFromIndex(DWORD ix);
+ };
+ 
+ 
+diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
+index f63ff438d5b..01bd4c9065f 100644
+--- a/src/coreclr/vm/multicorejitplayer.cpp
++++ b/src/coreclr/vm/multicorejitplayer.cpp
+@@ -177,6 +177,7 @@ public:
+     int                  m_needLevel;
+     int                  m_curLevel;
+     bool                 m_enableJit;
++    bool                 m_isMissing;       // the player can't load the module, only the application can
+ 
+     PlayerModuleInfo()
+     {
+@@ -187,6 +188,7 @@ public:
+         m_needLevel   = -1;
+         m_curLevel    = -1;
+         m_enableJit   = true;
++        m_isMissing   = false;
+     }
+ 
+     bool MeetLevel(FileLoadLevel level) const
+@@ -381,6 +383,7 @@ MulticoreJitProfilePlayer::MulticoreJitProfilePlayer(AssemblyBinder * pBinder, L
+     m_nBlockingCount     = 0;
+     m_nMissingModule     = 0;
+     m_nLoadedModuleCount = 0;
++    m_moduleLoadCount    = 0;
+ 
+     m_pThread            = NULL;
+     m_pFileBuffer        = NULL;
+@@ -544,6 +547,24 @@ bool MulticoreJitManager::IsInMemoryModule(Module * pModule)
+ }
+ 
+ 
++// static
++// An application can load an assembly into more than one load context. The flag tells these copies apart.
++unsigned short MulticoreJitManager::GetLoadContextFlag(Module * pModule, AssemblyBinder * pProfileBinder)
++{
++    STANDARD_VM_CONTRACT;
++
++    AssemblyBinder * pDefaultBinder = GetAppDomain()->GetDefaultBinder();
++    AssemblyBinder * pBinder        = pModule->GetPEAssembly()->GetAssemblyBinder();
++
++    if (pBinder == (pProfileBinder != NULL ? pProfileBinder : pDefaultBinder))
++    {
++        return 0;
++    }
++
++    return pBinder == pDefaultBinder ? MODULE_FLAG_DEFAULT_CONTEXT : MODULE_FLAG_OTHER_CONTEXT;
++}
++
++
+ // static
+ Module * MulticoreJitManager::DecodeModuleFromIndex(void * pModuleContext, DWORD ix)
+ {
+@@ -805,10 +826,12 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+ 
+     bool gotVersion = false;
+ 
+-    // Match with simple name, and then version/flag/guid
++    unsigned short contextFlag = MulticoreJitManager::GetLoadContextFlag(pModule, m_pBinder);
++
++    // Match with load context, simple name, and then version/flag/guid
+     for (unsigned i = 0; i < m_moduleCount; i ++)
+     {
+-        if (m_pModules[i].MatchWith(version, gotVersion, pModule))
++        if (m_pModules[i].m_pRecord->GetLoadContextFlag() == contextFlag && m_pModules[i].MatchWith(version, gotVersion, pModule))
+         {
+             m_nLoadedModuleCount ++;
+             return hr;
+@@ -942,46 +965,36 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+             MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
+             moduleEnumerator.EnumerateLoadedModules(pAppDomain);
+ 
+-            if (!mod.IsModuleLoaded() && mod.m_pRecord->IsInMemory())
++            if (!mod.IsModuleLoaded() && !mod.m_isMissing)
+             {
+-                // The module can't be found by name. Skip it instead of aborting, the application may not have loaded it
+-                // yet, or may not load it in this run. Until it is loaded, its methods are filtered out.
+-                m_stats.m_nMissingModuleSkip++;
+-                return S_OK;
+-            }
+-
+-            if (!mod.m_pModule)
+-            {
+-                // Get the assembly name.
+-                SString assemblyName;
+-                assemblyName.SetASCII(mod.m_pRecord->GetAssemblyName(), mod.m_pRecord->AssemblyNameLen());
+-
+-                // Load the assembly.
+-                Assembly * pAssembly = LoadAssembly(assemblyName);
+-
+-                if (pAssembly)
++                if (!mod.m_pRecord->IsInMemory() && mod.m_pRecord->GetLoadContextFlag() != MODULE_FLAG_OTHER_CONTEXT)
+                 {
+-                    // If we successfully loaded the assembly, enumerate the modules in the assembly
+-                    // and update all modules status.
+-                    moduleEnumerator.HandleAssembly(pAssembly);
++                    // Get the assembly name.
++                    SString assemblyName;
++                    assemblyName.SetASCII(mod.m_pRecord->GetAssemblyName(), mod.m_pRecord->AssemblyNameLen());
++
++                    // Load the assembly.
++                    Assembly * pAssembly = LoadAssembly(assemblyName);
+ 
+-                    if (mod.m_pModule == NULL)
++                    if (pAssembly)
+                     {
+-                        // Unable to load the assembly, so abort.
+-                        m_stats.m_nMissingModuleSkip++;
+-                        hr = E_ABORT;
++                        // If we successfully loaded the assembly, enumerate the modules in the assembly
++                        // and update all modules status.
++                        moduleEnumerator.HandleAssembly(pAssembly);
+                     }
+                 }
+-                else
++
++                if (!mod.IsModuleLoaded())
+                 {
+-                    // Unable to load the assembly, so abort.
++                    // The player can't load the module, or it is a different version now. Go on with the other modules.
++                    // Methods that need this module are filtered out until the application loads it.
++                    mod.m_isMissing = true;
+                     m_stats.m_nMissingModuleSkip++;
+-                    hr = E_ABORT;
+                 }
+             }
+         }
+ 
+-        if ((SUCCEEDED(hr)) && mod.UpdateNeedLevel((FileLoadLevel) level))
++        if (mod.UpdateNeedLevel((FileLoadLevel) level))
+         {
+             m_nBlockingCount++;
+         }
+@@ -1012,13 +1025,20 @@ Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
+     // Set the binding context to the assembly load context.
+     if (m_pBinder != NULL)
+     {
+-        spec.SetBinder(m_pBinder);
++        spec.SetExplicitBinder(m_pBinder);
+     }
+ 
+-    // Bind and load the assembly.
+-    return spec.LoadAssembly(
+-        FILE_LOADED,
+-        FALSE); // Don't throw on FileNotFound.
++    // Bind and load the assembly. Playback goes on without it if that fails.
++    Assembly * pAssembly = NULL;
++    EX_TRY
++    {
++        pAssembly = spec.LoadAssembly(
++            FILE_LOADED,
++            FALSE); // Don't throw on FileNotFound.
++    }
++    EX_SWALLOW_NONTERMINAL
++
++    return pAssembly;
+ }
+ 
+ // Runs prepare, which must not run code of the application. If it needs an assembly that is not loaded, loads that assembly and
+@@ -1104,13 +1124,11 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
+     }
+     else
+     {
+-        PlayerModuleInfo & mod = m_pModules[moduleIndex];
+         m_stats.m_nTotalMethod++;
+ 
+-        if (mod.IsModuleLoaded() && mod.m_enableJit)
++        Module * pModule = GetModuleFromIndex(moduleIndex);
++        if (pModule != NULL)
+         {
+-            Module * pModule = mod.m_pModule;
+-
+             PrepareMethodRecord([&]()
+             {
+                 // Similar to Module::FindMethod + Module::FindMethodThrowing,
+@@ -1161,13 +1179,11 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
+     }
+     else
+     {
+-        PlayerModuleInfo & mod = m_pModules[moduleIndex];
+         m_stats.m_nTotalMethod++;
+ 
+-        if (mod.IsModuleLoaded() && mod.m_enableJit)
++        Module * pModule = GetModuleFromIndex(moduleIndex);
++        if (pModule != NULL)
+         {
+-            Module * pModule = mod.m_pModule;
+-
+             PrepareMethodRecord([&]()
+             {
+                 SigTypeContext typeContext;   // empty type context
+@@ -1700,7 +1716,7 @@ HRESULT MulticoreJitProfilePlayer::ProcessProfile(const WCHAR * pFileName)
+     return hr;
+ }
+ 
+-Module * MulticoreJitProfilePlayer::GetModuleFromIndex(DWORD ix) const
++Module * MulticoreJitProfilePlayer::GetModuleFromIndex(DWORD ix)
+ {
+     STANDARD_VM_CONTRACT;
+ 
+@@ -1710,6 +1726,19 @@ Module * MulticoreJitProfilePlayer::GetModuleFromIndex(DWORD ix) const
+     }
+ 
+     PlayerModuleInfo & mod = m_pModules[ix];
++    if (!mod.IsModuleLoaded())
++    {
++        // The application may have loaded it in the meantime
++        LONG moduleLoadCount = GetAppDomain()->GetMulticoreJitManager().GetModuleLoadCount().GetValue();
++        if (m_moduleLoadCount != moduleLoadCount)
++        {
++            m_moduleLoadCount = moduleLoadCount;
++
++            MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
++            moduleEnumerator.EnumerateLoadedModules(GetAppDomain());
++        }
++    }
++
+     if (mod.IsModuleLoaded() && mod.m_enableJit)
+     {
+         return mod.m_pModule;
+diff --git a/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs
+new file mode 100644
+index 00000000000..bf0e0279910
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs
+@@ -0,0 +1,216 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Reflection;
++using System.Reflection.Emit;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++
++// Records a multi-core JIT profile in one process and plays it back in another one. The profile has two copies of an assembly, one
++// in the load context of the profile and one in another load context. The player can only load the first one, and only if it can be
++// found by name. Checks that playback goes on without a copy, and that the player uses the copies that the application loads during
++// playback.
++public static class McjMissingAssembly
++{
++    private const int Pass = 100;
++    private const string LibName = "McjMissingAssemblyLib";
++
++    public static int Main(string[] args)
++    {
++        if (args.Length != 0)
++        {
++            return RunScenario(args[0], args[1], args[2]);
++        }
++
++        string profile = $"McjMissingAssembly.{Environment.ProcessId}.mcj";
++        string lib = $"McjMissingAssembly.{Environment.ProcessId}.bin";
++        try
++        {
++            // The name of the file does not match the name of the assembly, so only the Resolving handler can find it by name
++            CreateLib(lib);
++
++            bool passed = true;
++
++            // The load context of the profile
++            foreach (string context in new[] { "default", "custom" })
++            {
++                File.Delete(profile);
++                passed &= RunProcess(context + "-record", profile, lib);
++                passed &= File.Exists(profile);
++
++                // The copies that are loaded during playback
++                passed &= RunProcess(context + "-play-none", profile, lib);
++                passed &= RunProcess(context + "-play-own", profile, lib);
++                passed &= RunProcess(context + "-play-both", profile, lib);
++            }
++
++            return passed ? Pass : 1;
++        }
++        finally
++        {
++            File.Delete(lib);
++            File.Delete(profile);
++        }
++    }
++
++    private static bool RunProcess(string scenario, string profile, string lib)
++    {
++        string corerun = Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), OperatingSystem.IsWindows() ? "corerun.exe" : "corerun");
++        ProcessStartInfo startInfo = new(corerun);
++        startInfo.ArgumentList.Add(typeof(McjMissingAssembly).Assembly.Location);
++        startInfo.ArgumentList.Add(scenario);
++        startInfo.ArgumentList.Add(profile);
++        startInfo.ArgumentList.Add(lib);
++
++        // Don't depend on the number of processors, or on how long the process runs. The values are hexadecimal.
++        startInfo.Environment["DOTNET_MultiCoreJitMinNumCpus"] = "1";
++        startInfo.Environment["DOTNET_MultiCoreJitProfileWriteDelay"] = "64";
++        if (!scenario.EndsWith("-record"))
++        {
++            // Don't replace the profile, so that later scenarios play back the recorded one
++            startInfo.Environment["DOTNET_MultiCoreJitNoProfileGather"] = "1";
++        }
++
++        using Process process = Process.Start(startInfo);
++        process.WaitForExit();
++        Console.WriteLine($"{scenario}: exit code {process.ExitCode}");
++        return process.ExitCode == Pass;
++    }
++
++    private static int RunScenario(string scenario, string profile, string lib)
++    {
++        bool play = !scenario.EndsWith("-record");
++        string path = Path.GetFullPath(lib);
++        AssemblyLoadContext custom = new("custom");
++        bool isDefault = scenario.StartsWith("default");
++        AssemblyLoadContext own = isDefault ? AssemblyLoadContext.Default : custom;
++        AssemblyLoadContext other = isDefault ? custom : AssemblyLoadContext.Default;
++        Func<int> otherRun = null;
++        bool resolving = false;
++
++        // The player calls this
++        own.Resolving += (context, name) =>
++        {
++            if (name.Name != LibName)
++            {
++                return null;
++            }
++
++            resolving = true;
++            if (scenario.EndsWith("-both"))
++            {
++                otherRun = LoadLib(other, path);
++            }
++
++            return scenario.EndsWith("-none") ? null : context.LoadFromAssemblyPath(path);
++        };
++
++        // Compile the code used for the measurement
++        CountCompiledMethods(static () => 0, out _);
++
++        own.SetProfileOptimizationRoot(Environment.CurrentDirectory);
++        own.StartProfileOptimization(profile);
++
++        if (play)
++        {
++            WaitForPlayback();
++        }
++
++        otherRun ??= LoadLib(other, path);
++        Func<int> ownRun = LoadLib(own, path);
++        long otherMethods = CountCompiledMethods(otherRun, out int otherResult);
++        long ownMethods = CountCompiledMethods(ownRun, out int ownResult);
++        long appMethods = CountCompiledMethods(AppMethod, out int appResult);
++
++        // Stop, this also writes the recorded profile
++        own.StartProfileOptimization(null);
++
++        Console.WriteLine($"{scenario}: the main thread compiled {ownMethods} methods of the copy in the load context of the profile, " +
++            $"{otherMethods} methods of the other copy, {appMethods} methods of the app");
++
++        bool passed = ownResult == 4 && otherResult == 4 && appResult == 1 && resolving == play;
++        passed &= (ownMethods == 0) == (scenario.EndsWith("-own") || scenario.EndsWith("-both"));
++        passed &= (otherMethods == 0) == scenario.EndsWith("-both");
++        passed &= (appMethods == 0) == play;
++        return passed ? Pass : 1;
++    }
++
++    // public struct Struct { }
++    // public static int Run() => Generic<int>() + Generic<Struct>() + McjMissingAssembly.AppGeneric<Struct>() + Method();
++    private static void CreateLib(string path)
++    {
++        PersistedAssemblyBuilder assembly = new(new AssemblyName(LibName), typeof(object).Assembly);
++        ModuleBuilder module = assembly.DefineDynamicModule(LibName);
++        TypeBuilder structType = module.DefineType("Struct", TypeAttributes.Public | TypeAttributes.Sealed, typeof(ValueType), PackingSize.Unspecified, 1);
++        TypeBuilder type = module.DefineType(LibName, TypeAttributes.Public);
++
++        MethodBuilder method = type.DefineMethod("Method", MethodAttributes.Private | MethodAttributes.Static, typeof(int), null);
++        method.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        ILGenerator il = method.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder generic = type.DefineMethod("Generic", MethodAttributes.Private | MethodAttributes.Static);
++        generic.DefineGenericParameters("T");
++        generic.SetReturnType(typeof(int));
++        generic.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        il = generic.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder run = type.DefineMethod("Run", MethodAttributes.Public | MethodAttributes.Static, typeof(int), null);
++        il = run.GetILGenerator();
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(typeof(int)));
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(structType));
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Call, typeof(McjMissingAssembly).GetMethod(nameof(AppGeneric)).MakeGenericMethod(structType));
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Call, method);
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Ret);
++
++        structType.CreateType();
++        type.CreateType();
++        assembly.Save(path);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Func<int> LoadLib(AssemblyLoadContext context, string path)
++        => context.LoadFromAssemblyPath(path).GetType(LibName).GetMethod("Run").CreateDelegate<Func<int>>();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int AppMethod() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static int AppGeneric<T>() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Func<int> func, out int result)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        result = func();
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++
++    // Waits until the other threads have not compiled anything for a while
++    private static void WaitForPlayback()
++    {
++        long last = -1;
++        for (int i = 0; i < 60; i++)
++        {
++            Thread.Sleep(500);
++            long current = JitInfo.GetCompiledMethodCount() - JitInfo.GetCompiledMethodCount(currentThread: true);
++            if (current != 0 && current == last)
++            {
++                return;
++            }
++
++            last = current;
++        }
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjMissingAssembly.csproj b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.csproj
+new file mode 100644
+index 00000000000..f7e7f1bd4ce
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.csproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needs an explicit Main, the test starts itself with arguments -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <!-- Starts corerun -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Starts several processes, which takes too long with GC stress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjMissingAssembly.cs" />
++  </ItemGroup>
++</Project>

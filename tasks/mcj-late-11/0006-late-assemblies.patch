@@ -1,0 +1,417 @@
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 75844302a47..9dc835b5744 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -912,6 +912,7 @@ void MulticoreJitRecorder::AbortProfile()
+ 
+     // Increment session ID tells background thread to stop
+     m_pDomain->GetMulticoreJitManager().GetProfileSession().Increment();
++    m_pDomain->GetMulticoreJitManager().SignalPlayer();
+ 
+     m_fAborted       = true;  // Do not save output when StopProfile is called
+ }
+@@ -931,6 +932,7 @@ HRESULT MulticoreJitRecorder::StopProfile(bool appDomainShutdown)
+     MulticoreJitManager & manager = m_pDomain->GetMulticoreJitManager();
+ 
+     manager.GetProfileSession().Increment();
++    manager.SignalPlayer();
+ 
+     if (! m_fAborted && ! m_fullFileName.IsEmpty())
+     {
+@@ -1207,6 +1209,11 @@ void MulticoreJitManager::StartProfile(AppDomain * pDomain, AssemblyBinder *pBin
+ 
+     if ((pProfile != NULL) && (pProfile[0] != 0)) // Ignore empty file name, just same as StopProfile
+     {
++        if (!m_playerEvent.IsValid())
++        {
++            m_playerEvent.CreateAutoEventNoThrow(FALSE);
++        }
++
+         MulticoreJitRecorder * pRecorder = new (nothrow) MulticoreJitRecorder(
+             pDomain,
+             pBinder);
+@@ -1446,6 +1453,7 @@ void MulticoreJitManager::RecordModuleLoad(Module * pModule, FileLoadLevel loadL
+     STANDARD_VM_CONTRACT;
+ 
+     m_moduleLoadCount.Increment();
++    SignalPlayer();
+ 
+     if (m_fRecorderActive)
+     {
+diff --git a/src/coreclr/vm/multicorejit.h b/src/coreclr/vm/multicorejit.h
+index 502bbf9daae..394a8aa238c 100644
+--- a/src/coreclr/vm/multicorejit.h
++++ b/src/coreclr/vm/multicorejit.h
+@@ -232,6 +232,7 @@ private:
+     CrstExplicitInit        m_playerLock;              // Thread protection (accessing m_pMulticoreJitRecorder)
+     MulticoreJitPlayerStat  m_stats;                   // Statistics: normally gathered by player, written to profile
+     MulticoreJitCounter     m_moduleLoadCount;         // Incremented when a module reaches a load level, tells the player to look for new modules
++    CLREvent                m_playerEvent;             // Set when m_moduleLoadCount or m_ProfileSession has changed, created with the first recorder
+ 
+     MulticoreJitCodeStorage m_MulticoreJitCodeStorage;
+ 
+@@ -274,6 +275,24 @@ public:
+         return m_ProfileSession;
+     }
+ 
++    // Wakes up a player that waits for modules
++    void SignalPlayer()
++    {
++        WRAPPER_NO_CONTRACT;
++
++        if (m_playerEvent.IsValid())
++        {
++            m_playerEvent.Set();
++        }
++    }
++
++    bool WaitForSignal(DWORD timeout)
++    {
++        WRAPPER_NO_CONTRACT;
++
++        return m_playerEvent.IsValid() && m_playerEvent.Wait(timeout, FALSE) != WAIT_FAILED;
++    }
++
+     inline MulticoreJitCounter & GetModuleLoadCount()
+     {
+         LIMITED_METHOD_CONTRACT;
+diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
+index 311f6e62c9a..01dd2cb7ae0 100644
+--- a/src/coreclr/vm/multicorejitimpl.h
++++ b/src/coreclr/vm/multicorejitimpl.h
+@@ -285,6 +285,13 @@ class PlayerModuleInfo;
+ 
+ // MulticoreJitProfilePlayer manages background thread, playing back profile, storing result into code stoage, and gather statistics information
+ 
++// A method of the profile that can't be compiled before the application has loaded a module
++struct WaitingMethod
++{
++    const BYTE * pRecord;
++    unsigned     moduleIndex;
++};
++
+ class MulticoreJitProfilePlayer
+ {
+ friend class MulticoreJitRecorder;
+@@ -306,6 +313,11 @@ private:
+     int                                m_nLoadedModuleCount;
+     LONG                               m_moduleLoadCount;       // Value of MulticoreJitManager::GetModuleLoadCount at the last check
+ 
++    WaitingMethod                    * m_pWaitingMethods;       // in the order in which they are played back
++    unsigned                           m_waitingMethodCount;
++    int                                m_waitingModuleCount;    // Value of m_nLoadedModuleCount when they were checked
++    unsigned                           m_missingModuleIndex;    // the module that is not loaded and that the current method needs, or UINT_MAX
++
+     unsigned                           m_headerModuleCount;
+     unsigned                           m_moduleCount;
+     PlayerModuleInfo                 * m_pModules;
+@@ -322,6 +334,9 @@ private:
+ 
+     bool CompileMethodDesc(Module * pModule, MethodDesc * pMD);
+     HRESULT PlayProfile();
++    HRESULT PlayMethodRecord(const BYTE * pRecord);
++    HRESULT PlayWaitingMethods();
++    void    UpdateLoadedModules();
+ 
+     bool ShouldAbort(bool fast) const;
+ 
+diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
+index 01bd4c9065f..88bf8becba6 100644
+--- a/src/coreclr/vm/multicorejitplayer.cpp
++++ b/src/coreclr/vm/multicorejitplayer.cpp
+@@ -384,6 +384,10 @@ MulticoreJitProfilePlayer::MulticoreJitProfilePlayer(AssemblyBinder * pBinder, L
+     m_nMissingModule     = 0;
+     m_nLoadedModuleCount = 0;
+     m_moduleLoadCount    = 0;
++    m_pWaitingMethods    = NULL;
++    m_waitingMethodCount = 0;
++    m_waitingModuleCount = 0;
++    m_missingModuleIndex = UINT_MAX;
+ 
+     m_pThread            = NULL;
+     m_pFileBuffer        = NULL;
+@@ -403,6 +407,8 @@ MulticoreJitProfilePlayer::~MulticoreJitProfilePlayer()
+         m_pModules = NULL;
+     }
+ 
++    delete [] m_pWaitingMethods;
++
+     if (m_pFileBuffer != NULL)
+     {
+         delete [] m_pFileBuffer;
+@@ -987,7 +993,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+                 if (!mod.IsModuleLoaded())
+                 {
+                     // The player can't load the module, or it is a different version now. Go on with the other modules.
+-                    // Methods that need this module are filtered out until the application loads it.
++                    // Methods that need this module wait until the application loads it.
+                     mod.m_isMissing = true;
+                     m_stats.m_nMissingModuleSkip++;
+                 }
+@@ -1383,6 +1389,90 @@ HRESULT MulticoreJitProfilePlayer::ReadCheckFile(const WCHAR * pFileName)
+ }
+ 
+ 
++// Handles a method record. If the method needs a module that is not loaded, m_missingModuleIndex is the index of that module.
++HRESULT MulticoreJitProfilePlayer::PlayMethodRecord(const BYTE * pRecord)
++{
++    STANDARD_VM_CONTRACT;
++
++    unsigned data1       = * (const unsigned *) pRecord;
++    unsigned rcdTyp      = data1 >> RECORD_TYPE_OFFSET;
++    unsigned moduleIndex = data1 & MODULE_MASK;
++
++    m_missingModuleIndex = UINT_MAX;
++
++    if (rcdTyp == MULTICOREJIT_METHOD_RECORD_ID)
++    {
++        unsigned token = * (((const unsigned *) pRecord) + 1);
++
++        return HandleNonGenericMethodInfoRecord(moduleIndex, token);
++    }
++
++    _ASSERTE(rcdTyp == MULTICOREJIT_GENERICMETHOD_RECORD_ID);
++
++    unsigned signatureLength = * (const unsigned short *) (((const unsigned *) pRecord) + 1);
++
++    return HandleGenericMethodInfoRecord(moduleIndex, (BYTE *) (pRecord + sizeof(unsigned) + sizeof(unsigned short)), signatureLength);
++}
++
++
++// Handles the methods that were waiting for a module that is loaded now
++HRESULT MulticoreJitProfilePlayer::PlayWaitingMethods()
++{
++    STANDARD_VM_CONTRACT;
++
++    HRESULT hr = S_OK;
++
++    if (m_waitingMethodCount == 0)
++    {
++        return hr;
++    }
++
++    UpdateLoadedModules();
++
++    if (m_waitingModuleCount == m_nLoadedModuleCount)
++    {
++        return hr;
++    }
++
++    m_waitingModuleCount = m_nLoadedModuleCount;
++
++    unsigned remainingCount = 0;
++
++    for (unsigned i = 0; i < m_waitingMethodCount; i++)
++    {
++        WaitingMethod method = m_pWaitingMethods[i];
++
++        if (SUCCEEDED(hr) && m_pModules[method.moduleIndex].IsModuleLoaded())
++        {
++            // PlayMethodRecord counts the method again
++            m_stats.m_nTotalMethod--;
++            m_stats.m_nFilteredMethods--;
++
++            hr = PlayMethodRecord(method.pRecord);
++
++            if (SUCCEEDED(hr) && ShouldAbort(false))
++            {
++                hr = E_ABORT;
++            }
++
++            if (m_missingModuleIndex == UINT_MAX)
++            {
++                continue;
++            }
++
++            // It needs another module, too
++            method.moduleIndex = m_missingModuleIndex;
++        }
++
++        m_pWaitingMethods[remainingCount++] = method;
++    }
++
++    m_waitingMethodCount = remainingCount;
++
++    return hr;
++}
++
++
+ HRESULT MulticoreJitProfilePlayer::PlayProfile()
+ {
+     STANDARD_VM_CONTRACT;
+@@ -1409,8 +1499,18 @@ HRESULT MulticoreJitProfilePlayer::PlayProfile()
+             pFriendlyName));
+     }
+ 
++    // Large enough for all methods. If there is no memory, methods whose module is not loaded yet are left to the application.
++    m_pWaitingMethods = new (nothrow) WaitingMethod[m_nFileSize / (2 * sizeof(unsigned))];
++
+     while ((SUCCEEDED(hr)) && (nSize > sizeof(unsigned)))
+     {
++        // The application is about to use the modules that it has just loaded, so their methods come first
++        hr = PlayWaitingMethods();
++        if (FAILED(hr))
++        {
++            break;
++        }
++
+         unsigned data1 = * (const unsigned *) pBuffer;
+         unsigned rcdTyp = data1 >> RECORD_TYPE_OFFSET;
+         unsigned rcdLen = 0;
+@@ -1542,23 +1642,13 @@ HRESULT MulticoreJitProfilePlayer::PlayProfile()
+             {
+                 pCurBuf -= sizes[i];
+ 
+-                unsigned curdata1 = * (const unsigned *) pCurBuf;
+-                unsigned currcdTyp = curdata1 >> RECORD_TYPE_OFFSET;
+-                unsigned curmoduleIndex = curdata1 & MODULE_MASK;
++                hr = PlayMethodRecord(pCurBuf);
+ 
+-                if (currcdTyp == MULTICOREJIT_METHOD_RECORD_ID)
++                if (SUCCEEDED(hr) && m_missingModuleIndex != UINT_MAX && m_pWaitingMethods != NULL)
+                 {
+-                    unsigned token = * (((const unsigned *) pCurBuf) + 1);
+-
+-                    hr = HandleNonGenericMethodInfoRecord(curmoduleIndex, token);
+-                }
+-                else
+-                {
+-                    _ASSERTE(currcdTyp == MULTICOREJIT_GENERICMETHOD_RECORD_ID);
+-
+-                    unsigned cursignatureLength = * (const unsigned short *) (((const unsigned *) pCurBuf) + 1);
+-
+-                    hr = HandleGenericMethodInfoRecord(curmoduleIndex, (BYTE *) (pCurBuf + sizeof(unsigned) + sizeof(unsigned short)), cursignatureLength);
++                    m_pWaitingMethods[m_waitingMethodCount].pRecord     = pCurBuf;
++                    m_pWaitingMethods[m_waitingMethodCount].moduleIndex = m_missingModuleIndex;
++                    m_waitingMethodCount++;
+                 }
+ 
+                 if (SUCCEEDED(hr) && ShouldAbort(false))
+@@ -1586,6 +1676,21 @@ HRESULT MulticoreJitProfilePlayer::PlayProfile()
+         }
+     }
+ 
++    // Wait for the modules that the application has not loaded yet
++    while (SUCCEEDED(hr) && m_waitingMethodCount != 0 && !ShouldAbort(false))
++    {
++        hr = PlayWaitingMethods();
++
++        if (SUCCEEDED(hr) && m_waitingMethodCount != 0)
++        {
++            unsigned elapsed = (unsigned)minipal_lowres_ticks() - m_nStartTime;
++            if (!GetAppDomain()->GetMulticoreJitManager().WaitForSignal(elapsed < MULTICOREJITLIFE ? MULTICOREJITLIFE - elapsed : 0))
++            {
++                break;
++            }
++        }
++    }
++
+     start = (DWORD)minipal_lowres_ticks() - start;
+ 
+     {
+@@ -1716,6 +1821,21 @@ HRESULT MulticoreJitProfilePlayer::ProcessProfile(const WCHAR * pFileName)
+     return hr;
+ }
+ 
++// Looks for modules that were loaded since the last check
++void MulticoreJitProfilePlayer::UpdateLoadedModules()
++{
++    STANDARD_VM_CONTRACT;
++
++    LONG moduleLoadCount = GetAppDomain()->GetMulticoreJitManager().GetModuleLoadCount().GetValue();
++    if (m_moduleLoadCount != moduleLoadCount)
++    {
++        m_moduleLoadCount = moduleLoadCount;
++
++        MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
++        moduleEnumerator.EnumerateLoadedModules(GetAppDomain());
++    }
++}
++
+ Module * MulticoreJitProfilePlayer::GetModuleFromIndex(DWORD ix)
+ {
+     STANDARD_VM_CONTRACT;
+@@ -1729,13 +1849,11 @@ Module * MulticoreJitProfilePlayer::GetModuleFromIndex(DWORD ix)
+     if (!mod.IsModuleLoaded())
+     {
+         // The application may have loaded it in the meantime
+-        LONG moduleLoadCount = GetAppDomain()->GetMulticoreJitManager().GetModuleLoadCount().GetValue();
+-        if (m_moduleLoadCount != moduleLoadCount)
+-        {
+-            m_moduleLoadCount = moduleLoadCount;
++        UpdateLoadedModules();
+ 
+-            MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
+-            moduleEnumerator.EnumerateLoadedModules(GetAppDomain());
++        if (!mod.IsModuleLoaded())
++        {
++            m_missingModuleIndex = ix;
+         }
+     }
+ 
+diff --git a/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
+index fdfd2631221..77a12b90d3c 100644
+--- a/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
++++ b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
+@@ -113,7 +113,13 @@ private static int RunScenario(string scenario, string profile, string lib)
+             WaitForPlayback();
+         }
+ 
+-        libRun ??= LoadLib(context, lib);
++        if (late)
++        {
++            // The player compiles the methods of the library now
++            libRun = LoadLib(context, lib);
++            WaitForPlayback();
++        }
++
+         long libMethods = CountCompiledMethods(libRun, out int libResult);
+         long appMethods = CountCompiledMethods(AppMethod, out int appResult);
+ 
+@@ -122,7 +128,7 @@ private static int RunScenario(string scenario, string profile, string lib)
+ 
+         Console.WriteLine($"{scenario}: the main thread compiled {libMethods} methods of the library, {appMethods} methods of the app");
+ 
+-        bool libPlayedBack = scenario is "default-play" or "custom-play";
++        bool libPlayedBack = scenario is "default-play" or "custom-play" or "late-play";
+         bool passed = libResult == 3 && appResult == 1 && !libResolving;
+         passed &= libPlayedBack ? libMethods == 0 : libMethods != 0;
+         passed &= !play || appMethods == 0;
+diff --git a/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs
+index bf0e0279910..fe6662e4cbc 100644
+--- a/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs
++++ b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs
+@@ -14,7 +14,7 @@
+ // Records a multi-core JIT profile in one process and plays it back in another one. The profile has two copies of an assembly, one
+ // in the load context of the profile and one in another load context. The player can only load the first one, and only if it can be
+ // found by name. Checks that playback goes on without a copy, and that the player uses the copies that the application loads during
+-// playback.
++// playback or later.
+ public static class McjMissingAssembly
+ {
+     private const int Pass = 100;
+@@ -123,6 +123,13 @@ private static int RunScenario(string scenario, string profile, string lib)
+ 
+         otherRun ??= LoadLib(other, path);
+         Func<int> ownRun = LoadLib(own, path);
++
++        if (play)
++        {
++            // The player compiles the methods of the copies that were not loaded before
++            WaitForPlayback();
++        }
++
+         long otherMethods = CountCompiledMethods(otherRun, out int otherResult);
+         long ownMethods = CountCompiledMethods(ownRun, out int ownResult);
+         long appMethods = CountCompiledMethods(AppMethod, out int appResult);
+@@ -134,8 +141,8 @@ private static int RunScenario(string scenario, string profile, string lib)
+             $"{otherMethods} methods of the other copy, {appMethods} methods of the app");
+ 
+         bool passed = ownResult == 4 && otherResult == 4 && appResult == 1 && resolving == play;
+-        passed &= (ownMethods == 0) == (scenario.EndsWith("-own") || scenario.EndsWith("-both"));
+-        passed &= (otherMethods == 0) == scenario.EndsWith("-both");
++        passed &= (ownMethods == 0) == play;
++        passed &= (otherMethods == 0) == play;
+         passed &= (appMethods == 0) == play;
+         return passed ? Pass : 1;
+     }

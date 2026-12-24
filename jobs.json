@@ -1,5 +1,6 @@
 [
-  {"task": "interp-jit", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-jit-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-jit-tests", "arch": "x64", "os": "windows-2022"}
+  {"task": "mcj-missing", "arch": "x64", "os": "windows-2022"},
+  {"task": "mcj-late-11", "arch": "x64", "os": "windows-2022"},
+  {"task": "mcj-missing", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "mcj-late-11", "arch": "x64", "os": "ubuntu-24.04"}
 ]

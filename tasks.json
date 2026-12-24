@@ -178,5 +178,16 @@
     "tests": [{"dirs": ["JIT/interpreter"]}],
     "before": "RESULT: the problems are reproduced",
     "after": "RESULT: all 16 checks pass"
+  },
+  "mcj-missing": {
+    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
+    "before": "RESULT: the problem is reproduced",
+    "after": "RESULT: all"
+  },
+  "mcj-late-11": {
+    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
+    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
+    "before": "RESULT: the problem is reproduced",
+    "after": "RESULT: all"
   }
 }

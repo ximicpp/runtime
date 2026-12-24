@@ -1,0 +1,202 @@
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 9e828f69512741..3f11dc9ef087b8 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -400,13 +400,6 @@ HRESULT MulticoreJitRecorder::WriteOutput(FILE * fp)
+         }
+ 
+         MethodDesc * pMethod = m_JitInfoArray[i].GetMethodDescAndClean();
+-        if (pMethod->IsAsyncVariantMethod())
+-        {
+-            // TODO: (async) Multicore JIT https://github.com/dotnet/runtime/issues/115097
+-            skipped++;
+-            continue;
+-        }
+-
+         if (m_JitInfoArray[i].IsGenericMethodInfo())
+         {
+             SigBuilder sigBuilder;
+@@ -450,6 +443,11 @@ HRESULT MulticoreJitRecorder::WriteOutput(FILE * fp)
+             _ASSERTE(m_JitInfoArray[i].IsNonGenericMethodInfo());
+ 
+             unsigned token = pMethod->GetMemberDef();
++            if (IsNilToken(token))
++            {
++                skipped++;
++                continue;
++            }
+             m_JitInfoArray[i].PackTokenForNonGenericMethod(token);
+         }
+     }
+@@ -546,6 +544,12 @@ HRESULT MulticoreJitRecorder::WriteOutput(FILE * fp)
+             DWORD data1 = m_JitInfoArray[i].GetRawMethodData1();
+             unsigned data2 = m_JitInfoArray[i].GetRawMethodData2NonGeneric();
+ 
++            if (data2 == 0)
++            {
++                // Skipped method
++                continue;
++            }
++
+             hr = WriteData(fp, &data1, sizeof(data1));
+             if (SUCCEEDED(hr))
+             {
+diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
+index 062800c284ecb3..07a3a22ff7b4bd 100644
+--- a/src/coreclr/vm/multicorejitimpl.h
++++ b/src/coreclr/vm/multicorejitimpl.h
+@@ -114,7 +114,7 @@ inline unsigned Pack8_24(unsigned up, unsigned low)
+ //     For modules, no preprocessing of RecorderInfo is required, RecorderInfo::data1 is written to file as JifInfRecord.
+ //
+ //   2. Methods.
+-//     2.1. For generic methods, binary signature is computed and RecorderInfo contents are changed.
++//     2.1. For generic methods and async variants, binary signature is computed and RecorderInfo contents are changed.
+ //       a) RecorderInfo::data1 doesn't change.
+ //       b) RecorderInfo::data2 stores signature length.
+ //       c) RecorderInfo::ptr is replaced with pointer to method's binary signature.
+@@ -122,9 +122,11 @@ inline unsigned Pack8_24(unsigned up, unsigned low)
+ //     2.2 For non-generic methods, method token is obtained and RecorderInfo contents are changed.
+ //       a) RecorderInfo::data1 doesn't change.
+ //       b) RecorderInfo::data2 stores method token.
+-//       c) RecorderInfo::ptr doesn't change.
++//       c) RecorderInfo::ptr is cleared.
+ //
+-//     File write order for generic methods: RecorderInfo::data1, RecorderInfo::data2, signature, extra alignment (this is optional). All of these represent JitInfRecord.
++//     Skipped methods have a null signature or zero token and are not written.
++//
++//     File write order for generic methods and async variants: RecorderInfo::data1, RecorderInfo::data2, signature, extra alignment (this is optional). All of these represent JitInfRecord.
+ //     File write order for non-generic methods: RecorderInfo::data1, RecorderInfo::data2. All of these represent JitInfRecord.
+ 
+ struct HeaderRecord
+@@ -562,9 +564,9 @@ struct RecorderInfo
+ 
+         unsigned tag = MULTICOREJIT_METHOD_RECORD_ID;
+ 
+-        if (!pMethod->IsTypicalSharedInstantiation())
++        if (pMethod->IsAsyncVariantMethod() || !pMethod->IsTypicalSharedInstantiation())
+         {
+-            // Generic method
++            // Async variants need a signature to distinguish them from the ordinary method.
+             tag = MULTICOREJIT_GENERICMETHOD_RECORD_ID;
+         }
+ 
+diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
+index 61e52528b1f772..3f6c5f7cc01cbb 100644
+--- a/src/coreclr/vm/multicorejitplayer.cpp
++++ b/src/coreclr/vm/multicorejitplayer.cpp
+@@ -869,7 +869,16 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
+ 
+             // Similar to Module::FindMethod + Module::FindMethodThrowing,
+             // except it calls GetMethodDescFromMemberDefOrRefOrSpec with strictMetadataChecks=FALSE to allow generic instantiation
+-            MethodDesc * pMethod = MemberLoader::GetMethodDescFromMemberDefOrRefOrSpec(pModule, token, NULL, FALSE, FALSE);
++            MethodDesc * pMethod = NULL;
++            EX_TRY
++            {
++                pMethod = MemberLoader::GetMethodDescFromMemberDefOrRefOrSpec(pModule, token, NULL, FALSE, FALSE);
++            }
++            EX_CATCH
++            {
++            }
++            EX_END_CATCH
++
+             CompileMethodInfoRecord(pModule, pMethod, false);
+         }
+         else
+diff --git a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+index c34d133a2af8d1..d1156288eb6204 100644
+--- a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
++++ b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+@@ -6,6 +6,7 @@
+ using System.Runtime.CompilerServices;
+ using System.Text.RegularExpressions;
+ using System.Threading;
++using System.Threading.Tasks;
+ 
+ public static class BasicTest
+ {
+@@ -17,7 +18,7 @@ public struct MCJTestStruct
+     {
+     }
+ 
+-    public static int Main()
++    public static async Task<int> Main()
+     {
+         const int Pass = 100;
+ 
+@@ -35,6 +36,11 @@ public static int Main()
+                        () => FooWithGeneric<Regex>(null),
+                        () => FooWithGeneric(RegexOptions.IgnoreCase));
+ 
++        await PromoteToTier1Async(
++            () => FooAsync(2),
++            () => FooAsyncWithGeneric(3),
++            () => FooAsyncWithGeneric("MCJ"));
++
+         Foo();
+         FooWithLoop(2);
+         FooWithGeneric<int>(3);
+@@ -44,6 +50,13 @@ public static int Main()
+         FooWithGeneric<Regex>(null);
+         FooWithGeneric(RegexOptions.IgnoreCase);
+ 
++        if (await FooAsync(2) != 2 ||
++            await FooAsyncWithGeneric(3) != 3 ||
++            await FooAsyncWithGeneric("MCJ") != "MCJ")
++        {
++            return 1;
++        }
++
+         ProfileOptimization.StartProfile(null);
+ 
+         return Pass;
+@@ -80,6 +93,20 @@ private static void FooWithGeneric2()
+     {
+     }
+ 
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task<int> FooAsync(int n)
++    {
++        await Task.Yield();
++        return n;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task<T> FooAsyncWithGeneric<T>(T n)
++    {
++        await Task.Yield();
++        return n;
++    }
++
+     [MethodImpl(MethodImplOptions.NoInlining)]
+     private static void PromoteToTier1(params Action[] actions)
+     {
+@@ -104,4 +131,29 @@ private static void PromoteToTier1(params Action[] actions)
+         // Allow time for the methods to be jitted at tier 1
+         Thread.Sleep(500);
+     }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task PromoteToTier1Async(params Func<Task>[] actions)
++    {
++        // Call the methods once to register a call each for call counting
++        foreach (Func<Task> action in actions)
++        {
++            await action();
++        }
++
++        // Allow time for call counting to begin
++        Thread.Sleep(500);
++
++        // Call the methods enough times to trigger tier 1 promotion
++        for (int i = 0; i < 100; ++i)
++        {
++            foreach (Func<Task> action in actions)
++            {
++                await action();
++            }
++        }
++
++        // Allow time for the methods to be jitted at tier 1
++        Thread.Sleep(500);
++    }
+ }

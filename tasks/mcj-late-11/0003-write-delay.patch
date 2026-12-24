@@ -1,0 +1,25 @@
+From eac96df91fdb6d84f598bf3d32cdb63962812c95 Mon Sep 17 00:00:00 2001
+From: SuFanchen <5916921+ximicpp@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:00:33 -0800
+Subject: [PATCH] Fix overflow in the multi-core JIT profile write delay
+
+---
+ src/coreclr/vm/multicorejit.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 28230397e..6787604fc 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -866,7 +866,7 @@ void MulticoreJitRecorder::PreRecordFirstMethod()
+             ULARGE_INTEGER msDelay;
+ 
+             // SetThreadpoolTimer needs delay to be given in 100 ns unit, negative
+-            msDelay.QuadPart = (ULONGLONG) -(profileWriteTimeout * 10 * 1000 * 1000);
++            msDelay.QuadPart = (ULONGLONG) -((LONGLONG)profileWriteTimeout * 10 * 1000 * 1000);
+             FILETIME ftDueTime;
+             ftDueTime.dwLowDateTime = msDelay.u.LowPart;
+             ftDueTime.dwHighDateTime = msDelay.u.HighPart;
+-- 
+2.54.0 (Apple Git-157)
+
