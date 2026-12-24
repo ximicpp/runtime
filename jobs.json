@@ -1,4 +1,5 @@
 [
-  {"task": "lookahead", "arch": "x64", "os": "windows-2022"},
-  {"task": "lookahead", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "lookahead-time", "arch": "x64", "os": "windows-2022"},
+  {"task": "lookahead-time", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "lookahead-time", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]
