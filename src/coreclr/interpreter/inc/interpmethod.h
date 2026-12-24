@@ -24,6 +24,10 @@ class MethodTable;
 
 struct CallStubHeader;
 
+// What INTOP_TIER_COUNT subtracts from InterpMethod::tierCounter
+#define INTERP_TIER_COUNT_CALL 32
+#define INTERP_TIER_COUNT_LOOP 1
+
 struct InterpMethod
 {
 #if DEBUG
@@ -39,6 +43,10 @@ struct InterpMethod
     bool unmanagedCallersOnly;
     bool publishSecretStubParam;
     int32_t codeSize; // size in int32_t slots
+    // Counts down with calls and loop iterations; at zero the runtime is told that the method runs often. Several
+    // threads update it without synchronization, so that some counts can get lost.
+    int32_t tierCounter;
+    int32_t isTierCountReported;
 #ifdef FEATURE_READYTORUN_AUXILIARY_MODULES
     int32_t auxiliaryEntryOpcodeIndex;
 #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
@@ -52,7 +60,7 @@ struct InterpMethod
     InterpMethod(
         CORINFO_METHOD_HANDLE methodHnd, int32_t argsSize, int32_t allocaSize,
         void** pDataItems, bool initLocals, bool unmanagedCallersOnly,
-        bool publishSecretStubParam, int32_t codeSize
+        bool publishSecretStubParam, int32_t codeSize, int32_t tierCounter
     )
     {
 #if DEBUG
@@ -66,6 +74,8 @@ struct InterpMethod
         this->unmanagedCallersOnly = unmanagedCallersOnly;
         this->publishSecretStubParam = publishSecretStubParam;
         this->codeSize = codeSize;
+        this->tierCounter = tierCounter;
+        this->isTierCountReported = 0;
 #ifdef FEATURE_READYTORUN_AUXILIARY_MODULES
         this->auxiliaryEntryOpcodeIndex = -1;
 #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
