@@ -972,6 +972,35 @@ public:
     LPVOID GetCookieForInterpreterCalliSig(CORINFO_SIG_INFO* szMetaSig) override;
 
     virtual CORINFO_METHOD_HANDLE getAsyncResumptionStub(void** entryPoint) override final;
+
+    // The optimizing compiler asks for profile data, the interpreter has none
+    HRESULT allocPgoInstrumentationBySchema(
+        CORINFO_METHOD_HANDLE ftnHnd,
+        PgoInstrumentationSchema* pSchema,
+        uint32_t countSchemaItems,
+        uint8_t** pInstrumentationData) override final
+    {
+        LIMITED_METHOD_CONTRACT;
+        *pInstrumentationData = nullptr;
+        return E_NOTIMPL;
+    }
+
+    HRESULT getPgoInstrumentationResults(
+        CORINFO_METHOD_HANDLE ftnHnd,
+        PgoInstrumentationSchema** pSchema,
+        uint32_t* pCountSchemaItems,
+        uint8_t** pInstrumentationData,
+        PgoSource* pPgoSource,
+        bool* pDynamicPgo) override final
+    {
+        LIMITED_METHOD_CONTRACT;
+        *pSchema = nullptr;
+        *pCountSchemaItems = 0;
+        *pInstrumentationData = nullptr;
+        *pPgoSource = PgoSource::Unknown;
+        *pDynamicPgo = false;
+        return E_NOTIMPL;
+    }
 };
 #endif // FEATURE_INTERPRETER
 
