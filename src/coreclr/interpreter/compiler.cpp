@@ -4693,6 +4693,9 @@ void InterpCompiler::EmitCallsiteCallout(CorInfoIsAccessAllowedResult accessAllo
                 case CORINFO_HELPER_ARG_TYPE_Method:
                     value = (void*)m_compHnd->embedMethodHandle(calloutDesc->args[i].methodHandle, &pValue);
                     break;
+                case CORINFO_HELPER_ARG_TYPE_Field:
+                    value = (void*)m_compHnd->embedFieldHandle(calloutDesc->args[i].fieldHandle, &pValue);
+                    break;
                 default:
                     NO_WAY("Callsite callout with unsupported arg type");
             }
