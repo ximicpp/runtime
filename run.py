@@ -5,10 +5,12 @@ step, task, arch = sys.argv[1:]
 kit = pathlib.Path(__file__).resolve().parent
 config = json.loads((kit / "tasks.json").read_text())
 base, settings = config["base"], config[task]
+LINUX = sys.platform == "linux"
+system = "linux" if LINUX else "windows"
 repo = pathlib.Path(os.environ.get("REPO", r"C:\r"))
 results = pathlib.Path(os.environ.get("RESULTS", r"C:\results"))
-layout = repo / f"artifacts/tests/coreclr/windows.{arch}.Checked"
-product = repo / f"artifacts/bin/coreclr/windows.{arch}.Checked"
+layout = repo / f"artifacts/tests/coreclr/{system}.{arch}.Checked"
+product = repo / f"artifacts/bin/coreclr/{system}.{arch}.Checked"
 
 
 def run(*command, cwd=repo, env=None, check=True):
@@ -24,6 +26,10 @@ def disk(when):
 
 
 def build(subset):
+    if LINUX:
+        run("./build.sh", "-s", subset, "-rc", "Checked", "-lc", "Release", "-arch", arch)
+        disk(f"after {subset}")
+        return
     arguments = f"/p:Subset={subset} /p:RuntimeConfiguration=Checked /p:LibrariesConfiguration=Release /p:TargetArchitecture={arch}"
     run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
         f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build {arguments}; exit $LASTEXITCODE")
@@ -31,7 +37,8 @@ def build(subset):
 
 
 def copy_runtime():
-    for name in ("coreclr.dll", "clrinterpreter.dll", "clrjit.dll"):
+    for name in ("coreclr", "clrinterpreter", "clrjit"):
+        name = f"lib{name}.so" if LINUX else f"{name}.dll"
         shutil.copy2(product / name, layout / "Tests/Core_Root" / name)
 
 
@@ -41,7 +48,7 @@ def check(phase):
     command = [sys.executable, "-u", str(verify), "--repo", str(repo), "--phase", phase, "--out", str(results),
                "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout)]
     # The scripts of the crossgen tests start R2RDump with this .NET, the one of the machine is too old
-    dotnet = str(repo / ".dotnet/dotnet.exe")
+    dotnet = str(repo / ".dotnet" / ("dotnet" if LINUX else "dotnet.exe"))
     process = subprocess.Popen(command, cwd=repo, env={**os.environ, "__TestDotNetCmd": dotnet}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     lines = []
     for line in process.stdout:
@@ -70,9 +77,12 @@ elif step == "build-before":
     run("git", "checkout", base, "--", "src/coreclr")
     build("clr+libs")
     for tests in settings["tests"]:
+        environment = {"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None
+        if LINUX:
+            run("src/tests/build.sh", arch, "checked", *(f"-dir:{d}" for d in tests["dirs"]), env=environment)
+            continue
         directories = [a for d in tests["dirs"] for a in ("dir", d.replace("/", "\\"))]
-        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories,
-            env={"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None)
+        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, env=environment)
     disk("with the tests")
     copy_runtime()
 elif step == "build-after":
@@ -83,7 +93,7 @@ elif step == "build-after":
 elif step in ("check-before", "check-after"):
     check(step[6:])
 elif step == "result":
-    ok, text = True, [f"## {task}, {arch}", ""]
+    ok, text = True, [f"## {task}, {system} {arch}", ""]
     for phase in ("before", "after"):
         file = results / f"{phase}.txt"
         actual = file.read_text().strip() if file.exists() else "did not run"

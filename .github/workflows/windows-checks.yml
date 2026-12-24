@@ -16,14 +16,18 @@ jobs:
     timeout-minutes: 5
     outputs:
       jobs: ${{ steps.read.outputs.jobs }}
+      linux: ${{ steps.read.outputs.linux }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - id: read
-        run: echo "jobs=$(jq -c . jobs.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "jobs=$(jq -c 'map(select(.os | startswith("windows")))' jobs.json)" >> "$GITHUB_OUTPUT"
+          echo "linux=$(jq -c 'map(select(.os | startswith("ubuntu")))' jobs.json)" >> "$GITHUB_OUTPUT"
 
   check:
     needs: list
+    if: ${{ needs.list.outputs.jobs != '[]' }}
     name: ${{ matrix.job.task }}, ${{ matrix.job.arch }}
     strategy:
       fail-fast: false
@@ -74,5 +78,58 @@ jobs:
         with:
           name: build-logs-${{ matrix.job.task }}-${{ matrix.job.arch }}
           path: C:\r\artifacts\log
+          retention-days: 3
+          if-no-files-found: ignore
+
+  check-linux:
+    needs: list
+    if: ${{ needs.list.outputs.linux != '[]' }}
+    name: ${{ matrix.job.task }}, linux ${{ matrix.job.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.list.outputs.linux) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 350
+    env:
+      TASK: ${{ matrix.job.task }} ${{ matrix.job.arch }}
+      REPO: /home/runner/r
+      RESULTS: /home/runner/results
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Prepare the machine
+        run: |
+          df -h /
+          # Large tools of the image that this build doesn't use
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Get the sources
+        run: python3 run.py source $TASK
+      - name: Install the build tools
+        run: sudo "$REPO/eng/common/native/install-dependencies.sh" linux
+      - name: Build without the fix
+        run: python3 run.py build-before $TASK
+      - name: Check without the fix
+        run: python3 run.py check-before $TASK
+      - name: Build with the fix
+        run: python3 run.py build-after $TASK
+      - name: Check with the fix
+        run: python3 run.py check-after $TASK
+      - name: Result
+        if: always()
+        run: python3 run.py result $TASK
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results-${{ matrix.job.task }}-linux-${{ matrix.job.arch }}
+          path: /home/runner/results
+          retention-days: 7
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: build-logs-${{ matrix.job.task }}-linux-${{ matrix.job.arch }}
+          path: /home/runner/r/artifacts/log
           retention-days: 3
           if-no-files-found: ignore

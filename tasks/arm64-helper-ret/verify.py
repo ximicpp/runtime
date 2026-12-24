@@ -4,7 +4,7 @@ python verify.py --repo <runtime repo> --phase before|after --out <directory>
 
 The results have to be right with and without the change. The times per call are only printed, they don't decide the result.
 """
-import argparse, glob, hashlib, json, os, pathlib, re, statistics, struct, subprocess, sys, time
+import argparse, glob, hashlib, json, os, pathlib, platform, re, signal, statistics, struct, subprocess, sys, time
 
 p = argparse.ArgumentParser()
 p.add_argument("--repo", required=True)
@@ -18,9 +18,11 @@ p.add_argument("--timeout", type=int, default=900)
 a = p.parse_args()
 
 WINDOWS = os.name == "nt"
+LINUX = sys.platform == "linux"
+SYSTEM = "windows" if WINDOWS else "linux" if LINUX else "osx"
 kit = pathlib.Path(__file__).resolve().parent
 repo = pathlib.Path(a.repo).resolve()
-layout = repo / "artifacts/tests/coreclr/windows.arm64.Checked"
+layout = repo / f"artifacts/tests/coreclr/{SYSTEM}.arm64.Checked"
 core_root = pathlib.Path(a.core_root or layout / "Tests/Core_Root").resolve()
 tests = pathlib.Path(a.tests or layout).resolve()
 sdk = pathlib.Path(a.sdk or repo / ".dotnet").resolve()
@@ -28,9 +30,9 @@ out = pathlib.Path(a.out).resolve() / a.phase
 if out.exists():
     sys.exit(f"{out} exists already. Move it away first, do not overwrite results.")
 corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
-runtime = core_root / ("coreclr.dll" if WINDOWS else "libcoreclr.dylib")
+runtime = core_root / ("coreclr.dll" if WINDOWS else "libcoreclr.so" if LINUX else "libcoreclr.dylib")
 dotnet = sdk / ("dotnet.exe" if WINDOWS else "dotnet")
-crossgen = [pathlib.Path(a.crossgen)] if a.crossgen else [core_root / "crossgen2" / n for n in ("crossgen2.exe", "crossgen2.dll")]
+crossgen = [pathlib.Path(a.crossgen)] if a.crossgen else [core_root / "crossgen2" / n for n in ("crossgen2.exe" if WINDOWS else "crossgen2", "crossgen2.dll")]
 crossgen = next((f for f in crossgen if f.exists()), crossgen[0])
 missing = [str(f) for f in (corerun, runtime, dotnet, crossgen) if not f.exists()]
 if missing:
@@ -40,6 +42,8 @@ if WINDOWS:
     machine = struct.unpack_from("<H", image, struct.unpack_from("<I", image, 60)[0] + 4)[0]
     if machine != 0xAA64:
         sys.exit(f"This check is for Arm64 only, {runtime.name} is for machine {machine:x}")
+elif platform.machine() not in ("arm64", "aarch64"):
+    sys.exit(f"This check is for Arm64 only, this machine is {platform.machine()}")
 
 out.mkdir(parents=True)
 work = out / "work"
@@ -53,12 +57,14 @@ tools.update(DOTNET_ROOT=str(sdk), DOTNET_NOLOGO="1", DOTNET_CLI_TELEMETRY_OPTOU
 def execute(command, env, log, cwd=work):
     """Returns the exit code or "timeout", and the output"""
     with open(log, "wb") as f:
-        process = subprocess.Popen([str(c) for c in command], env=env, cwd=cwd, stdout=f, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([str(c) for c in command], env=env, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
         try:
             code = process.wait(a.timeout)
         except subprocess.TimeoutExpired:
             if WINDOWS:
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
             process.kill()
             process.wait()
             code = "timeout"
@@ -76,7 +82,7 @@ def tool(name, *command):
 csc = sorted(glob.glob(str(sdk / "sdk/*/Roslyn/bincore/csc.dll")))[-1]
 names = "System.Private.CoreLib System.Runtime System.Console System.Collections System.Threading System.Memory System.Runtime.Extensions System.Runtime.InteropServices".split()
 references = [f"-r:{core_root / n}.dll" for n in names if (core_root / f"{n}.dll").exists()]
-system = ["--targetos", "windows"] if WINDOWS else ["--targetos", "osx"]
+system = ["--targetos", SYSTEM]
 start = [dotnet, crossgen] if crossgen.suffix == ".dll" else [crossgen]
 (work / "il").mkdir()
 for name in ("Kinds", "Calls"):
@@ -109,15 +115,15 @@ for name, env in modes.items():
     add(f"kinds-{name}", code == 100 and not bad, code, time.time() - begin, (bad or [text.strip()[-150:]])[0])
 
 # The repo tests of ReadyToRun code
-found = sorted(f for f in (tests / "readytorun").rglob("*.cmd") if "Core_Root" not in f.parts and "obj" not in f.parts)
+found = sorted(f for f in (tests / "readytorun").rglob("*.cmd" if WINDOWS else "*.sh") if "Core_Root" not in f.parts and "obj" not in f.parts)
 for script in found:
     begin = time.time()
     name = "test-" + script.stem
-    code, text = execute(["cmd", "/c", script], base, out / f"{name}.log", script.parent)
+    code, text = execute(["cmd", "/c", script] if WINDOWS else ["bash", script], base, out / f"{name}.log", script.parent)
     bad = asserts(text)
     ok = code == 0 and "END EXECUTION - PASSED" in text and not bad
     add(name, ok, code, time.time() - begin, "" if ok else (bad or re.findall(r".*(?:Error|error|exit ?code|FAILED).*", text) or [""])[0].strip())
-if WINDOWS and not found:
+if (WINDOWS or LINUX) and not found:
     add("tests-found", False, "", 0, f"no scripts in {tests / 'readytorun'}")
 
 # Time per call. ReadyToRun code is not replaced when tiered compilation is off.
