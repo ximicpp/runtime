@@ -150,6 +150,7 @@ class InterpCodeGen
     // Operands
     NodeInfo& Info(GenTree* node);
     int32_t   Use(GenTree* node);
+    int32_t   UseAs(var_types type, GenTree* node);
     int32_t   Constant(int64_t value, bool is8);
     int32_t   LocalOffset(GenTreeLclVarCommon* node);
     bool      IsSmallInPlace(LclVarDsc* varDsc);

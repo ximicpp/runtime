@@ -85,6 +85,17 @@ void PortableEntryPoint::SetInterpreterData(PCODE addr, PCODE interpreterData)
     portableEntryPoint->_pInterpreterData = (void*)PCODEToPINSTR(interpreterData);
 }
 
+// For a method that has been compiled again. The old data stays valid for the frames that still use it.
+void PortableEntryPoint::ReplaceInterpreterData(PCODE addr, void* interpreterData)
+{
+    STANDARD_VM_CONTRACT;
+
+    PortableEntryPoint* portableEntryPoint = ToPortableEntryPoint(addr);
+    _ASSERTE(interpreterData != nullptr);
+    _ASSERTE(portableEntryPoint->_pInterpreterData != nullptr);
+    portableEntryPoint->_pInterpreterData = interpreterData;
+}
+
 bool PortableEntryPoint::PrefersInterpreterEntryPoint(PCODE addr)
 {
     LIMITED_METHOD_CONTRACT;

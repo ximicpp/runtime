@@ -866,17 +866,17 @@
                     ip += 3;
                     INTOP_NEXT;
                 }
-                INTOP_CASE(INTOP_J_MAX_R4) // returns NaN if one of the operands is NaN
+                INTOP_CASE(INTOP_J_MAX_R4) // IEEE maximum, minimum: propagates NaN, -0 is smaller than +0
                 {
                     float a = LOCAL_VAR(ip[2], float), b = LOCAL_VAR(ip[3], float);
-                    LOCAL_VAR(ip[1], float) = ((a != a) || (a > b)) ? a : b;
+                    LOCAL_VAR(ip[1], float) = ((a != a) || (a > b) || ((a == b) && !signbit(a))) ? a : b;
                     ip += 4;
                     INTOP_NEXT;
                 }
-                INTOP_CASE(INTOP_J_MIN_R4) // returns NaN if one of the operands is NaN
+                INTOP_CASE(INTOP_J_MIN_R4) // IEEE maximum, minimum: propagates NaN, -0 is smaller than +0
                 {
                     float a = LOCAL_VAR(ip[2], float), b = LOCAL_VAR(ip[3], float);
-                    LOCAL_VAR(ip[1], float) = ((a != a) || (a < b)) ? a : b;
+                    LOCAL_VAR(ip[1], float) = ((a != a) || (a < b) || ((a == b) && signbit(a))) ? a : b;
                     ip += 4;
                     INTOP_NEXT;
                 }
@@ -931,17 +931,17 @@
                     ip += 3;
                     INTOP_NEXT;
                 }
-                INTOP_CASE(INTOP_J_MAX_R8) // returns NaN if one of the operands is NaN
+                INTOP_CASE(INTOP_J_MAX_R8) // IEEE maximum, minimum: propagates NaN, -0 is smaller than +0
                 {
                     double a = LOCAL_VAR(ip[2], double), b = LOCAL_VAR(ip[3], double);
-                    LOCAL_VAR(ip[1], double) = ((a != a) || (a > b)) ? a : b;
+                    LOCAL_VAR(ip[1], double) = ((a != a) || (a > b) || ((a == b) && !signbit(a))) ? a : b;
                     ip += 4;
                     INTOP_NEXT;
                 }
-                INTOP_CASE(INTOP_J_MIN_R8) // returns NaN if one of the operands is NaN
+                INTOP_CASE(INTOP_J_MIN_R8) // IEEE maximum, minimum: propagates NaN, -0 is smaller than +0
                 {
                     double a = LOCAL_VAR(ip[2], double), b = LOCAL_VAR(ip[3], double);
-                    LOCAL_VAR(ip[1], double) = ((a != a) || (a < b)) ? a : b;
+                    LOCAL_VAR(ip[1], double) = ((a != a) || (a < b) || ((a == b) && signbit(a))) ? a : b;
                     ip += 4;
                     INTOP_NEXT;
                 }

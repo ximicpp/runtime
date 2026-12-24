@@ -11,7 +11,7 @@
 #pragma hdrstop
 #endif
 
-#if 1 // available in all builds of the prototype
+#ifdef DEBUG
 
 #include "intopsshared.h"
 #include "interpdump.h"

@@ -91,6 +91,15 @@ if(NOT DEFINED FEATURE_INTERPRETER)
   endif()
 endif()
 
+# FEATURE_STATIC_INTERPRETER_OPTIMIZER: Link the optimizing compiler for interpreted code into runtimes that contain the
+# interpreter. All other runtimes load it from a separate library.
+if(NOT DEFINED FEATURE_STATIC_INTERPRETER_OPTIMIZER)
+  set(FEATURE_STATIC_INTERPRETER_OPTIMIZER 0)
+endif()
+if(FEATURE_STATIC_INTERPRETER_OPTIMIZER AND NOT (CLR_CMAKE_TARGET_ARCH_AMD64 OR CLR_CMAKE_TARGET_ARCH_ARM64))
+  message(FATAL_ERROR "The optimizing compiler for interpreted code supports only x64 and arm64.")
+endif()
+
 if(NOT DEFINED FEATURE_STANDALONE_GC)
   set(FEATURE_STANDALONE_GC 1)
 endif(NOT DEFINED FEATURE_STANDALONE_GC)

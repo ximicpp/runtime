@@ -22,6 +22,7 @@ public: // static
     static MethodDesc* GetMethodDesc(PCODE addr);
     static void* GetInterpreterData(PCODE addr);
     static void SetInterpreterData(PCODE addr, PCODE interpreterData);
+    static void ReplaceInterpreterData(PCODE addr, void* interpreterData);
     static bool PrefersInterpreterEntryPoint(PCODE addr);
 
 private:

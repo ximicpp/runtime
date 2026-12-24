@@ -61,6 +61,7 @@
 
 #include "tailcallhelp.h"
 #include "patchpointinfo.h"
+#include "interptiering.h"
 
 #if defined(FEATURE_INTERPRETER) && defined(FEATURE_PORTABLE_ENTRYPOINTS)
 void ExecuteInterpretedMethodWithArgs_PortableEntryPoint(PCODE portableEntrypoint, TransitionBlock* block, size_t argsSize, int8_t* retBuff);
@@ -13448,6 +13449,25 @@ static CorJitResult invokeCompileMethod(EECodeGenManager *jitMgr,
     }
 #endif // defined(ALLOW_SXS_JIT)
 
+#ifdef FEATURE_INTERPRETER
+    // The optimizing compiler skips the methods that it does not support
+    jitCompiler = comp->getJitFlagsInternal()->IsSet(CORJIT_FLAGS::CORJIT_FLAG_TIER1) ? jitMgr->GetOptimizingCompiler() : NULL;
+    if (jitCompiler != NULL)
+    {
+        ret = jitCompiler->compileMethod(comp,
+                                         methodInfo,
+                                         CORJIT_FLAGS::CORJIT_FLAG_CALL_GETJITFLAGS,
+                                         nativeEntry,
+                                         nativeSizeOfCode);
+
+        if (FAILED(ret))
+        {
+            comp->ResetForJitRetry();
+            ret = CORJIT_SKIPPED;
+        }
+    }
+#endif // FEATURE_INTERPRETER
+
     // CORJIT_SKIPPED also evaluates as "FAILED"
     if (FAILED(ret))
     {
@@ -13887,10 +13907,6 @@ static void LogJitMethodEnd(MethodDesc* ftn)
 #endif // LOGGING
 }
 
-#ifdef FEATURE_INTERPRETER
-thread_local bool t_optimizeInterpreterCode; // set on the thread that recompiles interpreted methods
-#endif
-
 // ********************************************************************
 //                  README!!
 // ********************************************************************
@@ -13944,10 +13960,11 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
     if (interpreterMgr->IsInterpreterLoaded())
     {
         CInterpreterJitInfo interpreterJitInfo{ config, ftn, ILHeader, interpreterMgr };
-        if (t_optimizeInterpreterCode)
+        const bool isForInterpreterTier1 = config->IsForInterpreterTier1();
+        const bool isForInterpreterTier0 = !isForInterpreterTier1 && InterpreterTieringManager::IsEligible(nativeCodeVersion);
+        if (isForInterpreterTier0)
         {
-            interpreterJitInfo.getJitFlagsInternal()->Clear(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
-            interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER1);
+            interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
         }
         ret = UnsafeJitFunctionWorker(interpreterMgr, &interpreterJitInfo, nativeCodeVersion, pSizeOfCode);
 
@@ -13959,13 +13976,33 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
 #ifdef FEATURE_PORTABLE_ENTRYPOINTS
             PCODE portableEntryPoint = ftn->GetPortableEntryPoint();
             _ASSERTE(portableEntryPoint != NULL);
-            PortableEntryPoint::SetInterpreterData(portableEntryPoint, ret);
+            InterpByteCodeStart* pNewCode = reinterpret_cast<InterpByteCodeStart*>(PCODEToPINSTR(ret));
+            if (isForInterpreterTier1 && PortableEntryPoint::HasInterpreterData(portableEntryPoint))
+            {
+                InterpByteCodeStart* pOldCode = reinterpret_cast<InterpByteCodeStart*>(PortableEntryPoint::GetInterpreterData(portableEntryPoint));
+                PortableEntryPoint::ReplaceInterpreterData(portableEntryPoint, pNewCode);
+                ftn->ReplaceInterpreterCode(pOldCode, pNewCode);
+            }
+            else
+            {
+                PortableEntryPoint::SetInterpreterData(portableEntryPoint, ret);
+            }
             ret = portableEntryPoint;
 
 #else // !FEATURE_PORTABLE_ENTRYPOINTS
             InterpreterPrecode* pPrecode = NULL;
             AllocMemTracker amt;
-            if (ftn->IsDynamicMethod())
+            PCODE existingEntryPoint = isForInterpreterTier1 ? ftn->GetNativeCode() : (PCODE)NULL;
+            if (existingEntryPoint != (PCODE)NULL)
+            {
+                // Calls that start from here on run the new bytecode. Frames that run already keep the old one, which
+                // is not freed before the method is.
+                pPrecode = InterpreterPrecode::FromEntryPoint(existingEntryPoint);
+                InterpByteCodeStart* pOldCode = reinterpret_cast<InterpByteCodeStart*>(pPrecode->GetData()->ByteCodeAddr);
+                VolatileStore(&pPrecode->GetData()->ByteCodeAddr, (TADDR)ret);
+                ftn->ReplaceInterpreterCode(pOldCode, reinterpret_cast<InterpByteCodeStart*>(ret));
+            }
+            else if (ftn->IsDynamicMethod())
             {
                 // For LCG methods, the precode is stashed in the DynamicMethodDesc, and is shared across all future uses of the DynamicMethodDesc
                 DynamicMethodDesc* pDMD = ftn->AsDynamicMethodDesc();
@@ -13991,7 +14028,8 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
 #endif // FEATURE_PORTABLE_ENTRYPOINTS
 
             *isInterpreterCode = true;
-            *isTier0 = interpreterJitInfo.getJitFlagsInternal()->IsSet(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
+            // TieredCompilationManager has nothing to do with the tiers of the interpreter
+            *isTier0 = !isForInterpreterTier0 && interpreterJitInfo.getJitFlagsInternal()->IsSet(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
         }
     }
 #endif // FEATURE_INTERPRETER

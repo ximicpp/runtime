@@ -48,13 +48,6 @@ struct InterpMethodContextFrame
 #endif // DACCESS_COMPILE
 };
 
-void QueueInterpretedMethodForOptimization(MethodDesc* pMD);
-
-// The assembly helpers that enter the interpreter also pass the InterpThreadContext to ExecuteInterpretedMethod
-#if defined(TARGET_ARM64) && defined(TARGET_UNIX) && !defined(FEATURE_PORTABLE_ENTRYPOINTS)
-#define INTERPRETER_ENTRY_PASSES_THREAD_CONTEXT
-#endif
-
 struct InterpThreadContext
 {
     PTR_INT8 pStackStart;

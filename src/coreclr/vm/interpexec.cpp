@@ -9,6 +9,7 @@
 #include "threads.h"
 #include "gcenv.h"
 #include "interpexec.h"
+#include "interptiering.h"
 #include "frames.h"
 #include "virtualcallstub.h"
 #include "comdelegate.h"
@@ -1465,6 +1466,9 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
     pFrame->ip = ip;
     pInterpreterFrame->SetTopInterpMethodContextFrame(pFrame);
 
+    // ip is already the return address of the call. This matters to an exception from the code below.
+    pInterpreterFrame->SetIsPreparingCall(true);
+
 #ifdef FEATURE_PORTABLE_ENTRYPOINTS
     // Resolve .override before compilation: if a MethodImpl has remapped
     // targetMethod's vtable slot, switch to the overriding method so we
@@ -1487,6 +1491,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
                 });
         }
     }
+    pInterpreterFrame->SetIsPreparingCall(false);
+
     InterpByteCodeStart* targetIp = targetMethod->GetInterpreterCode();
 
     if (targetIp == NULL)
@@ -1653,14 +1659,31 @@ SWITCH_OPCODE:
                     INTOP_NEXT;
                 INTOP_CASE(INTOP_TIER_COUNT)
                 {
-                    int32_t left = pMethod->tierCounter - ip[1];
+                    int32_t weight = ip[1];
+                    int32_t left = pMethod->tierCounter - weight;
                     pMethod->tierCounter = left;
                     ip += 2;
                     if (UNLIKELY(left <= 0))
                     {
-                        pMethod->tierCounter = INT32_MAX;
                         pFrame->ip = ip;
-                        QueueInterpretedMethodForOptimization(pMethod->methodHnd);
+                        if (InterpreterTieringManager::OnMethodHot(pMethod) && (weight == INTERP_TIER_COUNT_CALL))
+                        {
+                            // Nothing but the arguments of the frame is in use yet, so run the new bytecode instead
+                            InterpByteCodeStart* pNewCode = pMethod->methodHnd->GetInterpreterCode();
+                            if (pNewCode != NULL)
+                            {
+                                pFrame->startIp = pNewCode;
+                                ip = pNewCode->GetByteCodes();
+                                pFrame->ip = ip;
+                                pMethod = pNewCode->Method;
+                                if (UNLIKELY(stack + pMethod->allocaSize > pThreadContext->pStackEnd))
+                                {
+                                    HandleInterpreterStackOverflow(pInterpreterFrame);
+                                    UNREACHABLE();
+                                }
+                                pThreadContext->pStackPointer = stack + pMethod->allocaSize;
+                            }
+                        }
                     }
                     INTOP_NEXT;
                 }
@@ -3544,7 +3567,6 @@ SWITCH_OPCODE:
                     // from the argument list while preserving 16-byte alignment for V128 arguments.
                     int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
                     int32_t targetArgsSize = ip[5];
-                    ip += 6;
 
                     // The optimizing compiler may allocate the delegate in the frame, so it is not always an object on the heap.
                     DelegateObject** delegateObj = LOCAL_VAR_ADDR(callArgsOffset, DelegateObject*);
@@ -3586,6 +3608,9 @@ SWITCH_OPCODE:
                                 targetMethod = NonVirtualEntry2MethodDesc(actualTarget);
                             }
                         }
+
+                        // Not before the null checks above: they throw at ip.
+                        ip += 6;
 
                         PTR_InterpByteCodeStart targetIp;
                         if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
@@ -3635,6 +3660,10 @@ SWITCH_OPCODE:
 
                             goto CALL_INTERP_METHOD;
                         }
+                    }
+                    else
+                    {
+                        ip += 6;
                     }
 
                     OBJECTREF targetMethodObj = (*delegateObj)->GetTarget();
@@ -4985,6 +5014,7 @@ do                                                                      \
         pThreadContext->pStackPointer = pFrame->pStack + pMethod->allocaSize;
 
         pInterpreterFrame->SetIsFaulting(false);
+        pInterpreterFrame->SetIsPreparingCall(false);
 
         void* abortAddress = COMPlusCheckForAbort(resumeIP);
         if (abortAddress != NULL)

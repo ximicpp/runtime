@@ -42,6 +42,7 @@
 #endif // HOST_64BIT
 
 #include "perfmap.h"
+#include "interptiering.h"
 
 // Default number of jump stubs in a jump stub block
 #define DEFAULT_JUMPSTUBS_PER_BLOCK  32
@@ -1876,7 +1877,8 @@ enum JIT_LOAD_JIT_ID
     JIT_LOAD_MAIN = 500,    // The "main" JIT. Normally, this is named "clrjit.dll". Start at a number that is somewhat uncommon (i.e., not zero or 1) to help distinguish from garbage, in process dumps.
     // 501 is JIT_LOAD_LEGACY on some platforms; please do not reuse this value.
     JIT_LOAD_ALTJIT = 502,   // An "altjit". By default, named something like "clrjit_<targetos>_<target_arch>_<host_arch>.dll". Used both internally, as well as externally for JIT CTP builds.
-    JIT_LOAD_INTERPRETER = 503 // The interpreter compilation phase. Named "clrinterpreter.dll".
+    JIT_LOAD_INTERPRETER = 503, // The interpreter compilation phase. Named "clrinterpreter.dll".
+    JIT_LOAD_INTERPRETER_OPTIMIZER = 504 // The JIT that optimizes interpreted methods. Named something like "clrjit_universal_interp_<host_arch>.dll".
 };
 
 enum JIT_LOAD_STATUS
@@ -1906,7 +1908,14 @@ struct JIT_LOAD_DATA
 EXTERN_C void jitStartup(ICorJitHost* host);
 EXTERN_C ICorJitCompiler* getJit();
 
+#ifdef FEATURE_STATIC_INTERPRETER_OPTIMIZER
+EXTERN_C void interpOptimizerStartup(ICorJitHost* host);
+EXTERN_C ICorJitCompiler* getInterpOptimizer();
+#endif // FEATURE_STATIC_INTERPRETER_OPTIMIZER
+
 #endif // FEATURE_STATICALLY_LINKED
+
+CORINFO_OS getClrVmOs();
 
 #if !defined(FEATURE_STATICALLY_LINKED) || defined(FEATURE_DYNAMIC_CODE_COMPILED)
 
@@ -1916,9 +1925,8 @@ JIT_LOAD_DATA g_JitLoadData;
 
 #ifdef FEATURE_INTERPRETER
 JIT_LOAD_DATA g_interpreterLoadData;
+JIT_LOAD_DATA g_interpreterOptimizerLoadData;
 #endif // FEATURE_INTERPRETER
-
-CORINFO_OS getClrVmOs();
 
 #define LogJITInitializationError(...) \
     LOG((LF_JIT, LL_FATALERROR, __VA_ARGS__)); \
@@ -2090,14 +2098,14 @@ static void LoadAndInitializeJIT(LPCWSTR pwzJitName DEBUGARG(LPCWSTR pwzJitPath)
 #endif // !FEATURE_STATICALLY_LINKED || FEATURE_DYNAMIC_CODE_COMPILED
 
 #ifdef FEATURE_STATICALLY_LINKED
-static ICorJitCompiler* InitializeStaticJIT()
+static ICorJitCompiler* InitializeStaticJIT(void (*pStartup)(ICorJitHost*), ICorJitCompiler* (*pGetJit)())
 {
     ICorJitCompiler* newJitCompiler = NULL;
     EX_TRY
     {
-        jitStartup(JitHost::getJitHost());
+        pStartup(JitHost::getJitHost());
 
-        newJitCompiler = getJit();
+        newJitCompiler = pGetJit();
 
         // We don't need to call getVersionIdentifier(), since the JIT is linked together with the VM.
     }
@@ -2131,7 +2139,7 @@ BOOL EEJitManager::LoadJIT()
     ICorJitCompiler* newJitCompiler = NULL;
 
 #ifdef FEATURE_STATICALLY_LINKED
-    newJitCompiler = InitializeStaticJIT();
+    newJitCompiler = InitializeStaticJIT(jitStartup, getJit);
 #else // !FEATURE_STATICALLY_LINKED
 
     m_JITCompiler = NULL;
@@ -3911,6 +3919,8 @@ void EECodeGenManager::RemoveCodeHeapFromDomainList(CodeHeap *pHeap, LoaderAlloc
 InterpreterJitManager::InterpreterJitManager()
     : m_interpreter(NULL)
     , m_interpreterHandle(NULL)
+    , m_optimizer(NULL)
+    , m_optimizerHandle(NULL)
     , m_interpreterLoadLock(CrstSingleUseLock)
 {
     LIMITED_METHOD_CONTRACT;
@@ -3940,7 +3950,18 @@ BOOL InterpreterJitManager::LoadInterpreter()
 // If both JIT and interpret are available, statically link the JIT. Interpreter can be loaded dynamically
 // via config switch for testing purposes.
 #if defined(FEATURE_STATICALLY_LINKED) && !defined(FEATURE_DYNAMIC_CODE_COMPILED)
-    newInterpreter = InitializeStaticJIT();
+    newInterpreter = InitializeStaticJIT(jitStartup, getJit);
+
+#ifdef FEATURE_STATIC_INTERPRETER_OPTIMIZER
+    if (InterpreterTieringManager::GetMode() != InterpreterTieringManager::Mode::Disabled)
+    {
+        m_optimizer = InitializeStaticJIT(interpOptimizerStartup, getInterpOptimizer);
+        if (m_optimizer != NULL)
+        {
+            m_optimizer->setTargetOS(getClrVmOs());
+        }
+    }
+#endif // FEATURE_STATIC_INTERPRETER_OPTIMIZER
 #else // FEATURE_STATICALLY_LINKED && !FEATURE_DYNAMIC_CODE_COMPILED
     g_interpreterLoadData.jld_id = JIT_LOAD_INTERPRETER;
 
@@ -3949,7 +3970,19 @@ BOOL InterpreterJitManager::LoadInterpreter()
     IfFailThrow(CLRConfig::GetConfigValue(CLRConfig::INTERNAL_InterpreterPath, &interpreterPath));
 #endif
     LoadAndInitializeJIT(ExecutionManager::GetInterpreterName() DEBUGARG(interpreterPath), &m_interpreterHandle, &newInterpreter, &g_interpreterLoadData, getClrVmOs());
+
+    if (InterpreterTieringManager::GetMode() != InterpreterTieringManager::Mode::Disabled)
+    {
+        g_interpreterOptimizerLoadData.jld_id = JIT_LOAD_INTERPRETER_OPTIMIZER;
+        LoadAndInitializeJIT(ExecutionManager::GetInterpreterOptimizerName() DEBUGARG(NULL), &m_optimizerHandle, &m_optimizer, &g_interpreterOptimizerLoadData, getClrVmOs());
+    }
 #endif // FEATURE_STATICALLY_LINKED && !FEATURE_DYNAMIC_CODE_COMPILED
+
+    if (m_optimizer == NULL)
+    {
+        // Not every build contains it. No method has been compiled yet, so none has counters.
+        InterpreterTieringManager::Disable();
+    }
 
     // Publish the interpreter.
     m_interpreter = newInterpreter;
@@ -5693,6 +5726,26 @@ LPCWSTR ExecutionManager::GetInterpreterName()
     }
 
     return pwzInterpreterName;
+}
+
+LPCWSTR ExecutionManager::GetInterpreterOptimizerName()
+{
+    STANDARD_VM_CONTRACT;
+
+    LPWSTR pwzOptimizerNameMaybe = NULL;
+    IfFailThrow(CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_InterpOptimizerName, &pwzOptimizerNameMaybe));
+    if (pwzOptimizerNameMaybe != NULL)
+    {
+        return pwzOptimizerNameMaybe;
+    }
+
+#if defined(HOST_AMD64)
+    return MAKEDLLNAME_W(W("clrjit_universal_interp_x64"));
+#elif defined(HOST_ARM64)
+    return MAKEDLLNAME_W(W("clrjit_universal_interp_arm64"));
+#else
+    return NULL; // there is no optimizer for this platform
+#endif
 }
 #endif // FEATURE_INTERPRETER
 

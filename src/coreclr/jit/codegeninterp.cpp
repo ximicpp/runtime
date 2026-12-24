@@ -64,11 +64,6 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)
 void InterpCodeGen::Bailout(const char* reason)
 {
     JITDUMP("Interpreter codegen bailout: %s\n", reason);
-    if (JitConfig.InterpJitTrace() != 0)
-    {
-        fprintf(stderr, "interpjit: skipped %s: %s\n",
-                m_compiler->eeGetMethodName(m_compiler->info.compMethodHnd), reason);
-    }
     fatal(CORJIT_SKIPPED);
 }
 
@@ -356,11 +351,36 @@ int32_t InterpCodeGen::Constant(int64_t value, bool is8)
     return temp;
 }
 
+// Is this an int32 value for a location of eight bytes?
+static bool IsWidened(var_types type, GenTree* node)
+{
+    return (genTypeSize(type) == 8) && (genActualType(node) == TYP_INT);
+}
+
 static bool IsTruncatingCast(GenTree* node)
 {
     return node->OperIs(GT_CAST) && !node->gtOverflow() && node->TypeIs(TYP_INT) &&
            node->AsCast()->CastOp()->TypeIs(TYP_LONG) &&
            ((node->AsCast()->CastToType() == TYP_INT) || (node->AsCast()->CastToType() == TYP_UINT));
+}
+
+//------------------------------------------------------------------------
+// UseAs: Like Use, for a value that is copied to a location of the given type.
+//
+// IL can store an int32 to a location of type native int without a conversion. Native code then stores a whole register.
+// Here, the upper half of the slot of an int32 has to be written first.
+//
+int32_t InterpCodeGen::UseAs(var_types type, GenTree* node)
+{
+    int32_t src = Use(node);
+    if (IsWidened(type, node))
+    {
+        int32_t temp = AllocTemp(TK_Other);
+        m_toRelease.push_back(EncodeRelease(TK_Other, temp));
+        Emit(INTOP_CONV_I8_I4, temp, src);
+        src = temp;
+    }
+    return src;
 }
 
 //------------------------------------------------------------------------
@@ -742,10 +762,11 @@ void InterpCodeGen::AnalyzeBlock(BasicBlock* block)
                 case GT_LCL_VAR:
                 case GT_LCL_FLD:
                 {
-                    bool small = varTypeIsSmall(node) &&
-                                 (node->OperIs(GT_LCL_FLD) || IsSmallInPlace(m_compiler->lvaGetDesc(node->AsLclVarCommon())) ||
-                                  m_compiler->lvaGetDesc(node->AsLclVarCommon())->lvNormalizeOnLoad());
-                    if (!small && CanMoveLocalRead(i, root, node->AsLclVarCommon()))
+                    LclVarDsc* varDsc = m_compiler->lvaGetDesc(node->AsLclVarCommon());
+                    bool       isSmall =
+                        varTypeIsSmall(node) &&
+                        (node->OperIs(GT_LCL_FLD) || IsSmallInPlace(varDsc) || varDsc->lvNormalizeOnLoad());
+                    if (!isSmall && CanMoveLocalRead(i, root, node->AsLclVarCommon()))
                     {
                         Contain(info, root);
                     }
@@ -1909,8 +1930,8 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
     else
     {
         // The callee expects small integers to be extended.
-        int32_t src = Use(node);
-        Emit(varTypeIsSmall(type) ? LocalLoadOp(type) : (genTypeSize(genActualType(node)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4,
+        int32_t src = UseAs(type, node);
+        Emit(varTypeIsSmall(type) ? LocalLoadOp(type) : (genTypeSize(genActualType(type)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4,
              dst, src);
     }
     ReleaseConsumed(mark);
@@ -2412,8 +2433,8 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
         case GT_LOCKADD:
         {
             int32_t   addr = Use(node->AsIndir()->Addr());
-            int32_t   data = Use(node->AsIndir()->Data());
             var_types type = node->OperIs(GT_LOCKADD) ? node->AsIndir()->Data()->TypeGet() : node->TypeGet();
+            int32_t   data = UseAs(type, node->AsIndir()->Data());
             bool      is8  = genTypeSize(type) == 8;
             if (varTypeIsSmall(type))
             {
@@ -2435,8 +2456,8 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
         {
             GenTreeCmpXchg* cmpXchg   = node->AsCmpXchg();
             int32_t         addr      = Use(cmpXchg->Addr());
-            int32_t         data      = Use(cmpXchg->Data());
-            int32_t         comparand = Use(cmpXchg->Comparand());
+            int32_t         data      = UseAs(node->TypeGet(), cmpXchg->Data());
+            int32_t         comparand = UseAs(node->TypeGet(), cmpXchg->Comparand());
             unsigned        size      = genTypeSize(node);
             Emit((size == 8)   ? INTOP_COMPARE_EXCHANGE_I8
                  : (size == 4) ? INTOP_COMPARE_EXCHANGE_I4
@@ -2557,13 +2578,15 @@ void InterpCodeGen::EmitNode(int32_t index)
             {
                 EmitStructTo(dst, store->Data(), store->GetLayout(m_compiler));
             }
-            else if (store->Data()->OperIs(GT_CNS_INT, GT_CNS_DBL) && !IsSmallInPlace(varDsc))
+            else if (store->Data()->OperIs(GT_CNS_INT, GT_CNS_DBL) && !IsSmallInPlace(varDsc) &&
+                     !IsWidened(genActualType(store), store->Data()))
             {
                 EmitValue(store->Data(), dst);
             }
             else
             {
-                EmitLocalStore(IsSmallInPlace(varDsc) ? varDsc->TypeGet() : genActualType(store), dst, Use(store->Data()));
+                EmitLocalStore(IsSmallInPlace(varDsc) ? varDsc->TypeGet() : genActualType(store), dst,
+                               UseAs(genActualType(store), store->Data()));
             }
             break;
         }
@@ -2578,7 +2601,7 @@ void InterpCodeGen::EmitNode(int32_t index)
             }
             else
             {
-                EmitLocalStore(store->TypeGet(), dst, Use(store->Data()));
+                EmitLocalStore(store->TypeGet(), dst, UseAs(store->TypeGet(), store->Data()));
             }
             break;
         }
@@ -2586,7 +2609,7 @@ void InterpCodeGen::EmitNode(int32_t index)
         case GT_STOREIND:
         {
             GenTreeStoreInd* store   = node->AsStoreInd();
-            int32_t          src     = Use(store->Data());
+            int32_t          src     = UseAs(store->TypeGet(), store->Data());
             bool             barrier = store->TypeIs(TYP_REF) &&
                            (m_compiler->codeGen->gcInfo.gcIsWriteBarrierCandidate(store) != GCInfo::WBF_NoBarrier);
             EmitStore(store->TypeGet(), GetAddr(store->Addr()), src, barrier);
@@ -2723,6 +2746,12 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
         case BBJ_SWITCH:
             break;
         case BBJ_THROW:
+            if (block->IsLast() || !BasicBlock::sameEHRegion(block, block->Next()))
+            {
+                // Not reached. If the block ends with a call that does not return, the return address of the call has to
+                // be in the same EH region. It tells the runtime which handler the frame is running.
+                Op(INTOP_THROW_PNSE);
+            }
             break;
         case BBJ_CALLFINALLY:
             Op(INTOP_CALL_FINALLY);
@@ -2997,7 +3026,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
     new (base + interpMethodOffset)
         InterpMethod(comp->info.compMethodHnd, m_argsSize, allocaSize, (void**)(exec + dataItemsOffset),
                      /* initLocals */ false, /* unmanagedCallersOnly */ false, /* publishSecretStubParam */ false,
-                     (int32_t)m_code.size());
+                     (int32_t)m_code.size(), /* tierCounter */ 0);
     *(InterpMethod**)base = (InterpMethod*)(exec + interpMethodOffset);
 
     *methodCodePtr  = codeChunk.block;
@@ -3280,19 +3309,16 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
     Layout();
     EmitAll();
 
-    if (INDEBUG(comp->verbose ||) (JitConfig.InterpJitTrace() == 2))
+#ifdef DEBUG
+    if (comp->verbose || comp->opts.disAsm)
     {
-        printf("\nGenerated interpreter bytecode for %s [%u slots]:\n",
-               comp->eeGetMethodFullName(comp->info.compMethodHnd), (unsigned)m_code.size());
+        printf("\nGenerated interpreter bytecode for %s [%u slots]:\n", comp->info.compFullName,
+               (unsigned)m_code.size());
         dumpInterpCode(m_code.data(), (int32_t)m_code.size());
-        fflush(nullptr);
     }
+#endif
 
     BuildOutput(methodCodePtr, methodCodeSize);
-    if (JitConfig.InterpJitTrace() == 1)
-    {
-        fprintf(stderr, "interpjit: compiled %s\n", comp->eeGetMethodName(comp->info.compMethodHnd));
-    }
 }
 
 //------------------------------------------------------------------------
