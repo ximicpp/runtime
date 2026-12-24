@@ -1,0 +1,56 @@
+From 986352bb72319b755e892acaff9167e387028b25 Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:50:55 -0800
+Subject: Return with ret from the Arm64 ReadyToRun static helpers
+
+CreateReturn, CreateReturnConst and CreateReturnIndirConst returned with
+br lr. The CPU treats this as an indirect jump and not as a return, so its
+return address prediction gets out of step with the calls. ReadyToRun code
+calls these helpers when it accesses static fields.
+
+Use ret, like CreateDictionaryLookupHelper and the assembly versions of
+these helpers in StubPrecodeDynamicHelpers.
+---
+ src/coreclr/vm/arm64/stubs.cpp | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/src/coreclr/vm/arm64/stubs.cpp b/src/coreclr/vm/arm64/stubs.cpp
+index 285ee91b92f..c92a742ad8e 100644
+--- a/src/coreclr/vm/arm64/stubs.cpp
++++ b/src/coreclr/vm/arm64/stubs.cpp
+@@ -1108,8 +1108,8 @@ PCODE DynamicHelpers::CreateReturn(LoaderAllocator * pAllocator)
+ 
+     BEGIN_DYNAMIC_HELPER_EMIT(4);
+ 
+-    // br lr
+-    *(DWORD*)p = 0xd61f03c0;
++    // ret lr
++    *(DWORD*)p = 0xd65f03c0;
+     p += 4;
+     END_DYNAMIC_HELPER_EMIT();
+ }
+@@ -1124,8 +1124,8 @@ PCODE DynamicHelpers::CreateReturnConst(LoaderAllocator * pAllocator, TADDR arg)
+     *(DWORD*)p = 0x58000040;
+     p += 4;
+ 
+-    // br lr
+-    *(DWORD*)p = 0xd61f03c0;
++    // ret lr
++    *(DWORD*)p = 0xd65f03c0;
+     p += 4;
+ 
+     // label:
+@@ -1154,8 +1154,8 @@ PCODE DynamicHelpers::CreateReturnIndirConst(LoaderAllocator * pAllocator, TADDR
+     *(DWORD*)p = 0x91000000 | (offset << 10);
+     p += 4;
+ 
+-    // br lr
+-    *(DWORD*)p = 0xd61f03c0;
++    // ret lr
++    *(DWORD*)p = 0xd65f03c0;
+     p += 4;
+ 
+     // label:
+-- 
+2.54.0 (Apple Git-157)
+

@@ -58,5 +58,10 @@
     "tests": [{"dirs": ["JIT/PGO/TextProfile"]}],
     "before": "RESULT: both problems are reproduced, all 7 checks as expected",
     "after": "RESULT: all 8 checks pass"
+  },
+  "arm64-helper-ret": {
+    "tests": [{"dirs": ["readytorun/tests", "readytorun/crossgen2"]}],
+    "before": "RESULT: all",
+    "after": "RESULT: all"
   }
 }
