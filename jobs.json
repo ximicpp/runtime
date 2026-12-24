@@ -1,7 +1,3 @@
 [
-  {"task": "tiering", "arch": "x64", "os": "windows-2022"},
-  {"task": "osr", "arch": "x64", "os": "windows-2022"},
-  {"task": "osr-on-tiering", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp", "arch": "arm64", "os": "windows-11-arm"}
+  {"task": "unhandled-136163", "arch": "x64", "os": "windows-2022"}
 ]

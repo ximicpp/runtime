@@ -1,0 +1,534 @@
+diff --git a/src/coreclr/vm/amd64/AsmHelpers.asm b/src/coreclr/vm/amd64/AsmHelpers.asm
+index 5862f2eee5e..845e7f9f433 100644
+--- a/src/coreclr/vm/amd64/AsmHelpers.asm
++++ b/src/coreclr/vm/amd64/AsmHelpers.asm
+@@ -515,12 +515,11 @@ LEAF_ENTRY Store_Stack, _TEXT
+ LEAF_END Store_Stack, _TEXT
+ 
+ LEAF_ENTRY Load_Stack_Ref, _TEXT
+-        mov esi, dword ptr [r11 + 8]  ; SP offset
+-        mov edi, dword ptr [r11 + 12] ; size of the value type
+-        add rsi, 8; return address
+-        add rsi, rsp
+-        mov qword ptr [rsi], r10
+-        add r10, rdi
++        mov eax, dword ptr [r11 + 8]  ; SP offset
++        lea rax, [rsp + rax + 8] ; return address
++        mov qword ptr [rax], r10
++        mov eax, dword ptr [r11 + 12] ; size of the value type
++        add r10, rax
+         lea r10, [r10 + 7]
+         and r10, 0fffffffffffffff8h
+         add r11, 16
+diff --git a/src/coreclr/vm/exceptionhandling.cpp b/src/coreclr/vm/exceptionhandling.cpp
+index 0ba029dfae1..27cd6783860 100644
+--- a/src/coreclr/vm/exceptionhandling.cpp
++++ b/src/coreclr/vm/exceptionhandling.cpp
+@@ -472,7 +472,7 @@ ProcessCLRException(IN     PEXCEPTION_RECORD   pExceptionRecord,
+ 
+     // Also skip all frames when processing unhandled exceptions. That allows them to reach the host app
+     // level and let 3rd party the chance to handle them.
+-    if (pThread->HasThreadStateNC(Thread::TSNC_SkipManagedPersonalityRoutine))
++    if (pThread->HasThreadStateNC(Thread::TSNC_PropagatingUnhandledException))
+     {
+         if (pExceptionRecord->ExceptionFlags & EXCEPTION_UNWINDING)
+         {
+@@ -3398,7 +3398,7 @@ CLR_BOOL SfiInitWorker(StackFrameIterator* pThis, CONTEXT* pStackwalkCtx, CLR_BO
+ 
+     if (pExInfo->m_passNumber == 1)
+     {
+-        pThread->ResetThreadStateNC(Thread::TSNC_SkipManagedPersonalityRoutine);
++        pThread->ResetThreadStateNC(Thread::TSNC_PropagatingUnhandledException);
+     }
+ 
+     // we already fixed the context in HijackHandler, so let's
+@@ -3516,7 +3516,7 @@ CLR_BOOL SfiInitWorker(StackFrameIterator* pThis, CONTEXT* pStackwalkCtx, CLR_BO
+         // There are no managed frames on the stack
+         EH_LOG((LL_INFO100, "SfiInit: No more managed frames found on stack\n"));
+ #ifdef HOST_WINDOWS
+-        GetThread()->SetThreadStateNC(Thread::TSNC_SkipManagedPersonalityRoutine);
++        GetThread()->SetThreadStateNC(Thread::TSNC_PropagatingUnhandledException);
+         RaiseException(pExInfo->m_ExceptionCode, EXCEPTION_NONCONTINUABLE, pExInfo->m_ptrs.ExceptionRecord->NumberParameters, pExInfo->m_ptrs.ExceptionRecord->ExceptionInformation);
+ #else
+         LONG disposition = InternalUnhandledExceptionFilter_Worker((EXCEPTION_POINTERS *)&pExInfo->m_ptrs);
+@@ -3691,7 +3691,7 @@ CLR_BOOL SfiNextWorker(StackFrameIterator* pThis, uint* uExCollideClauseIdx, CLR
+                 else
+                 {
+ #ifdef HOST_WINDOWS
+-                    GetThread()->SetThreadStateNC(Thread::TSNC_SkipManagedPersonalityRoutine);
++                    GetThread()->SetThreadStateNC(Thread::TSNC_PropagatingUnhandledException);
+                     GCX_PREEMP_NO_DTOR();
+                     RaiseException(pTopExInfo->m_ExceptionCode, EXCEPTION_NONCONTINUABLE, pTopExInfo->m_ptrs.ExceptionRecord->NumberParameters, pTopExInfo->m_ptrs.ExceptionRecord->ExceptionInformation);
+ #else
+diff --git a/src/coreclr/vm/frames.cpp b/src/coreclr/vm/frames.cpp
+index 1ebf43c91f6..ac2ea14cf2d 100644
+--- a/src/coreclr/vm/frames.cpp
++++ b/src/coreclr/vm/frames.cpp
+@@ -564,14 +564,14 @@ VOID Frame::Pop(Thread *pThread) noexcept
+     m_Next = NULL;
+ }
+ 
+-#if defined(TARGET_UNIX) && !defined(DACCESS_COMPILE)
++#if !defined(DACCESS_COMPILE)
+ void Frame::PopIfChained() noexcept
+ {
+     CONTRACTL
+     {
+         NOTHROW;
+         GC_NOTRIGGER;
+-        MODE_COOPERATIVE;
++        MODE_ANY;
+     }
+     CONTRACTL_END;
+ 
+@@ -583,7 +583,7 @@ void Frame::PopIfChained() noexcept
+         Pop();
+     }
+ }
+-#endif // TARGET_UNIX && !DACCESS_COMPILE
++#endif // !defined(DACCESS_COMPILE)
+ 
+ #if (!defined(TARGET_X86) || defined(TARGET_UNIX)) && !defined(TARGET_WASMARCH)
+ 
+diff --git a/src/coreclr/vm/frames.h b/src/coreclr/vm/frames.h
+index 075fdf93b94..bd68c20f635 100644
+--- a/src/coreclr/vm/frames.h
++++ b/src/coreclr/vm/frames.h
+@@ -599,11 +599,12 @@ protected:
+ #endif // (!TARGET_X86 || TARGET_UNIX) && !TARGET_WASMARCH
+ #endif // DACCESS_COMPILE
+ 
+-#if defined(TARGET_UNIX) && !defined(DACCESS_COMPILE)
++#if !defined(DACCESS_COMPILE)
++#if defined(TARGET_UNIX)
+     ~Frame() noexcept { PopIfChained(); }
+-
++#endif // TARGET_UNIX
+     void PopIfChained() noexcept;
+-#endif // TARGET_UNIX && !DACCESS_COMPILE
++#endif // !defined(DACCESS_COMPILE)
+ 
+     friend struct ::cdac_data<Frame>;
+ };
+@@ -1417,6 +1418,13 @@ class PrestubMethodFrame : public FramedMethodFrame
+ public:
+     PrestubMethodFrame(TransitionBlock * pTransitionBlock, MethodDesc * pMD);
+ 
++#if defined(FEATURE_INTERPRETER) && !defined(DACCESS_COMPILE)
++    ~PrestubMethodFrame() noexcept
++    {
++        PopIfChained();
++    }
++#endif // FEATURE_INTERPRETER && !DACCESS_COMPILE
++
+ #ifdef FEATURE_PORTABLE_ENTRYPOINTS
+     void MarkPrestubComplete()
+     {
+@@ -1497,6 +1505,13 @@ class StubDispatchFrame : public FramedMethodFrame
+ public:
+     StubDispatchFrame(TransitionBlock * pTransitionBlock);
+ 
++#if defined(FEATURE_INTERPRETER) && !defined(DACCESS_COMPILE)
++    ~StubDispatchFrame() noexcept
++    {
++        PopIfChained();
++    }
++#endif // FEATURE_INTERPRETER && !DACCESS_COMPILE
++
+     MethodDesc* GetFunction_Impl();
+ 
+     // Returns this frame GC ref map if it has one
+@@ -1632,6 +1647,13 @@ class ExternalMethodFrame : public FramedMethodFrame
+ public:
+     ExternalMethodFrame(TransitionBlock * pTransitionBlock);
+ 
++#if defined(FEATURE_INTERPRETER) && !defined(DACCESS_COMPILE)
++    ~ExternalMethodFrame() noexcept
++    {
++        PopIfChained();
++    }
++#endif // FEATURE_INTERPRETER && !DACCESS_COMPILE
++
+     void GcScanRoots_Impl(promote_func *fn, ScanContext* sc);
+ 
+     // Returns this frame GC ref map if it has one
+@@ -1985,6 +2007,11 @@ public:
+         m_pCalleeSavedFP = 0;
+         m_pThread = NULL;
+     }
++
++    ~InlinedCallFrame() noexcept
++    {
++        PopIfChained();
++    }
+ #endif // FEATURE_INTERPRETER
+ #endif // DACCESS_COMPILE
+ 
+@@ -2303,6 +2330,10 @@ public:
+         m_pTopInterpMethodContextFrame = pTopInterpMethodContextFrame;
+     }
+ 
++    ~InterpreterFrame() noexcept
++    {
++        PopIfChained();
++    }
+ #endif // DACCESS_COMPILE
+ 
+     BOOL NeedsUpdateRegDisplay_Impl()
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b6..ff7d8098781 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -227,10 +227,12 @@ InterpreterCalliCookie GetCookieForManagedMethod(MethodDesc *pMD);
+ #endif // FEATURE_PORTABLE_ENTRYPOINTS
+ extern "C" PCODE CID_VirtualOpenDelegateDispatch(TransitionBlock * pTransitionBlock);
+ 
+-// Filter to ignore SEH exceptions representing C++ exceptions.
+-LONG IgnoreCppExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo, PVOID pv)
++// Filter to ignore SEH exceptions representing C++ exceptions and unhandled managed exceptions
++// that are being propagated to the host or external native code.
++LONG IgnoreExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo, PVOID pv)
+ {
+-    return (pExceptionInfo->ExceptionRecord->ExceptionCode == EXCEPTION_MSVC)
++    return (pExceptionInfo->ExceptionRecord->ExceptionCode == EXCEPTION_MSVC) ||
++           (GetThread()->HasThreadStateNC(Thread::TSNC_PropagatingUnhandledException)) 
+         ? EXCEPTION_CONTINUE_SEARCH
+         : EXCEPTION_EXECUTE_HANDLER;
+ }
+@@ -248,7 +250,7 @@ std::invoke_result_t<Function> CallWithSEHWrapper(Function function)
+     {
+         pParam->result = pParam->function();
+     }
+-    PAL_EXCEPT_FILTER(IgnoreCppExceptionFilter)
++    PAL_EXCEPT_FILTER(IgnoreExceptionFilter)
+     {
+         // There can be both C++ (thrown by the COMPlusThrow) and managed exceptions thrown
+         // from the called method's call chain.
+@@ -265,18 +267,9 @@ std::invoke_result_t<Function> CallWithSEHWrapper(Function function)
+     return local.result;
+ }
+ 
+-// Use the NOINLINE to ensure that the InlinedCallFrame in this method is a lower stack address than any InterpMethodContextFrame values.
+-NOINLINE
+-void InvokeUnmanagedMethodWithTransition(MethodDesc *targetMethod, int8_t *stack, InterpMethodContextFrame *pFrame, int8_t *pArgs, int8_t *pRet, PCODE callTarget)
++FORCEINLINE
++void InvokeUnmanagedMethodWithTransitionInner(MethodDesc *targetMethod, int8_t *stack, InterpMethodContextFrame *pFrame, int8_t *pArgs, int8_t *pRet, PCODE callTarget)
+ {
+-    InlinedCallFrame inlinedCallFrame;
+-    inlinedCallFrame.m_pCallerReturnAddress = (TADDR)pFrame->ip;
+-    inlinedCallFrame.m_pCallSiteSP = pFrame;
+-    inlinedCallFrame.m_pCalleeSavedFP = (TADDR)stack;
+-    inlinedCallFrame.m_pThread = GetThread();
+-    inlinedCallFrame.m_Datum = NULL;
+-    inlinedCallFrame.Push();
+-
+     struct Param
+     {
+         MethodDesc *targetMethod;
+@@ -293,7 +286,7 @@ void InvokeUnmanagedMethodWithTransition(MethodDesc *targetMethod, int8_t *stack
+         InvokeManagedMethod(pParam->targetMethod, pParam->pArgs, pParam->pRet, pParam->callTarget, NULL);
+         GCX_PREEMP_NO_DTOR_END();
+     }
+-    PAL_EXCEPT_FILTER(IgnoreCppExceptionFilter)
++    PAL_EXCEPT_FILTER(IgnoreExceptionFilter)
+     {
+         // There can be both C++ (thrown by the COMPlusThrow) and managed exceptions thrown
+         // from the native method (QCALL) call chain.
+@@ -306,6 +299,21 @@ void InvokeUnmanagedMethodWithTransition(MethodDesc *targetMethod, int8_t *stack
+         DispatchManagedException(ohThrowable);
+     }
+     PAL_ENDTRY
++}
++
++// Use the NOINLINE to ensure that the InlinedCallFrame in this method is a lower stack address than any InterpMethodContextFrame values.
++NOINLINE
++void InvokeUnmanagedMethodWithTransition(MethodDesc *targetMethod, int8_t *stack, InterpMethodContextFrame *pFrame, int8_t *pArgs, int8_t *pRet, PCODE callTarget)
++{
++    InlinedCallFrame inlinedCallFrame;
++    inlinedCallFrame.m_pCallerReturnAddress = (TADDR)pFrame->ip;
++    inlinedCallFrame.m_pCallSiteSP = pFrame;
++    inlinedCallFrame.m_pCalleeSavedFP = (TADDR)stack;
++    inlinedCallFrame.m_pThread = GetThread();
++    inlinedCallFrame.m_Datum = NULL;
++    inlinedCallFrame.Push();
++
++    InvokeUnmanagedMethodWithTransitionInner(targetMethod, stack, pFrame, pArgs, pRet, callTarget);
+ 
+     inlinedCallFrame.Pop();
+ }
+@@ -594,7 +602,12 @@ void InvokeCalliStub(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArgs, in
+         pContinuationRet = &continuationUnused;
+     }
+ 
+-    pHeader->Invoke(pHeader->Routines, pArgs, pRet, pHeader->TotalStackSize, pContinuationRet);
++    // The target may still be a prestub, whose compilation can raise a managed SEH exception.
++    CallWithSEHWrapper(
++        [&]() {
++            pHeader->Invoke(pHeader->Routines, pArgs, pRet, pHeader->TotalStackSize, pContinuationRet);
++            return 0;
++        });
+ }
+ 
+ InterpreterCalliCookie GetCookieForCalliSig(MetaSig metaSig, MethodDesc *pContextMD)
+diff --git a/src/coreclr/vm/threads.h b/src/coreclr/vm/threads.h
+index bf04c51327c..d35236bf44a 100644
+--- a/src/coreclr/vm/threads.h
++++ b/src/coreclr/vm/threads.h
+@@ -655,7 +655,7 @@ public:
+                                                       // effort.
+                                                       //
+                                                       // Once we are completely independent of the OS UEF, we could remove this.
+-        TSNC_SkipManagedPersonalityRoutine = 0x02000000, // Ignore the ProcessCLRException calls when propagating exception to external native code
++        TSNC_PropagatingUnhandledException = 0x02000000, // Unhandled managed exception is being propagated to the host or external native code
+         // unused                       = 0x04000000,
+         // unused                       = 0x08000000,
+         TSNC_TSLTakenForStartup         = 0x10000000, // The ThreadStoreLock (TSL) is held by another mechanism during
+diff --git a/src/tests/readytorun/TailCallImportException/TailCallHelper.il b/src/tests/readytorun/TailCallImportException/TailCallHelper.il
+new file mode 100644
+index 00000000000..81b09fbfebd
+--- /dev/null
++++ b/src/tests/readytorun/TailCallImportException/TailCallHelper.il
+@@ -0,0 +1,99 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++.assembly extern mscorlib {}
++.assembly TailCallHelper {}
++.module TailCallHelper.dll
++
++.class public auto ansi TailCallHelper extends [mscorlib]System.Object
++{
++    .method public static int32 TailCall() cil managed noinlining
++    {
++        .maxstack 1
++        tail.
++        call int32 TailCallHelper::InvalidProgram()
++        ret
++    }
++
++    // Crossgen cannot compile this body. Resolving the tailcall import must compile it
++    // at runtime and throw from ExternalMethodFixupWorker, with no R2R frame remaining.
++    .method private static int32 InvalidProgram() cil managed noinlining
++    {
++        .maxstack 1
++        ret
++    }
++
++    // Resolving the interface dispatch throws AmbiguousImplementationException from the
++    // virtual stub dispatch resolver, with no frame of this method remaining. The receiver
++    // is a parameter so that the call cannot be devirtualized. The method is kept out of the
++    // R2R image because R2R code resolves the first interface call through a delay load
++    // helper instead of the virtual stub dispatch resolver.
++    .method public static int32 InterfaceTailCall(class IAmbiguous obj) cil managed noinlining
++    {
++        .custom instance void System.Runtime.BypassReadyToRunAttribute::.ctor() = ( 01 00 00 00 )
++        .maxstack 1
++        ldarg.0
++        tail.
++        callvirt instance int32 IAmbiguous::M()
++        ret
++    }
++
++    .method public static class IAmbiguous CreateAmbiguous() cil managed noinlining
++    {
++        .maxstack 1
++        newobj instance void AmbiguousImplementation::.ctor()
++        ret
++    }
++}
++
++.class private auto ansi sealed beforefieldinit System.Runtime.BypassReadyToRunAttribute extends [mscorlib]System.Attribute
++{
++    .method public hidebysig specialname rtspecialname instance void .ctor() cil managed
++    {
++        .maxstack 1
++        ldarg.0
++        call instance void [mscorlib]System.Attribute::.ctor()
++        ret
++    }
++}
++
++.class interface public abstract auto ansi IAmbiguous
++{
++    .method public hidebysig newslot abstract virtual instance int32 M() cil managed
++    {
++    }
++}
++
++.class interface public abstract auto ansi IAmbiguousA implements IAmbiguous
++{
++    .method private hidebysig final virtual instance int32 IAmbiguous.M() cil managed
++    {
++        .override IAmbiguous::M
++        .maxstack 1
++        ldc.i4.1
++        ret
++    }
++}
++
++.class interface public abstract auto ansi IAmbiguousB implements IAmbiguous
++{
++    .method private hidebysig final virtual instance int32 IAmbiguous.M() cil managed
++    {
++        .override IAmbiguous::M
++        .maxstack 1
++        ldc.i4.2
++        ret
++    }
++}
++
++.class public auto ansi beforefieldinit AmbiguousImplementation extends [mscorlib]System.Object
++    implements IAmbiguousA, IAmbiguousB, IAmbiguous
++{
++    .method public hidebysig specialname rtspecialname instance void .ctor() cil managed
++    {
++        .maxstack 1
++        ldarg.0
++        call instance void [mscorlib]System.Object::.ctor()
++        ret
++    }
++}
+diff --git a/src/tests/readytorun/TailCallImportException/TailCallHelper.ilproj b/src/tests/readytorun/TailCallImportException/TailCallHelper.ilproj
+new file mode 100644
+index 00000000000..fd1d6412ab1
+--- /dev/null
++++ b/src/tests/readytorun/TailCallImportException/TailCallHelper.ilproj
+@@ -0,0 +1,9 @@
++<Project Sdk="Microsoft.NET.Sdk.IL">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <CLRTestPriority>1</CLRTestPriority>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="TailCallHelper.il" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/readytorun/TailCallImportException/TailCallImportException.cs b/src/tests/readytorun/TailCallImportException/TailCallImportException.cs
+new file mode 100644
+index 00000000000..a0863a06181
+--- /dev/null
++++ b/src/tests/readytorun/TailCallImportException/TailCallImportException.cs
+@@ -0,0 +1,97 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using TestLibrary;
++
++namespace System.Runtime
++{
++    [AttributeUsage(AttributeTargets.Method)]
++    internal sealed class BypassReadyToRunAttribute : Attribute
++    {
++    }
++}
++
++public class TailCallImportException
++{
++    private const string ChildArgument = "--unhandled";
++    private const string ImportScenario = "import";
++    private const string DispatchScenario = "dispatch";
++
++    public static int Main(string[] args)
++    {
++        if (args.Length == 2 && args[0] == ChildArgument)
++        {
++            Utilities.DisableOSCoreDump();
++            return args[1] switch
++            {
++                ImportScenario => ThrowFromTailCall(),
++                DispatchScenario => ThrowFromInterfaceTailCall(),
++                _ => 102,
++            };
++        }
++
++        if (!RunChild(ImportScenario, "System.InvalidProgramException", nameof(ThrowFromTailCall)))
++        {
++            return 101;
++        }
++
++        if (!RunChild(DispatchScenario, "System.Runtime.AmbiguousImplementationException", nameof(ThrowFromInterfaceTailCall)))
++        {
++            return 101;
++        }
++
++        return 100;
++    }
++
++    private static bool RunChild(string scenario, string exceptionName, string callerName)
++    {
++        ProcessStartInfo startInfo = new(Environment.ProcessPath, [typeof(TailCallImportException).Assembly.Location, ChildArgument, scenario])
++        {
++            InheritedHandles = [],
++            RedirectStandardOutput = true,
++            RedirectStandardError = true,
++        };
++        startInfo.Environment["DOTNET_DbgEnableMiniDump"] = "0";
++        startInfo.Environment["DOTNET_EnableCrashReport"] = "0";
++        startInfo.Environment["DOTNET_ReadyToRun"] = "1";
++        // InterpMode 2 and 3 disable ReadyToRun, so select only this assembly instead.
++        startInfo.Environment["DOTNET_InterpMode"] = "0";
++        startInfo.Environment["DOTNET_Interpreter"] = "TailCallImportException!*";
++        startInfo.Environment["DOTNET_TieredCompilation"] = "0";
++
++        ProcessTextOutput output = Process.RunAndCaptureText(startInfo, TimeSpan.FromMinutes(2));
++        int expectedExitCode = OperatingSystem.IsWindows() ? unchecked((int)0xE0434352) : 128 + 6;
++        Console.WriteLine($"Scenario '{scenario}': child process exit code: 0x{output.ExitStatus.ExitCode:X8}, expected: 0x{expectedExitCode:X8}");
++        string diagnostics = output.StandardOutput + output.StandardError;
++        Console.Write(diagnostics);
++
++        return output.ExitStatus.ExitCode == expectedExitCode &&
++            output.StandardError.Contains($"Unhandled exception. {exceptionName}") &&
++            output.StandardError.Contains($"at {nameof(TailCallImportException)}.{callerName}") &&
++            !diagnostics.Contains("Assert failure") &&
++            !diagnostics.Contains("Fatal error");
++    }
++
++    // The caller must be interpreted while the helper runs as compiled code, so that the
++    // exception unwinds through the native frame (ExternalMethodFrame or StubDispatchFrame)
++    // pushed by the resolver the helper tail calls into.
++    [BypassReadyToRun]
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static unsafe int ThrowFromTailCall()
++    {
++        delegate* managed<int> target = &TailCallHelper.TailCall;
++        return target();
++    }
++
++    [BypassReadyToRun]
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static unsafe int ThrowFromInterfaceTailCall()
++    {
++        delegate* managed<IAmbiguous, int> target = &TailCallHelper.InterfaceTailCall;
++        return target(TailCallHelper.CreateAmbiguous());
++    }
++}
+\ No newline at end of file
+diff --git a/src/tests/readytorun/TailCallImportException/TailCallImportException.csproj b/src/tests/readytorun/TailCallImportException/TailCallImportException.csproj
+new file mode 100644
+index 00000000000..b56680dba68
+--- /dev/null
++++ b/src/tests/readytorun/TailCallImportException/TailCallImportException.csproj
+@@ -0,0 +1,19 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Exe</OutputType>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <CLRTestPriority>1</CLRTestPriority>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
++    <IlasmRoundTripIncompatible>true</IlasmRoundTripIncompatible>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <CLRTestTargetUnsupported Condition="'$(EnableNativeSanitizers)' != ''">true</CLRTestTargetUnsupported>
++    <!-- Target platforms that are not supported due to missing support for spawning a process -->
++    <CLRTestTargetUnsupported Condition="'$(TargetArchitecture)' == 'wasm' or '$(TargetsAppleMobile)' == 'true' or '$(TargetsAndroid)' == 'true' or '$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</CLRTestTargetUnsupported>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="TailCallImportException.cs" />
++    <ProjectReference Include="TailCallHelper.ilproj" />
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>

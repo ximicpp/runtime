@@ -28,5 +28,10 @@
     ],
     "before": "RESULT: the problems are reproduced",
     "after": "RESULT: all 20 checks pass"
+  },
+  "unhandled-136163": {
+    "tests": [{"dirs": ["baseservices/exceptions/unhandled"]}],
+    "before": "RESULT: the crash is reproduced",
+    "after": "RESULT: all 64 checks pass"
   }
 }

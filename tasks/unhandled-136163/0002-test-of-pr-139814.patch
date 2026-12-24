@@ -1,0 +1,46 @@
+diff --git a/src/tests/baseservices/exceptions/unhandled/unhandled.cs b/src/tests/baseservices/exceptions/unhandled/unhandled.cs
+index d7a21251921..dcdcb635a41 100644
+--- a/src/tests/baseservices/exceptions/unhandled/unhandled.cs
++++ b/src/tests/baseservices/exceptions/unhandled/unhandled.cs
+@@ -18,6 +18,9 @@ namespace TestUnhandledException
+         [DllImport("unhandlednative")]
+         public static extern void InvokeCallbackOnNewThread(delegate*unmanaged<void> callBack);
+ 
++        [DllImport("DoesNotExist")]
++        private static extern void MissingLibrary();
++
+         private const string INTERNAL_CALL = "__internal";
+ 
+         [SuppressGCTransition]
+@@ -58,6 +61,10 @@ namespace TestUnhandledException
+             {
+                 throw new ThreadInterruptedException("Test");
+             }
++            else if (args[0] == "pinvoke")
++            {
++                MissingLibrary();
++            }
+             else if (args[0] == "foreign")
+             {
+                 InvokeCallbackOnNewThread(&ThrowException);
+diff --git a/src/tests/baseservices/exceptions/unhandled/unhandledTester.cs b/src/tests/baseservices/exceptions/unhandled/unhandledTester.cs
+index d25da1494dc..b21fe0569d4 100644
+--- a/src/tests/baseservices/exceptions/unhandled/unhandledTester.cs
++++ b/src/tests/baseservices/exceptions/unhandled/unhandledTester.cs
+@@ -95,7 +95,7 @@ namespace TestUnhandledExceptionTester
+                     throw new Exception("Missing Unhandled exception header");
+                 }
+             }
+-            else if (unhandledType == "foreign")
++            else if (unhandledType == "foreign" || unhandledType == "pinvoke")
+             {
+                 if (!lines[0].StartsWith("Unhandled exception. System.DllNotFoundException:") &&
+                     !lines[0].StartsWith("Unhandled exception. System.EntryPointNotFoundException: Unable to find an entry point named 'HelloCpp'"))
+@@ -189,6 +189,7 @@ namespace TestUnhandledExceptionTester
+             RunExternalProcess("secondaryhardware", "unhandled.dll");
+             RunExternalProcess("secondarythreadinterrupted", "unhandled.dll");
+             RunExternalProcess("foreign", "unhandled.dll");
++            RunExternalProcess("pinvoke", "unhandled.dll");
+             File.Delete(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "dependencytodelete.dll"));
+             RunExternalProcess("missingdependency", "unhandledmissingdependency.dll");
+             if (!TestLibrary.Utilities.IsNativeAot)
