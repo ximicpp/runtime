@@ -106,9 +106,9 @@ def name_has_script(dll):
 if not programs:
     failures.append("no tests")
     finish()
-if len(programs) > 100:
-    # These found wrong results before, so they have to be there. The first one needs its native library
-    for name in ("aliasing_retbuf", "GitHub_36614"):
+# These found wrong results before, so they have to be there. The first one needs its native library
+for directory, name in (("JIT.Directed.", "aliasing_retbuf"), ("JIT.Regression_2.", "GitHub_36614")):
+    if any(n.startswith(directory) for n in programs):
         count += 1
         if not any(n.split(".")[-1] == name for n in programs):
             failures.append(f"{name} was not built")

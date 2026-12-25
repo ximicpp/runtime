@@ -6,9 +6,9 @@ on:
     paths: [jobs.json]
 permissions:
   contents: read
-# One run at a time. A run that waits is replaced by the next push
+# One run at a time. A run that waits is replaced by the next push. A run with [now] in the commit message does not wait, look for free machines first
 concurrency:
-  group: windows-checks
+  group: windows-checks-${{ contains(github.event.head_commit.message, '[now]') && github.sha || 'queue' }}
   cancel-in-progress: false
 env:
   DOTNET_NOLOGO: 1

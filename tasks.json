@@ -104,6 +104,19 @@
     ],
     "after": "RESULT: all"
   },
+  "interp-main-regression": {
+    "directory": "interp-main",
+    "source": "https://github.com/ximicpp/runtime.git",
+    "base": "797bbaed395270764872895b6506b371f9079112",
+    "release": "clr+libs",
+    "configuration": "Checked",
+    "arguments": "/p:LibrariesConfiguration=Release",
+    "tests": [
+      {"dirs": ["JIT/Regression_2", "JIT/Regression_3", "JIT/Regression_9", "JIT/Regression_o_1", "JIT/Regression_o_2", "JIT/Regression_o_3",
+                "JIT/Regression_ro_1", "JIT/Regression_ro_2", "async"], "tree": true, "standalone": true}
+    ],
+    "after": "RESULT: all"
+  },
   "interp-main-native": {
     "directory": "interp-main",
     "source": "https://github.com/ximicpp/runtime.git",
