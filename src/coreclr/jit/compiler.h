@@ -5557,6 +5557,7 @@ public:
     NamedIntrinsic lookupNamedIntrinsic(CORINFO_METHOD_HANDLE method);
 #ifdef TARGET_INTERP
     static bool    impDependsOnHardware(NamedIntrinsic ni);
+    bool           eeHasExceptionFilter(CORINFO_METHOD_HANDLE method, unsigned ehCount);
 #endif
     void impBeginTreeList();
     void impEndTreeList(BasicBlock* block, Statement* firstStmt, Statement* lastStmt);

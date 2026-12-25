@@ -37,6 +37,31 @@ void Compiler::genInterpCode(void** methodCodePtr, uint32_t* methodCodeSize)
     codeGen.CompileMethod(methodCodePtr, methodCodeSize);
 }
 
+//------------------------------------------------------------------------
+// eeHasExceptionFilter: Does the IL of a method have an exception filter?
+//
+// Arguments:
+//    method  - the method
+//    ehCount - number of its EH clauses
+//
+// Notes:
+//    The bytecode generator does not support filters. A method that has one is left to the simple interpreter
+//    compiler before its IL is imported, and is not inlined.
+//
+bool Compiler::eeHasExceptionFilter(CORINFO_METHOD_HANDLE method, unsigned ehCount)
+{
+    for (unsigned i = 0; i < ehCount; i++)
+    {
+        CORINFO_EH_CLAUSE clause;
+        info.compCompHnd->getEHinfo(method, i, &clause);
+        if ((clause.Flags & CORINFO_EH_CLAUSE_FILTER) != 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 InterpCodeGen::InterpCodeGen(Compiler* compiler)
     : m_compiler(compiler)
     , m_freeTemps{jitstd::vector<int32_t>(compiler->getAllocator(CMK_Codegen)),
@@ -3615,6 +3640,7 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
     JITDUMP("*************** In InterpCodeGen::CompileMethod()\n");
 
     // Everything that can bail out must run before BuildOutput allocates the method's memory.
+    // Methods with filters don't get here, see eeHasExceptionFilter and fgCreateFiltersForGenericExceptions.
     for (unsigned i = 0; i < comp->compHndBBtabCount; i++)
     {
         if (comp->ehGetDsc(i)->HasFilter())

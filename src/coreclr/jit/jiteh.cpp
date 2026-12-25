@@ -2620,6 +2620,11 @@ bool Compiler::fgCreateFiltersForGenericExceptions()
                 continue;
             }
 
+#ifdef TARGET_INTERP
+            // The bytecode generator does not support filters, see eeHasExceptionFilter
+            fatal(CORJIT_SKIPPED);
+#endif // TARGET_INTERP
+
             // Create a new bb for the fake filter
             BasicBlock* handlerBb = eh->ebdHndBeg;
             BasicBlock* filterBb  = BasicBlock::New(this);
