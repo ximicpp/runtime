@@ -256,9 +256,10 @@ A node is contained only if nothing between it and its user can change its value
 Some pairs, such as the load of an operand from a field, are only visible while the code is generated. An instruction is then
 combined with the previous one, unless a branch can go in between.
 
-An opcode has to earn its place. Each group of opcodes was left out in turn, and the groups with little effect were removed again,
-for example branches on a field, divisions by a constant, comparisons whose result is a value, conditional selection and the
-address of an array element.
+An opcode has to earn its place. Each group of opcodes was left out in turn. Branches on a field, divisions by a constant,
+comparisons whose result is a value, conditional selection and the address of an array element have little effect one by one.
+On main they were removed again. This branch keeps them, because without all of them a simulated application takes up to about 2 %
+more cycles.
 
 ### Calls
 
@@ -327,6 +328,9 @@ Values that are live into handlers need no special treatment, because every valu
 The optimizer leaves out branches to the next instruction, so a call can be the last instruction of a try region. While a call is in
 progress, the IP of the frame is the return address, which is then outside the region. The runtime therefore has to attribute
 exceptions from preparing the target to the call, as it does for exceptions from the called method.
+
+On this branch, methods with exception filters are not optimized, because that has not been tested with the exception handling of
+11.0 (`Compiler::eeHasExceptionFilter`). The generator supports filters as follows.
 
 A filter runs while the frames of the methods that the try region called are still there. It has its own frame of the same size at
 the end of the stack. The temporaries of the filter are in that frame, and it accesses the locals through the address of the frame

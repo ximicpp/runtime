@@ -45,8 +45,9 @@ void Compiler::genInterpCode(void** methodCodePtr, uint32_t* methodCodeSize)
 //    ehCount - number of its EH clauses
 //
 // Notes:
-//    The bytecode generator does not support filters. A method that has one is left to the simple interpreter
-//    compiler before its IL is imported, and is not inlined.
+//    The bytecode generator supports filters, but optimized filters have not been tested with the exception
+//    handling of 11.0. A method that has one is therefore left to the simple interpreter compiler before its IL is
+//    imported, and is not inlined.
 //
 bool Compiler::eeHasExceptionFilter(CORINFO_METHOD_HANDLE method, unsigned ehCount)
 {
