@@ -27,10 +27,18 @@ shutil.copytree(framework, libraries)
 shutil.copytree(aspnet, libraries, dirs_exist_ok=True)
 base["CORE_LIBRARIES"] = str(libraries)
 here = pathlib.Path(__file__).resolve().parent
+
+
+def response_file(name, arguments):
+    """The command line would be too long for Windows"""
+    (work / name).write_text("".join(f'"{x}"\n' if " " in x else x + "\n" for x in arguments), encoding="utf-8")
+    return f"@{work / name}"
+
+
 fsharp = os.path.join(sdk, "FSharp")
-compiler = [os.path.join(fsharp, "fsc.dll"), "--nologo", "--noframework", "--targetprofile:netcore", "--simpleresolution", *fsharp_references, "-r:" + os.path.join(fsharp, "FSharp.Core.dll"),
+compiler = [os.path.join(fsharp, "fsc.dll"), "--nologo", "--noframework", "--targetprofile:netcore", "--simpleresolution", response_file("fsharp.rsp", fsharp_references), "-r:" + os.path.join(fsharp, "FSharp.Core.dll"),
             f"-o:{work / 'x.dll'}", str(here / "Shapes.fs")]
-csc = [os.path.join(sdk, "Roslyn", "bincore", "csc.dll"), "-nologo", "-nostdlib", "-optimize+", *references]
+csc = [os.path.join(sdk, "Roslyn", "bincore", "csc.dll"), "-nologo", "-nostdlib", "-optimize+", response_file("csharp.rsp", references)]
 FRAMEWORK_ONLY = {"DOTNET_ReadyToRunExcludeList": "fsc;FSharp.Compiler.Service;FSharp.Core"}
 ASPNET_IL = {"DOTNET_ReadyToRunExcludeList": ";".join(pathlib.Path(f).stem for f in glob.glob(aspnet + "/*.dll"))}
 web = [str(work / "Web.dll")]
