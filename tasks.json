@@ -257,6 +257,11 @@
     "before": "RESULT: the crash is reproduced",
     "after": "RESULT: all 9 checks pass"
   },
+  "lookahead-prob": {
+    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
+    "release": "clr",
+    "after": "RESULT: all"
+  },
   "lookahead-why": {
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
     "release": "clr",
