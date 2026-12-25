@@ -1,4 +1,4 @@
 [
-  {"task": "lookahead-prob", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "lookahead-prob", "arch": "x64", "os": "windows-2022"}
+  {"task": "osr-choice", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "osr-choice", "arch": "x64", "os": "windows-2022"}
 ]
