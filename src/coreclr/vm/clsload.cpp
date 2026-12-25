@@ -3187,6 +3187,10 @@ ClassLoader::LoadTypeHandleForTypeKey_Body(
 #endif
     }
 
+#ifdef FEATURE_INTERPRETER
+    InterpreterLookahead::AbortIfWorkerLacksStack(); // this can load many base classes and types of fields
+#endif
+
     ReleaseHolder<PendingTypeLoadTable::Entry> pLoadingEntry;
     DWORD dwHashedTypeKey;
     PendingTypeLoadTable::Shard *pPendingTypeLoadShard = PendingTypeLoadTable::GetTable()->GetShard(*pTypeKey, this, &dwHashedTypeKey);
@@ -3243,6 +3247,10 @@ retry:
             typeHnd = DoIncrementalLoad(pTypeKey, TypeHandle(), CLASS_LOAD_BEGIN);
             goto retry;
         }
+
+#ifdef FEATURE_INTERPRETER
+        InterpreterLookahead::AbortIfWorker(); // the other thread can wait for managed code
+#endif
 
         // Result of other thread loading the class
         HRESULT hr = pLoadingEntry->DelayForProgress(&typeHnd);

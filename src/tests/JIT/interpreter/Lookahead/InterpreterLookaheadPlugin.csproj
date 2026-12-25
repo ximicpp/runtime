@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <CLRTestKind>BuildOnly</CLRTestKind>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="InterpreterLookaheadPlugin.cs" />
+    <ProjectReference Include="InterpreterLookaheadLib.csproj" />
+  </ItemGroup>
+</Project>

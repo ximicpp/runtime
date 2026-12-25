@@ -59,6 +59,7 @@ public:
 
 	const char* getName() 	 	{ return(data->name); }
 	OPCODE_FORMAT getArgsInfo()	{ return(OPCODE_FORMAT(data->format & PrimaryMask)); }
+	OPCODE_FORMAT getFormat()	{ return(data->format); }	// distinguishes the short formats
 	OpFlow 		getFlow()	 	{ return(data->flow); }
 	OPCODE 		getOpcode()	 	{ return((OPCODE) (data-table)); }
     int         getNumPop()     { return(data->numPop); }

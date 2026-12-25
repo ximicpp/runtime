@@ -49,6 +49,7 @@ class CalledMethod;
 #endif
 
 #include "genericdict.h"
+#include "interplookahead.h"
 
 void FlushVirtualFunctionPointerCaches();
 
@@ -1003,6 +1004,22 @@ public:
         *pDynamicPgo = false;
         return E_NOTIMPL;
     }
+
+    virtual void getCallInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_RESOLVED_TOKEN* pConstrainedResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* pResult) override final;
+
+    virtual unsigned getClassSize(CORINFO_CLASS_HANDLE clsHnd) override final;
+
+    virtual void getFieldInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_ACCESS_FLAGS flags, CORINFO_FIELD_INFO* pResult) override final;
+
+    // The methods that the compiled method calls are added to this list if there is one
+    void SetCalleeList(InterpreterLookahead::CalleeList* pCallees)
+    {
+        LIMITED_METHOD_CONTRACT;
+        m_pCallees = pCallees;
+    }
+
+private:
+    InterpreterLookahead::CalleeList* m_pCallees = NULL;
 };
 #endif // FEATURE_INTERPRETER
 

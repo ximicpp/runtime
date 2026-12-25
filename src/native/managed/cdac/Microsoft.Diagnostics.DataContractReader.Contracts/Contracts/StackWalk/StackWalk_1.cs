@@ -320,7 +320,10 @@ internal partial class StackWalk_1 : IStackWalk
                             // native CrawlFrame::GetCodeManagerFlags (stackwalk.h).
                             IsExecutionAborted = gcFrame.IsInterrupted,
                             IsParentOfFuncletStackFrame = gcFrame.ShouldParentToFuncletSkipReportingGCReferences,
-                            SuppressUntrackedSlots = _eman.IsFilterFunclet(cbh.Value),
+                            // Interpreted filters run in their own data stack frame, so their untracked slots
+                            // are not reported by the parent.
+                            SuppressUntrackedSlots = _eman.IsFilterFunclet(cbh.Value)
+                                && !IsInterpreterCode(gcFrame.Frame.Context.InstructionPointer),
                         };
 
                         uint? relOffsetOverride = null;

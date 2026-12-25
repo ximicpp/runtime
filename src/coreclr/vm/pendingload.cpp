@@ -9,6 +9,9 @@
 #include "common.h"
 #include "excep.h"
 #include "pendingload.h"
+#ifdef FEATURE_INTERPRETER
+#include "interplookahead.h"
+#endif
 
 #ifndef DACCESS_COMPILE
 
@@ -152,6 +155,15 @@ void PendingTypeLoadTable::Entry::SetException(Exception *pException)
 
     m_typeHandle = TypeHandle();
     m_hrResult = COR_E_TYPELOAD;
+
+#ifdef FEATURE_INTERPRETER
+    if (InterpreterLookahead::IsWorker())
+    {
+        // The threads that wait load the type again. They must not get an error that only the background thread has.
+        m_hrResult = E_ABORT;
+        return;
+    }
+#endif
 
     // we don't care if this fails
     // we already know the HRESULT so if we can't store

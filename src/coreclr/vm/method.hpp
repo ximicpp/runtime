@@ -2005,6 +2005,9 @@ public:
         InterlockedCompareExchangeT(&m_interpreterCode, newCode, oldCode);
     }
 
+    // Uses the bytecode of the entry point that the interpreter's compiler has created
+    void SetInterpreterCodeFromEntryPoint(PCODE entryPoint);
+
     // Call this if the m_interpreterCode will never be set to a valid value
     void PoisonInterpreterCode()
     {

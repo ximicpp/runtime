@@ -13,6 +13,10 @@
 #include "wasm/callhelpers.hpp"
 #endif
 
+#ifdef FEATURE_INTERPRETER
+#include "interplookahead.h"
+#endif
+
 struct CallDescrData
 {
     // Input arguments
@@ -418,6 +422,10 @@ public:
         }
         CONTRACTL_END;
 
+#ifdef FEATURE_INTERPRETER
+        InterpreterLookahead::AbortIfWorker(); // these threads run no managed code
+#endif
+
         // Sanity check - UnmanagedCallersOnly methods must be in CoreLib.
         // See below load level override.
         _ASSERTE(_pMD->GetModule()->IsSystem());
@@ -464,6 +472,10 @@ public:
             MODE_COOPERATIVE;
         }
         CONTRACTL_END;
+
+#ifdef FEATURE_INTERPRETER
+        InterpreterLookahead::AbortIfWorker(); // these threads run no managed code
+#endif
 
         // Sanity check - UnmanagedCallersOnly methods must be in CoreLib.
         // See below load level override.
