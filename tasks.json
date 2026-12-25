@@ -251,6 +251,12 @@
     "release": "clr",
     "after": "RESULT: all"
   },
+  "nested-filter-gc": {
+    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
+    "tests": [{"dirs": ["baseservices/exceptions/unittests", "JIT/interpreter"], "standalone": true}],
+    "before": "RESULT: the crash is reproduced",
+    "after": "RESULT: all 9 checks pass"
+  },
   "lookahead-why": {
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
     "release": "clr",

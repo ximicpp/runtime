@@ -1,0 +1,408 @@
+From 388205d7862f66005d40288759daf04ad980dc91 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Fix GC reporting when a filter and a throwing handler have
+ the same parent
+
+When a catch or finally handler throws, and a filter of the same method
+examines the exception, the parent of the handler is also the parent of
+the filter. The stack walk for the GC only ended the search for the parent
+of the handler there. If that parent is a funclet, its references were
+reported twice. Otherwise the search continued, and the next filter funclet
+on the stack was treated as an ordinary one, so the references of its
+parent and of the frames in between were not reported.
+
+The cDAC has the same logic. It also left out a handler between a filter
+funclet and its parent, because it cleared the wrong flag.
+---
+ src/coreclr/vm/stackwalk.cpp                  |   5 +-
+ src/coreclr/vm/stackwalk.h                    |  11 ++
+ .../Contracts/StackWalk/StackWalk_1.cs        |  12 +-
+ .../Debuggees/ExceptionHandling/Program.cs    |  71 +++++++
+ .../exceptions/unittests/CollectInFilter.cs   | 185 ++++++++++++++++++
+ .../unittests/CollectInFilter.csproj          |   5 +
+ 6 files changed, 282 insertions(+), 7 deletions(-)
+ create mode 100644 src/tests/baseservices/exceptions/unittests/CollectInFilter.cs
+ create mode 100644 src/tests/baseservices/exceptions/unittests/CollectInFilter.csproj
+
+diff --git a/src/coreclr/vm/stackwalk.cpp b/src/coreclr/vm/stackwalk.cpp
+index fe480dc2564..63eaaff7123 100644
+--- a/src/coreclr/vm/stackwalk.cpp
++++ b/src/coreclr/vm/stackwalk.cpp
+@@ -1643,6 +1643,7 @@ ProcessFuncletsForGCReporting:
+                     //       the reporting.
+                     //  1.5) If we see non-filter funclets while processing a filter funclet, then goto (1.4). Once we have reached the
+                     //       parent of the non-filter funclet, resume filter funclet processing as described in (1.3).
++                    //       If it is also the parent of the filter funclet, the processing of the filter funclet ends there.
+                     // 2) If another frame is enumerated, goto (1). Otherwise, stackwalk is complete.
+                     //
+                     // Note: When a flag is passed to the callback indicating that the funclet for a parent frame has already
+@@ -1853,7 +1854,7 @@ ProcessFuncletsForGCReporting:
+                                         // we've reached the parent so reset our state
+                                         m_fDidFuncletReportGCReferences = true;
+ 
+-                                        ResetGCRefReportingState(m_fProcessIntermediaryNonFilterFunclet);
++                                        ResetGCRefReportingStateAtFuncletParent();
+                                     }
+ 
+                                     m_sfParent.Clear();
+@@ -1955,7 +1956,7 @@ ProcessFuncletsForGCReporting:
+                                     }
+                                     m_crawl.fShouldParentToFuncletSkipReportingGCReferences = shouldSkipReporting;
+ 
+-                                    ResetGCRefReportingState(m_fProcessIntermediaryNonFilterFunclet);
++                                    ResetGCRefReportingStateAtFuncletParent();
+                                 }
+ 
+                                 m_sfParent.Clear();
+diff --git a/src/coreclr/vm/stackwalk.h b/src/coreclr/vm/stackwalk.h
+index e0d1f9ee396..574d968613d 100644
+--- a/src/coreclr/vm/stackwalk.h
++++ b/src/coreclr/vm/stackwalk.h
+@@ -664,6 +664,17 @@ private:
+         m_fProcessIntermediaryNonFilterFunclet = false;
+     }
+ 
++    // Reset the state when the parent of a non-filter funclet has been reached.
++    void ResetGCRefReportingStateAtFuncletParent()
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        // The parent of an intermediary funclet can also be the parent of the filter funclet that is being processed:
++        // a catch or finally handler threw the exception that the filter of the same method examines. Then the search
++        // for the parent of the filter funclet ends here too.
++        ResetGCRefReportingState(m_fProcessIntermediaryNonFilterFunclet && (m_sfIntermediaryFuncletParent != m_sfFuncletParent));
++    }
++
+     // Iteration state.
+     FrameState m_frameState;
+ 
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+index 7db0b753f2e..239d0ae04c7 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+@@ -603,7 +603,7 @@ private IEnumerable<GCFrameData> Filter(StackWalkData walkData)
+ 
+                                         // Set the parent frame so that the funclet skipping logic (below) can use it.
+                                         parentStackFrame = intermediaryFuncletParentStackFrame;
+-                                        skippingFunclet = false;
++                                        skipFuncletCallback = false;
+                                     }
+                                 }
+                             }
+@@ -702,8 +702,9 @@ private IEnumerable<GCFrameData> Filter(StackWalkData walkData)
+ 
+                                         didFuncletReportGCReferences = true;
+ 
+-                                        /* ResetGCRefReportingState */
+-                                        if (!processIntermediaryNonFilterFunclet)
++                                        /* ResetGCRefReportingStateAtFuncletParent */
++                                        // The parent of an intermediary funclet can also be the parent of the filter funclet that is being processed.
++                                        if (!processIntermediaryNonFilterFunclet || intermediaryFuncletParentStackFrame == funcletParentStackFrame)
+                                         {
+                                             funcletParentStackFrame = TargetPointer.Null;
+                                             processNonFilterFunclet = false;
+@@ -768,8 +769,9 @@ private IEnumerable<GCFrameData> Filter(StackWalkData walkData)
+                                         }
+                                         gcFrame.ShouldParentToFuncletSkipReportingGCReferences = shouldSkipReporting;
+ 
+-                                        /* ResetGCRefReportingState */
+-                                        if (!processIntermediaryNonFilterFunclet)
++                                        /* ResetGCRefReportingStateAtFuncletParent */
++                                        // The parent of an intermediary funclet can also be the parent of the filter funclet that is being processed.
++                                        if (!processIntermediaryNonFilterFunclet || intermediaryFuncletParentStackFrame == funcletParentStackFrame)
+                                         {
+                                             funcletParentStackFrame = TargetPointer.Null;
+                                             processNonFilterFunclet = false;
+diff --git a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
+index 4bd0a12fe6d..d0615a24388 100644
+--- a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
++++ b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
+@@ -128,6 +128,75 @@ static void RethrowScenario()
+         GC.KeepAlive(outerRef);
+     }
+ 
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void FilterAfterThrowInCatchScenario()
++    {
++        object outerRef = new object();
++        try
++        {
++            ThrowHelper();
++        }
++        catch (InvalidOperationException)
++        {
++            object catchRef = new object();
++            // The filter and the handler that throws have the same parent, which is a funclet
++            try
++            {
++                try
++                {
++                    ThrowHelper();
++                }
++                catch (InvalidOperationException)
++                {
++                    throw new ArgumentException("filter-test");
++                }
++            }
++            catch (ArgumentException ex) when (FilterCheck(ex))
++            {
++                GC.KeepAlive(ex);
++            }
++            GC.KeepAlive(catchRef);
++        }
++        GC.KeepAlive(outerRef);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void NestedFilterScenario()
++    {
++        object holder = new object();
++        try
++        {
++            ThrowHelper();
++        }
++        catch (InvalidOperationException) when (FilterAfterThrowInFinally())
++        {
++        }
++        GC.KeepAlive(holder);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static bool FilterAfterThrowInFinally()
++    {
++        object holder = new object();
++        try
++        {
++            try
++            {
++                ThrowHelper();
++            }
++            finally
++            {
++                throw new ArgumentException("filter-test");
++            }
++        }
++        catch (ArgumentException ex) when (FilterCheck(ex))
++        {
++            GC.KeepAlive(ex);
++        }
++        GC.KeepAlive(holder);
++        return true;
++    }
++
+     static int Main()
+     {
+         for (int i = 0; i < 2; i++)
+@@ -137,6 +206,8 @@ static int Main()
+             NestedExceptionScenario();
+             FilterExceptionScenario();
+             RethrowScenario();
++            FilterAfterThrowInCatchScenario();
++            NestedFilterScenario();
+         }
+         return 100;
+     }
+diff --git a/src/tests/baseservices/exceptions/unittests/CollectInFilter.cs b/src/tests/baseservices/exceptions/unittests/CollectInFilter.cs
+new file mode 100644
+index 00000000000..92ff1838a4e
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/CollectInFilter.cs
+@@ -0,0 +1,185 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// A GC in an exception filter, while a catch or finally handler of the same method has thrown the exception.
++// The handler and the filter have the same parent then.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class CollectInFilter
++{
++    [Fact]
++    public static void ParentIsCatchHandler()
++    {
++        for (int i = 0; i < 20; i++)
++        {
++            CatchInCatch(i);
++            FinallyInCatch(i);
++        }
++    }
++
++    [Fact]
++    public static void CalledFromFilter()
++    {
++        for (int i = 0; i < 20; i++)
++        {
++            FilterCalls(CatchInTry, i);
++            FilterCalls(FinallyInTry, i);
++            FilterCalls(CatchInCatch, i);
++            FilterCalls(FinallyInCatch, i);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchInCatch(int value)
++    {
++        try
++        {
++            Throw();
++        }
++        catch
++        {
++            object o = Allocate(value);
++            try
++            {
++                try
++                {
++                    Throw();
++                }
++                catch
++                {
++                    Check(o, value);
++                    Throw();
++                }
++            }
++            catch when (Collect())
++            {
++                Check(o, value);
++            }
++            Check(o, value);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FinallyInCatch(int value)
++    {
++        try
++        {
++            Throw();
++        }
++        catch
++        {
++            object o = Allocate(value);
++            try
++            {
++                try
++                {
++                    Throw();
++                }
++                finally
++                {
++                    Check(o, value);
++                    Throw();
++                }
++            }
++            catch when (Collect())
++            {
++                Check(o, value);
++            }
++            Check(o, value);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchInTry(int value)
++    {
++        object o = Allocate(value);
++        try
++        {
++            try
++            {
++                Throw();
++            }
++            catch
++            {
++                Throw();
++            }
++        }
++        catch when (Collect())
++        {
++            Check(o, value);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FinallyInTry(int value)
++    {
++        object o = Allocate(value);
++        try
++        {
++            try
++            {
++                Throw();
++            }
++            finally
++            {
++                Throw();
++            }
++        }
++        catch when (Collect())
++        {
++            Check(o, value);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FilterCalls(Action<int> action, int value)
++    {
++        object o = Allocate(value + 1);
++        try
++        {
++            Throw();
++        }
++        catch when (Call(action, value))
++        {
++            Check(o, value + 1);
++        }
++        Check(o, value + 1);
++    }
++
++    private static bool Call(Action<int> action, int value)
++    {
++        action(value);
++        return true;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Throw() => throw new Exception();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object Allocate(int value)
++    {
++        // Garbage in front of the object, so that the GC moves the object
++        for (int i = 0; i < 100; i++)
++            GC.KeepAlive(new int[10]);
++        return new int[] { value, value + 1 };
++    }
++
++    private static bool Collect()
++    {
++        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
++        Allocate(-1);
++        return true;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Check(object o, int value)
++    {
++        int[] array = (int[])o;
++        Assert.Equal(2, array.Length);
++        Assert.Equal(value, array[0]);
++        Assert.Equal(value + 1, array[1]);
++    }
++}
+diff --git a/src/tests/baseservices/exceptions/unittests/CollectInFilter.csproj b/src/tests/baseservices/exceptions/unittests/CollectInFilter.csproj
+new file mode 100644
+index 00000000000..e4471307a65
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/CollectInFilter.csproj
+@@ -0,0 +1,5 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <ItemGroup>
++    <Compile Include="CollectInFilter.cs" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+
