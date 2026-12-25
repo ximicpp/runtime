@@ -122,20 +122,20 @@
     "arguments": "/p:LibrariesConfiguration=Release",
     "tests": [
       {"dirs": ["JIT/interpreter"], "tree": true},
-      {"dirs": ["JIT/Directed", "JIT/Regression", "JIT/Regression_2", "JIT/Regression_3"], "tree": true, "standalone": true}
+      {"dirs": ["JIT/Directed", "JIT/Regression", "JIT/Regression_2", "JIT/Regression_3", "Regressions/coreclr/DynamicMethodReuse"], "tree": true, "standalone": true}
     ],
     "after": "RESULT: all"
   },
   "interp-main-first": {
     "directory": "interp-main",
     "source": "https://github.com/ximicpp/runtime.git",
-    "base": "decb6688ccf99c3f653a440b8bae67340397a3ca",
+    "base": "681e4dc9d36aad36fb793323b5b8f675033b8422",
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",
     "tests": [
       {"dirs": ["JIT/interpreter"], "tree": true},
-      {"dirs": ["JIT/Directed/aliasing_retbuf", "JIT/Regression_2/Runtime_34587", "JIT/Regression_3/GitHub_36614"], "tree": true, "standalone": true}
+      {"dirs": ["Regressions/coreclr/DynamicMethodReuse"], "tree": true, "standalone": true}
     ],
     "verify": ["--timeout", "120", "--skip-il"],
     "after": "RESULT: all"
