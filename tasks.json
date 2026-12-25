@@ -116,7 +116,7 @@
   "interp-main-checked": {
     "directory": "interp-main",
     "source": "https://github.com/ximicpp/runtime.git",
-    "base": "b1a85da029db4a70b4661b8416a99b50d6e6dcad",
+    "base": "681e4dc9d36aad36fb793323b5b8f675033b8422",
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",

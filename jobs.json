@@ -1,4 +1,4 @@
 [
-  {"task": "interp-pr-release", "arch": "x64", "os": "windows-2022"},
-  {"task": "tiering-time", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-main-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-main-checked", "arch": "arm64", "os": "macos-26"}
 ]
