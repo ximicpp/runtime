@@ -1,3 +1,4 @@
 [
-  {"task": "mcj-collectible-wait", "arch": "x64", "os": "windows-2022"}
+  {"task": "composite-generics", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "nint-arrays", "arch": "x64", "os": "ubuntu-24.04"}
 ]
