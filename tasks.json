@@ -59,6 +59,11 @@
     "before": "RESULT: the problem is reproduced, all 5 checks as expected",
     "after": "RESULT: all 6 checks pass"
   },
+  "interp-own-tests": {
+    "tests": [{"dirs": ["JIT/Regression_ro_2"]}],
+    "before": "RESULT: the problems are reproduced",
+    "after": "RESULT: all 15 checks pass"
+  },
   "pgo-files": {
     "tests": [{"dirs": ["JIT/PGO/TextProfile"]}],
     "before": "RESULT: both problems are reproduced, all 7 checks as expected",
