@@ -119,7 +119,7 @@ for directory, name in (("JIT.Directed.", "aliasing_retbuf"), ("JIT.Regression_2
             failures.append(f"{name} was not built")
 
 # The tests of the interpreter also run as their projects say, the many others only run without the optimizer if they fail with it
-own_tests = lambda name: name == "Interpreter" or name.startswith("JIT.interpreter.") or name.endswith(".DynamicMethodReuse")
+own_tests = lambda name: name == "Interpreter" or name.startswith("JIT.interpreter.") or name.endswith((".DynamicMethodReuse", ".InterpreterDispatchCache"))
 if any(map(own_tests, programs)):
     # Is the bytecode really made by the JIT? Both JITs write a line for every method, the bytecode compiler does not
     target = programs.get("Interpreter") or next(iter(programs.values()))

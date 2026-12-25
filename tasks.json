@@ -124,26 +124,26 @@
   "interp-main-checked": {
     "directory": "interp-main",
     "source": "https://github.com/ximicpp/runtime.git",
-    "base": "681e4dc9d36aad36fb793323b5b8f675033b8422",
+    "base": "f6bf48f5e96ce9f7a5c5a2b99e262389d93d326e",
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",
     "tests": [
       {"dirs": ["JIT/interpreter"], "tree": true},
-      {"dirs": ["JIT/Directed", "JIT/Regression", "JIT/Regression_2", "JIT/Regression_3", "Regressions/coreclr/DynamicMethodReuse"], "tree": true, "standalone": true}
+      {"dirs": ["JIT/Directed", "JIT/Regression", "JIT/Regression_2", "JIT/Regression_3", "JIT/Regression_ro_2", "Regressions/coreclr/DynamicMethodReuse", "Regressions/coreclr/InterpreterDispatchCache"], "tree": true, "standalone": true}
     ],
     "after": "RESULT: all"
   },
   "interp-main-first": {
     "directory": "interp-main",
     "source": "https://github.com/ximicpp/runtime.git",
-    "base": "681e4dc9d36aad36fb793323b5b8f675033b8422",
+    "base": "f6bf48f5e96ce9f7a5c5a2b99e262389d93d326e",
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",
     "tests": [
       {"dirs": ["JIT/interpreter"], "tree": true},
-      {"dirs": ["Regressions/coreclr/DynamicMethodReuse"], "tree": true, "standalone": true}
+      {"dirs": ["Regressions/coreclr/DynamicMethodReuse", "Regressions/coreclr/InterpreterDispatchCache"], "tree": true, "standalone": true}
     ],
     "verify": ["--timeout", "120", "--skip-il"],
     "after": "RESULT: all"
