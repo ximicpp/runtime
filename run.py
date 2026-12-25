@@ -157,13 +157,13 @@ elif step == "result":
     for phase in phases:
         summary = results / phase / "summary.md"
         if summary.exists():
-            text += ["", summary.read_text()]
+            text += ["", summary.read_text(encoding="utf-8", errors="replace")]
     text = "\n".join(text) + "\n"
     print(text)
     results.mkdir(parents=True, exist_ok=True)
-    (results / "result.md").write_text(text)
+    (results / "result.md").write_text(text, encoding="utf-8")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(text)
     sys.exit(not ok)
 else:
