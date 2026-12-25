@@ -124,7 +124,7 @@
   "interp-main-checked": {
     "directory": "interp-main",
     "source": "https://github.com/ximicpp/runtime.git",
-    "base": "f6bf48f5e96ce9f7a5c5a2b99e262389d93d326e",
+    "base": "9810557915864316a0c4a55a5ed82e89df21f00b",
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",
@@ -137,7 +137,7 @@
   "interp-main-first": {
     "directory": "interp-main",
     "source": "https://github.com/ximicpp/runtime.git",
-    "base": "f6bf48f5e96ce9f7a5c5a2b99e262389d93d326e",
+    "base": "9810557915864316a0c4a55a5ed82e89df21f00b",
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",
