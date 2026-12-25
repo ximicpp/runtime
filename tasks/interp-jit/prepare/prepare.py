@@ -8,7 +8,7 @@ import argparse, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, s
 from concurrent.futures import ThreadPoolExecutor
 
 BASE = "ee358105ac01d75539f3b08a5afd8230664af4ff"  # v11.0.1
-TREE = "79356dec64971d96caedea4cde9bca59daa86510"  # v11.0.1 with the patches in this directory
+TREE = "3b4a9a7f6241ab4e94ddb52c4b9ef8c2afa85ec6"  # v11.0.1 with the patches in this directory
 WINDOWS = os.name == "nt"
 sys.stdout.reconfigure(errors="replace")
 OPTIMIZER = "clrjit_universal_interp_x64" if WINDOWS else "clrjit_universal_interp_arm64"
@@ -134,6 +134,8 @@ compile(library, here / "checks/InterpCheckLibrary.cs", "-t:library", "-nullable
 compile(host, here / "checks/InterpCheck.cs", f"-r:{library}")
 tail = work / "TailCalls.dll"
 compile(tail, here / "checks/TailCalls.cs", "-nullable:enable")
+calls = work / "NativeCalls.dll"
+compile(calls, here / "checks/NativeCalls.cs", "-nullable:enable")
 shutil.copy2(tail, root / tail.name)  # for its command "scan"
 
 # 4. Run them. The first mode is the reference
@@ -182,6 +184,15 @@ start("tail-make", JIT, command=[str(tail), "make", str(made)])
 with ThreadPoolExecutor(3) as pool:
     codes = dict(zip(MODES, pool.map(lambda m: start(f"tail-{m}", MODES[m], command=[str(tail), "run", str(made)])[0], MODES)))
 check("explicit tail calls", all(c == 100 for c in codes.values()), ", ".join(f"{m} {c}" for m, c in codes.items() if c != 100) or f"{len(codes)} modes")
+
+# Native methods and thread aborts, with all code interpreted, and with only the code of the test interpreted: then the stubs of the native methods are compiled
+BACKGROUND = {**ALL, **NEW, "DOTNET_InterpTieringThreshold": "1"}  # every method gets new bytecode soon after its first call
+for name, what in (("gc", "native calls and the GC, system error codes"), ("abort", "thread aborts through catch blocks")):
+    modes = {"jit": {}, "all-old": MODES["all-old"], "all-new": MODES["all-new"], "all-new-background": BACKGROUND, "all-new-first-call": MODES["all-new-first-call"],
+             "test-new": {"DOTNET_Interpreter": "NativeCalls*:*", **NEW}, "test-new-first-call": {"DOTNET_Interpreter": "NativeCalls*:*", **FIRST_CALL},
+             "all-new-at-once": {**ALL, "DOTNET_InterpTieredCompilation": "2"}}
+    codes = {m: start(f"{name}-{m}", e, command=[str(calls), name, *(["jit"] if m == "jit" else [])])[0] for m, e in modes.items()}
+    check(what, all(c == 100 for c in codes.values()), ", ".join(f"{m} {c}" for m, c in codes.items() if c != 100) or f"{len(codes)} modes")
 
 # 5. Is the code really run by what the switches say? The optimizer writes a line for every method when it is asked to
 for name, assemblies, some in (("listed", "InterpCheckLibrary", True), ("not-listed", "Other", False)):

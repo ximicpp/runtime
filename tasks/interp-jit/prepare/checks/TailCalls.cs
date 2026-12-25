@@ -51,7 +51,9 @@ static class TailCalls
         b.Emit(OpCodes.Ldarg_0); b.Emit(OpCodes.Ldc_R8, 1.5); b.Emit(OpCodes.Ldstr, "x"); b.Emit(OpCodes.Ldc_I8, 3L); b.Emit(OpCodes.Ldc_I4_4); b.Emit(OpCodes.Ldc_R8, 2.25); b.Emit(OpCodes.Ldc_I8, 6L); b.Emit(OpCodes.Ldc_I4_7); b.Emit(OpCodes.Ldc_I4_8); b.Emit(OpCodes.Ldarg_0);
         b.Emit(OpCodes.Tailcall); b.Emit(OpCodes.Call, many); b.Emit(OpCodes.Ret);
         // A virtual call
-        ILGenerator c = Method("Virtual", S, O).GetILGenerator();
+        MethodBuilder virt = Method("Virtual", S, O);
+        virt.SetImplementationFlags(MethodImplAttributes.NoInlining);
+        ILGenerator c = virt.GetILGenerator();
         c.Emit(OpCodes.Ldarg_0); c.Emit(OpCodes.Tailcall); c.Emit(OpCodes.Callvirt, typeof(object).GetMethod("ToString")!); c.Emit(OpCodes.Ret);
         // Calls without a result that the JIT turns into other code or can't make into tail calls. The method still has to return after them
         ILGenerator d = Method("SetElement", typeof(void), typeof(long[,]), I, I, L).GetILGenerator();
@@ -63,6 +65,18 @@ static class TailCalls
         p.DeclareLocal(typeof(int).MakeByRefType(), pinned: true);
         p.Emit(OpCodes.Ldarg_0); p.Emit(OpCodes.Ldc_I4_0); p.Emit(OpCodes.Ldelema, I); p.Emit(OpCodes.Stloc_0); p.Emit(OpCodes.Ldloc_0); p.Emit(OpCodes.Ldarg_1); p.Emit(OpCodes.Stind_I4);
         p.Emit(OpCodes.Ldarg_0); p.Emit(OpCodes.Ldarg_1); p.Emit(OpCodes.Tailcall); p.Emit(OpCodes.Call, store); p.Emit(OpCodes.Ret);
+        // A tail call on null throws. The next call of the caller, which catches the exception, is a normal call
+        TypeBuilder thing = ((ModuleBuilder)type.Module).DefineType("Thing", TypeAttributes.Public);
+        FieldBuilder field = thing.DefineField("Value", I, FieldAttributes.Public);
+        ConstructorBuilder ctor = thing.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, [I]);
+        ctor.SetImplementationFlags(MethodImplAttributes.NoInlining);
+        ILGenerator t = ctor.GetILGenerator();
+        t.Emit(OpCodes.Ldarg_0); t.Emit(OpCodes.Call, typeof(object).GetConstructor(Type.EmptyTypes)!); t.Emit(OpCodes.Ldarg_0); t.Emit(OpCodes.Ldarg_1); t.Emit(OpCodes.Stfld, field); t.Emit(OpCodes.Ret);
+        ILGenerator u = Method("AfterNull", I, I).GetILGenerator();
+        u.DeclareLocal(I);
+        u.BeginExceptionBlock(); u.Emit(OpCodes.Ldnull); u.Emit(OpCodes.Call, virt); u.Emit(OpCodes.Pop); u.BeginCatchBlock(typeof(NullReferenceException)); u.Emit(OpCodes.Pop); u.EndExceptionBlock();
+        u.Emit(OpCodes.Ldarg_0); u.Emit(OpCodes.Newobj, ctor); u.Emit(OpCodes.Ldfld, field); u.Emit(OpCodes.Ldc_I4, 1000); u.Emit(OpCodes.Add); u.Emit(OpCodes.Ret);
+        thing.CreateType();
         type.CreateType();
         assembly.Save(file);
     }
@@ -75,6 +89,7 @@ static class TailCalls
         var virt = type.GetMethod("Virtual")!.CreateDelegate<Func<object, string>>();
         var set = type.GetMethod("SetElement")!.CreateDelegate<Action<long[,], int, int, long>>();
         var pinned = type.GetMethod("Pinned")!.CreateDelegate<Action<int[], int>>();
+        var afterNull = type.GetMethod("AfterNull")!.CreateDelegate<Func<int, int>>();
         var table = new long[2, 3];
         var pair = new int[2];
         int bad = 0;
@@ -83,7 +98,7 @@ static class TailCalls
             if (round == 35) Thread.Sleep(500); // see InterpCheck.cs
             set(table, 1, 2, round);
             pinned(pair, round);
-            string got = FormattableString.Invariant($"{even(7)} {even(10)} {few(round)} {virt(round)} {table[1, 2]} {pair[0]} {pair[1]}"), want = FormattableString.Invariant($"0 1 {round + 3.75} {round} {round} {round} {round}");
+            string got = FormattableString.Invariant($"{even(7)} {even(10)} {few(round)} {virt(round)} {table[1, 2]} {pair[0]} {pair[1]} {afterNull(round)}"), want = FormattableString.Invariant($"0 1 {round + 3.75} {round} {round} {round} {round} {round + 1000}");
             if (got != want && bad++ < 5) Console.WriteLine($"round {round}: {got} instead of {want}");
         }
         if (even(1_000_001) != 0) { bad++; Console.WriteLine("deep recursion"); }

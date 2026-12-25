@@ -551,7 +551,7 @@ index 217db1de7b6fa392f57f7121b6c08d8fe8126113..83aeea12de724d1696664a320b502ae1
      static const bool IsX64 = false;
      static const bool IsArm64 = false;
 diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
-index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde167321611 100644
+index cb79e0e287002e9703ffba9c705b1926adaba2d4..15ea3b5b7cac0ca41b4968b8ff4a2b7d24ed88fa 100644
 --- a/src/coreclr/interpreter/compiler.cpp
 +++ b/src/coreclr/interpreter/compiler.cpp
 @@ -2066,7 +2066,7 @@ InterpMethod* InterpCompiler::FinalizeMethodData(void* baseAddressRW, void* base
@@ -597,7 +597,23 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
          return;
      }
  
-@@ -6789,7 +6800,7 @@ void InterpCompiler::EmitLdind(InterpType interpType, CORINFO_CLASS_HANDLE clsHn
+@@ -3169,9 +3180,12 @@ void InterpCompiler::EmitLeave(int32_t ilOffset, int32_t target)
+         NO_WAY("Leave target basic block does not exist");
+     }
+ 
+-    // The leave doesn't jump out of any try region with finally, so we can just emit a branch
+-    // to the target.
+-    EmitBranchToBB(INTOP_BR, pTargetBB);
++    // When the first island is a catch leave island, the leave exits that catch here: INTOP_LEAVE_CATCH ends the
++    // catch funclet and the execution resumes after the catch at the island. The island is outside the catch's own
++    // try region and inside every try region that encloses it, so a thread abort raised again at the resume point
++    // reaches the handlers of the enclosing try regions. Otherwise, emit a plain branch to the island or the target.
++    bool isCatchLeave = pTargetBB->isLeaveChainIsland && !pTargetBB->isFinallyCallIsland;
++    EmitBranchToBB(isCatchLeave ? INTOP_LEAVE_CATCH : INTOP_BR, pTargetBB);
+ }
+ 
+ void InterpCompiler::EmitBinaryArithmeticOp(int32_t opBase)
+@@ -6789,7 +6803,7 @@ void InterpCompiler::EmitLdind(InterpType interpType, CORINFO_CLASS_HANDLE clsHn
      m_pLastNewIns->SetDVar(m_pStackPointer[-1].var);
  }
  
@@ -606,7 +622,7 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
  {
      int stackIndexValue;
      int stackIndexAddress;
-@@ -6812,7 +6823,7 @@ void InterpCompiler::EmitStind(InterpType interpType, CORINFO_CLASS_HANDLE clsHn
+@@ -6812,7 +6826,7 @@ void InterpCompiler::EmitStind(InterpType interpType, CORINFO_CLASS_HANDLE clsHn
      {
          EmitConv(m_pStackPointer + stackIndexValue, StackTypeR8, INTOP_CONV_R8_R4);
      }
@@ -615,7 +631,7 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
      {
          EmitConv(m_pStackPointer + stackIndexValue, StackTypeI8, INTOP_CONV_I8_I4);
      }
-@@ -7064,7 +7075,7 @@ void InterpCompiler::EmitStaticFieldAccess(InterpType interpFieldType, CORINFO_F
+@@ -7064,7 +7078,7 @@ void InterpCompiler::EmitStaticFieldAccess(InterpType interpFieldType, CORINFO_F
              if (isLoad)
                  EmitLdind(interpFieldType, pFieldInfo->structType, 0);
              else
@@ -624,7 +640,7 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
              break;
      }
  }
-@@ -8789,6 +8800,7 @@ void InterpCompiler::GenerateCode(CORINFO_METHOD_INFO* methodInfo)
+@@ -8789,6 +8803,7 @@ void InterpCompiler::GenerateCode(CORINFO_METHOD_INFO* methodInfo)
      // Safepoint at each method entry. This could be done as part of a call, rather than
      // adding an opcode.
      AddIns(INTOP_SAFEPOINT);
@@ -632,7 +648,7 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
  #ifdef PERFTRACING_DISABLE_THREADS
      if (m_emitSamplingProfiler)
          AddIns(INTOP_PROF_SAMPLEPOINT);
-@@ -9304,7 +9316,7 @@ retry_emit:
+@@ -9304,7 +9319,7 @@ retry_emit:
                  }
                  else
                  {
@@ -641,7 +657,7 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
                  }
                  m_ip += 5;
                  break;
-@@ -9317,7 +9329,7 @@ retry_emit:
+@@ -9317,7 +9332,7 @@ retry_emit:
                  ResolveToken(getU4LittleEndian(m_ip + 1), CORINFO_TOKENKIND_Class, &resolvedToken);
                  InterpType interpType = GetInterpType(m_compHnd->asCorInfoType(resolvedToken.hClass));
                  EmitLdind(interpType, resolvedToken.hClass, 0);
@@ -650,7 +666,7 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
                  m_ip += 5;
                  break;
              }
-@@ -10678,13 +10690,13 @@ retry_emit:
+@@ -10678,13 +10693,13 @@ retry_emit:
                      m_pLastNewIns->SetSVar(m_pStackPointer[-2].var);
                      PushInterpType(InterpTypeByRef, NULL);
                      m_pLastNewIns->SetDVar(m_pStackPointer[-1].var);
@@ -666,7 +682,7 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
                  }
                  m_ip += 5;
  
-@@ -10862,7 +10874,7 @@ retry_emit:
+@@ -10862,7 +10877,7 @@ retry_emit:
                      AddIns(INTOP_MEMBAR);
                      volatile_ = false;
                  }
@@ -675,6 +691,32 @@ index cb79e0e287002e9703ffba9c705b1926adaba2d4..57e2b8a989c6204c8ae812aa41dbdde1
                  m_ip++;
                  break;
              }
+@@ -11826,18 +11841,21 @@ InterpBasicBlock *InterpCompiler::GenerateCodeForLeaveChainIslands(InterpBasicBl
+                 m_pLastNewIns->ilOffset = -1;
+             }
+ 
+-            InterpOpcode branchOpcode = pLeaveChainIslandBB->isFinallyCallIsland ? INTOP_BR : INTOP_LEAVE_CATCH;
++            // A catch leave island is where the execution resumes after its catch, which ends with the
++            // INTOP_LEAVE_CATCH to the island. So the branch out of an island is a plain INTOP_BR, unless it goes
++            // into the catch leave island of an outer catch that the leave also exits.
+ 
+             // Try to get the next finally call (for an outer try's finally) / catch leave island block (for an outer catch)
+             if (pLeaveChainIslandBB->pLeaveChainIslandBB)
+             {
+-                // Branch to the next finally call island (at an outer try block)
+-                EmitBranchToBB(branchOpcode, pLeaveChainIslandBB->pLeaveChainIslandBB);
++                // Branch to the next finally call island (at an outer try block) / catch leave island (for an outer catch)
++                InterpBasicBlock *pNextIslandBB = pLeaveChainIslandBB->pLeaveChainIslandBB;
++                EmitBranchToBB(pNextIslandBB->isFinallyCallIsland ? INTOP_BR : INTOP_LEAVE_CATCH, pNextIslandBB);
+             }
+             else
+             {
+                 // This is the last finally call / catch leave island, so we need to emit a branch to the leave target
+-                EmitBranchToBB(branchOpcode, pLeaveChainIslandBB->pLeaveTargetBB);
++                EmitBranchToBB(INTOP_BR, pLeaveChainIslandBB->pLeaveTargetBB);
+             }
+             m_pLastNewIns->ilOffset = -1;
+             m_pCBB->emitState = BBStateEmitted;
 diff --git a/src/coreclr/interpreter/compiler.h b/src/coreclr/interpreter/compiler.h
 index 4412405a6a12fa4724a3e43546b1f7132c90d3a2..bb296ffb67812e2e42f37fee55eb4e8cbc044684 100644
 --- a/src/coreclr/interpreter/compiler.h
@@ -1832,10 +1874,10 @@ index 288a52df4e86142fb5855cd1192fa32e9397b86e..8497060aa2bad7482b01b35e98bc4a02
  #error Unsupported target architecture
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..571a04bb6ecfc708f9e4301dceba625ec09e24de
+index 0000000000000000000000000000000000000000..c0664c6f50688fb83518adbb034b6fcfc41a4f92
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterp.cpp
-@@ -0,0 +1,3511 @@
+@@ -0,0 +1,3556 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -3839,6 +3881,22 @@ index 0000000000000000000000000000000000000000..571a04bb6ecfc708f9e4301dceba625e
 +    return true;
 +}
 +
++//------------------------------------------------------------------------
++// IsMarshaledPInvoke: Whether a P/Invoke method is called through its IL stub. Otherwise, INTOP_CALL_PINVOKE calls
++// the native function directly.
++//
++bool InterpCodeGen::IsMarshaledPInvoke(CORINFO_METHOD_HANDLE method)
++{
++    Compiler* comp = m_compiler;
++    if (comp->opts.compNoPInvokeInlineCB && ((comp->info.compFlags & CORINFO_FLG_PINVOKE) == 0))
++    {
++        return true; // a profiler wants to see the transitions
++    }
++    CORINFO_SIG_INFO sig;
++    comp->info.compCompHnd->getMethodSig(method, &sig);
++    return comp->info.compCompHnd->pInvokeMarshalingRequired(method, &sig);
++}
++
 +void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
 +{
 +    if (call->IsTailCall())
@@ -3961,6 +4019,20 @@ index 0000000000000000000000000000000000000000..571a04bb6ecfc708f9e4301dceba625e
 +    else if (call->IsVirtual())
 +    {
 +        Bailout("stub call");
++    }
++    else if (call->IsPInvoke() && !IsMarshaledPInvoke(call->gtCallMethHnd))
++    {
++        // As in the interpreter's compiler, because the call stub of the method remembers the native target
++        CORINFO_CONST_LOOKUP lookup;
++        m_compiler->info.compCompHnd->getAddressOfPInvokeTarget(call->gtCallMethHnd, &lookup);
++        if (lookup.accessType == IAT_PPVALUE)
++        {
++            Bailout("indirect pinvoke target");
++        }
++        // PInvokeCallFlags in interpretershared.h: Indirect, SuppressGCTransition
++        int32_t flags =
++            ((lookup.accessType == IAT_PVALUE) ? (1 << 0) : 0) | (call->IsSuppressGCTransition() ? (1 << 1) : 0);
++        Emit(INTOP_CALL_PINVOKE, dst, m_callArgs, DataItem(call->gtCallMethHnd), DataItem(lookup.addr), flags);
 +    }
 +    else
 +    {
@@ -4617,6 +4689,21 @@ index 0000000000000000000000000000000000000000..571a04bb6ecfc708f9e4301dceba625e
 +            break;
 +        default:
 +            Bailout("block kind");
++    }
++
++    if ((int32_t)m_code.size() == m_blockOffset[block->bbNum])
++    {
++        for (BasicBlock* const predBlock : block->PredBlocks())
++        {
++            if (predBlock->KindIs(BBJ_EHCATCHRET))
++            {
++                // If a thread abort is pending when a catch returns, the runtime raises it again at the address the
++                // catch returns to and finds the handlers by that address. It has to be in the EH region of this block,
++                // not in the one of the code that follows.
++                Op(INTOP_NOP);
++                break;
++            }
++        }
 +    }
 +}
 +
@@ -5349,10 +5436,10 @@ index 0000000000000000000000000000000000000000..571a04bb6ecfc708f9e4301dceba625e
 +}
 diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e85b1ecdcf85400648e071b1dc5b6a72e518320c
+index 0000000000000000000000000000000000000000..de24671864833b9c4f2730f399525817889a7c0a
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterp.h
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,212 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -5545,6 +5632,7 @@ index 0000000000000000000000000000000000000000..e85b1ecdcf85400648e071b1dc5b6a72
 +    void    EmitJTrue(GenTree* node);
 +    void    EmitSwitch(GenTree* node);
 +    void    EmitReturn(GenTree* node);
++    bool    IsMarshaledPInvoke(CORINFO_METHOD_HANDLE method);
 +    void    EmitCall(GenTreeCall* call, int32_t dst);
 +    bool    TryEmitHelper(GenTreeCall* call, int32_t dst);
 +    void    EmitArg(int32_t dst, CallArg& arg);
@@ -8495,7 +8583,7 @@ index cd84feb5d49f3a5eeccaa8fe3b6fe3af80fbc7b0..2aa0840df6b470067f35af78f1a5f902
      // Saved SSP of the InterpExecMethod for resuming after catch into interpreter frames.
      TADDR m_SSP;
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527f26845b9 100644
+index 154878e4352bb7c470a1b6f51beda70db170052c..f84c0da9cf9d4f6aa93b57228556124fa918b153 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
 @@ -9,11 +9,13 @@
@@ -8512,7 +8600,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  
  #ifdef TARGET_WASM
  extern "C" void SamplingProfiler_OnSamplepoint();
-@@ -195,6 +197,41 @@ void InterpDispatchCache_ClearForLoaderAllocator(LoaderAllocator* pLoaderAllocat
+@@ -195,6 +197,48 @@ void InterpDispatchCache_ClearForLoaderAllocator(LoaderAllocator* pLoaderAllocat
      g_InterpDispatchCache.ClearEntriesForLoaderAllocator(pLoaderAllocator);
  }
  
@@ -8529,8 +8617,15 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
 +        return NULL;
 +
 +    MethodDesc* pMD = NonVirtualEntry2MethodDesc(entryPoint);
-+    if (pMD != NULL)
-+        g_InterpDispatchCache.Insert((size_t)entryPoint, g_pObjectClass, pMD, hash);
++    if (pMD == NULL)
++        return NULL;
++
++    // INTOP_CALL_PINVOKE makes the native function the target of the method's call stub, so the stub can't be used
++    // for calls that need a GC transition.
++    if (pMD->IsPInvoke())
++        return NULL;
++
++    g_InterpDispatchCache.Insert((size_t)entryPoint, g_pObjectClass, pMD, hash);
 +    return pMD;
 +}
 +#endif // !FEATURE_PORTABLE_ENTRYPOINTS
@@ -8554,7 +8649,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  static size_t CreateDispatchTokenForMethod(MethodDesc* pMD)
  {
      WRAPPER_NO_CONTRACT;
-@@ -748,7 +785,8 @@ typedef void (*HELPER_FTN_V_PP)(void*, void*);
+@@ -748,7 +792,8 @@ typedef void (*HELPER_FTN_V_PP)(void*, void*);
  
  #endif // FEATURE_PORTABLE_ENTRYPOINTS
  
@@ -8564,7 +8659,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  {
      pStackStart = pStackPointer = (int8_t*)VMToOSInterface::AlignedAllocate(INTERP_STACK_SIZE, INTERP_STACK_SIZE);
      pStackEnd = pStackStart + INTERP_STACK_SIZE;
-@@ -863,6 +901,39 @@ static void InterpBreakpoint(const int32_t *ip, const InterpMethodContextFrame *
+@@ -863,6 +908,39 @@ static void InterpBreakpoint(const int32_t *ip, const InterpMethodContextFrame *
  
  #define LOCAL_VAR_ADDR(offset,type) ((type*)(stack + (offset)))
  #define LOCAL_VAR(offset,type) (*LOCAL_VAR_ADDR(offset, type))
@@ -8604,7 +8699,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  
  // Helper that saves the current IP into the frame before throwing.
  // This ensures EH and GC can unwind the interpreter frame correctly.
-@@ -872,8 +943,29 @@ NOINLINE static void InterpThrow(InterpMethodContextFrame* pFrame, const int32_t
+@@ -872,8 +950,29 @@ NOINLINE static void InterpThrow(InterpMethodContextFrame* pFrame, const int32_t
      COMPlusThrow(exType);
  }
  
@@ -8634,7 +8729,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  
  // When enabled, each opcode dispatches directly to the next one via an indirect goto,
  // avoiding the overhead of the central switch dispatch.
-@@ -1199,12 +1291,12 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1199,12 +1298,12 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
          InterpMethodContextFrame interpMethodContextFrame = {0};
          InterpreterFrame interpreterFrame;
  
@@ -8650,7 +8745,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  
      CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
      if (contRef == NULL)
-@@ -1374,6 +1466,9 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+@@ -1374,6 +1473,9 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
      pFrame->ip = ip;
      pInterpreterFrame->SetTopInterpMethodContextFrame(pFrame);
  
@@ -8660,7 +8755,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  #ifdef FEATURE_PORTABLE_ENTRYPOINTS
      // Resolve .override before compilation: if a MethodImpl has remapped
      // targetMethod's vtable slot, switch to the overriding method so we
-@@ -1396,6 +1491,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+@@ -1396,6 +1498,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
                  });
          }
      }
@@ -8669,7 +8764,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
      InterpByteCodeStart* targetIp = targetMethod->GetInterpreterCode();
  
      if (targetIp == NULL)
-@@ -1491,7 +1588,7 @@ MAIN_LOOP:
+@@ -1491,7 +1595,7 @@ MAIN_LOOP:
      try
      {
          INSTALL_MANAGED_EXCEPTION_DISPATCHER;
@@ -8678,7 +8773,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
          while (true)
          {
  #if USE_COMPUTED_GOTO
-@@ -1552,10 +1649,44 @@ SWITCH_OPCODE:
+@@ -1552,10 +1656,44 @@ SWITCH_OPCODE:
                      ip++;
                      INTOP_NEXT;
  #endif // DEBUGGING_SUPPORTED
@@ -8723,7 +8818,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                  INTOP_CASE(INTOP_MEMBAR)
                      MemoryBarrier();
                      ip++;
-@@ -2764,7 +2895,7 @@ SWITCH_OPCODE:
+@@ -2764,7 +2902,7 @@ SWITCH_OPCODE:
  #define LDIND(dtype, ftype)                                 \
      do {                                                    \
          char *src = LOCAL_VAR(ip[2], char*);                \
@@ -8732,7 +8827,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
          LOCAL_VAR(ip[1], dtype) = *(ftype*)(src + ip[3]);   \
          ip += 4;                                            \
      } while (0)
-@@ -2797,7 +2928,7 @@ SWITCH_OPCODE:
+@@ -2797,7 +2935,7 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_LDIND_VT)
                  {
                      char *src = LOCAL_VAR(ip[2], char*);
@@ -8741,7 +8836,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      memcpy(LOCAL_VAR_ADDR(ip[1], void), (char*)src + ip[3], ip[4]);
                      ip += 5;
                      INTOP_NEXT;
-@@ -2807,7 +2938,7 @@ SWITCH_OPCODE:
+@@ -2807,7 +2945,7 @@ SWITCH_OPCODE:
      do                                                              \
      {                                                               \
          char *dst = LOCAL_VAR(ip[1], char*);                        \
@@ -8750,7 +8845,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
          *(ftype*)(dst + ip[3]) = (ftype)(LOCAL_VAR(ip[2], dtype));  \
          ip += 4;                                                    \
      } while (0)
-@@ -2841,7 +2972,7 @@ SWITCH_OPCODE:
+@@ -2841,7 +2979,7 @@ SWITCH_OPCODE:
                  {
                      char *dst = LOCAL_VAR(ip[1], char*);
                      OBJECTREF storeObj = LOCAL_VAR(ip[2], OBJECTREF);
@@ -8759,7 +8854,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      SetObjectReferenceUnchecked((OBJECTREF*)(dst + ip[3]), storeObj);
                      ip += 4;
                      INTOP_NEXT;
-@@ -2849,7 +2980,7 @@ SWITCH_OPCODE:
+@@ -2849,7 +2987,7 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_STIND_VT_NOREF)
                  {
                      char *dest = LOCAL_VAR(ip[1], char*);
@@ -8768,7 +8863,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      memcpyNoGCRefs(dest + ip[3], LOCAL_VAR_ADDR(ip[2], void), ip[4]);
                      ip += 5;
                      INTOP_NEXT;
-@@ -2858,7 +2989,7 @@ SWITCH_OPCODE:
+@@ -2858,7 +2996,7 @@ SWITCH_OPCODE:
                  {
                      MethodTable *pMT = (MethodTable*)pMethod->pDataItems[ip[4]];
                      char *dest = LOCAL_VAR(ip[1], char*);
@@ -8777,7 +8872,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      CopyValueClassUnchecked(dest + ip[3], LOCAL_VAR_ADDR(ip[2], void), pMT);
                      ip += 5;
                      INTOP_NEXT;
-@@ -3339,13 +3470,16 @@ SWITCH_OPCODE:
+@@ -3339,13 +3477,16 @@ SWITCH_OPCODE:
  #endif // FEATURE_CACHED_INTERFACE_DISPATCH
  #ifndef FEATURE_PORTABLE_ENTRYPOINTS
  // If we're not using portable entrypoints, we can use NonVirtualEntry2MethodDesc to figure out where tailcalls go. Since this is
@@ -8797,7 +8892,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
  #endif // !FEATURE_PORTABLE_ENTRYPOINTS
                      else
                      {
-@@ -3433,9 +3567,9 @@ SWITCH_OPCODE:
+@@ -3433,9 +3574,9 @@ SWITCH_OPCODE:
                      // from the argument list while preserving 16-byte alignment for V128 arguments.
                      int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
                      int32_t targetArgsSize = ip[5];
@@ -8809,7 +8904,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      NULL_CHECK(*delegateObj);
                      PCODE targetAddress = (*delegateObj)->GetMethodPtr();
                      DelegateEEClass *pDelClass = (DelegateEEClass*)(*delegateObj)->GetMethodTable()->GetClass();
-@@ -3464,13 +3598,20 @@ SWITCH_OPCODE:
+@@ -3464,13 +3605,20 @@ SWITCH_OPCODE:
                          {
                              OBJECTREF *pThisArg = LOCAL_VAR_ADDR(callArgsOffset + INTERP_STACK_SLOT_SIZE, OBJECTREF);
                              NULL_CHECK(*pThisArg);
@@ -8832,7 +8927,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                          PTR_InterpByteCodeStart targetIp;
                          if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
                          {
-@@ -3520,11 +3661,16 @@ SWITCH_OPCODE:
+@@ -3520,11 +3668,16 @@ SWITCH_OPCODE:
                              goto CALL_INTERP_METHOD;
                          }
                      }
@@ -8850,7 +8945,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      {
                          // In this case targetMethod holds a pointer to the MethodDesc that will be called by using targetMethodObj as
                          // the this pointer. This may be the final method (in the case of instance method delegates), or it may be a
-@@ -3703,7 +3849,7 @@ CALL_INTERP_METHOD:
+@@ -3703,7 +3856,7 @@ CALL_INTERP_METHOD:
                  INTOP_CASE(INTOP_ZEROBLK_IMM)
                  {
                      void* dst = LOCAL_VAR(ip[1], void*);
@@ -8859,7 +8954,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      memset(dst, 0, ip[2]);
                      ip += 3;
                      INTOP_NEXT;
-@@ -4237,7 +4383,7 @@ do {                                                                           \
+@@ -4237,7 +4390,7 @@ do {                                                                           \
                  INTOP_CASE(INTOP_COMPARE_EXCHANGE_U1)
                  {
                      uint8_t* dst = LOCAL_VAR(ip[2], uint8_t*);
@@ -8868,7 +8963,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      uint8_t newValue = LOCAL_VAR(ip[3], uint8_t);
                      uint8_t comparand = LOCAL_VAR(ip[4], uint8_t);
                      // Since our Interlocked API doesn't support 8-bit exchange, we implement this via a loop and CompareExchange
-@@ -4268,7 +4414,7 @@ do {                                                                           \
+@@ -4268,7 +4421,7 @@ do {                                                                           \
                  INTOP_CASE(INTOP_COMPARE_EXCHANGE_U2)
                  {
                      uint16_t* dst = LOCAL_VAR(ip[2], uint16_t*);
@@ -8877,7 +8972,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      uint16_t newValue = LOCAL_VAR(ip[3], uint16_t);
                      uint16_t comparand = LOCAL_VAR(ip[4], uint16_t);
                      // Since our Interlocked API doesn't support 16-bit exchange, we implement this via a loop and CompareExchange
-@@ -4306,7 +4452,7 @@ do {                                                                           \
+@@ -4306,7 +4459,7 @@ do {                                                                           \
  do                                                                      \
  {                                                                       \
      type* dst = (type*)LOCAL_VAR(ip[2], void*);                         \
@@ -8886,7 +8981,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
      type newValue = LOCAL_VAR(ip[3], type);                             \
      type comparand = LOCAL_VAR(ip[4], type);                            \
      type old = InterlockedCompareExchangeT(dst, newValue, comparand);   \
-@@ -4330,7 +4476,7 @@ do                                                                      \
+@@ -4330,7 +4483,7 @@ do                                                                      \
  do                                                                      \
  {                                                                       \
      type* dst = LOCAL_VAR(ip[2], type*);                                \
@@ -8895,7 +8990,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
      type newValue = LOCAL_VAR(ip[3], type);                             \
      type old = InterlockedExchangeT(dst, newValue);                     \
      LOCAL_VAR(ip[1], type) = old;                                       \
-@@ -4340,7 +4486,7 @@ do                                                                      \
+@@ -4340,7 +4493,7 @@ do                                                                      \
                  INTOP_CASE(INTOP_EXCHANGE_U1)
                  {
                      uint8_t* dst = LOCAL_VAR(ip[2], uint8_t*);
@@ -8904,7 +8999,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      uint8_t newValue = LOCAL_VAR(ip[3], uint8_t);
                      // Since our Interlocked API doesn't support 8-bit exchange, we implement this via a loop and CompareExchange
                      // This is not optimal, but 8-bit exchange is not a common operation.
-@@ -4364,7 +4510,7 @@ do                                                                      \
+@@ -4364,7 +4517,7 @@ do                                                                      \
                  INTOP_CASE(INTOP_EXCHANGE_U2)
                  {
                      uint16_t* dst = LOCAL_VAR(ip[2], uint16_t*);
@@ -8913,7 +9008,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      uint16_t newValue = LOCAL_VAR(ip[3], uint16_t);
                      // Since our Interlocked API doesn't support 16-bit exchange, we implement this via a loop and CompareExchange
                      // This is not optimal, but 16-bit exchange is not a common operation.
-@@ -4406,7 +4552,7 @@ do                                                                      \
+@@ -4406,7 +4559,7 @@ do                                                                      \
                  INTOP_CASE(INTOP_EXCHANGEADD_I4)
                  {
                      LONG* dst = LOCAL_VAR(ip[2], LONG*);
@@ -8922,7 +9017,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      LONG newValue = LOCAL_VAR(ip[3], LONG);
                      LONG old = InterlockedExchangeAdd(dst, newValue);
                      LOCAL_VAR(ip[1], LONG) = old;
-@@ -4417,7 +4563,7 @@ do                                                                      \
+@@ -4417,7 +4570,7 @@ do                                                                      \
                  INTOP_CASE(INTOP_EXCHANGEADD_I8)
                  {
                      LONG64* dst = LOCAL_VAR(ip[2], LONG64*);
@@ -8931,7 +9026,7 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                      LONG64 newValue = LOCAL_VAR(ip[3], LONG64);
                      LONG64 old = InterlockedExchangeAdd64(dst, newValue);
                      LOCAL_VAR(ip[1], LONG64) = old;
-@@ -4816,7 +4962,6 @@ do                                                                      \
+@@ -4816,7 +4969,6 @@ do                                                                      \
                  // Labels for IR-only opcodes that are never emitted.
                  // The dispatch table needs valid labels for all enum values.
                  INTOP_CASE(INTOP_INVALID)
@@ -8939,14 +9034,77 @@ index 154878e4352bb7c470a1b6f51beda70db170052c..cc138366e1368974489ad50b05b07527
                  INTOP_CASE(INTOP_DEF)
                  INTOP_CASE(INTOP_MOV_SRC_OFF)
                      EEPOLICY_HANDLE_FATAL_ERROR_WITH_MESSAGE(COR_E_EXECUTIONENGINE, W("Unimplemented or invalid interpreter opcode\n"));
-@@ -4869,6 +5014,7 @@ do                                                                      \
+@@ -4833,8 +4985,12 @@ do                                                                      \
+     }
+     catch (const ResumeAfterCatchException& ex)
+     {
+-        GCX_COOP_NO_DTOR();
+         ex.GetResumeContext(&resumeSP, &resumeIP);
++    }
++
++RESUME_AFTER_CATCH:
++    {
++        GCX_COOP_NO_DTOR();
+         _ASSERTE(resumeSP != 0 && resumeIP != 0);
+ 
+         InterpMethodContextFrame* pResumeFrame = (InterpMethodContextFrame*)resumeSP;
+@@ -4869,18 +5025,50 @@ do                                                                      \
          pThreadContext->pStackPointer = pFrame->pStack + pMethod->allocaSize;
  
          pInterpreterFrame->SetIsFaulting(false);
 +        pInterpreterFrame->SetIsPreparingCall(false);
++
++        // A tail call that threw before it was dispatched (e.g. on a null 'this') leaves the flag set, and the
++        // handlers that jump to the shared call path rely on it being clear.
++        frameNeedsTailcallUpdate = false;
++
++        // If the thread is being aborted, the abort has to be raised again now that the catch handler is done, like
++        // EECodeManager::ResumeAfterCatch does for compiled code.
++
++        // Record the resume IP in the pFrame so that the exception handling unwinds from there
++        pFrame->ip = ip;
++
++        // COMPlusCheckForAbort expects Thread::m_OSContext to describe the place where the execution resumes. It
++        // uses that context to find out whether the thread can be aborted there.
++        pInterpreterFrame->SetContextToInterpMethodContextFrame(GetThread()->m_OSContext);
  
-         void* abortAddress = COMPlusCheckForAbort(resumeIP);
-         if (abortAddress != NULL)
+-        void* abortAddress = COMPlusCheckForAbort(resumeIP);
+-        if (abortAddress != NULL)
++        if (COMPlusCheckForAbort(resumeIP) == NULL)
+         {
+-            // Record the resume IP in the pFrame so that the exception handling unwinds from there
+-            pFrame->ip = ip;
+-            DispatchManagedException(kThreadAbortException);
++            goto MAIN_LOOP;
+         }
++    }
+ 
+-        goto MAIN_LOOP;
++    // Raise the abort again at the resume IP. It has a try block of its own: when a frame of this InterpExecMethod
++    // catches the abort, the ResumeAfterCatchException that resumes that frame is caught here.
++    try
++    {
++        INSTALL_MANAGED_EXCEPTION_DISPATCHER;
++        INSTALL_UNWIND_AND_CONTINUE_HANDLER;
++        // Look up the handlers at the resume IP itself, as INTOP_THROW does, rather than at the instruction before
++        // it, as for a return address. After a catch, the resume IP is the catch leave island, which is covered by the
++        // try regions that enclose the catch's try region and not by the catch's own try region.
++        pInterpreterFrame->SetIsFaulting(true);
++        DispatchManagedException(kThreadAbortException);
++        UNINSTALL_UNWIND_AND_CONTINUE_HANDLER;
++        UNINSTALL_MANAGED_EXCEPTION_DISPATCHER;
++    }
++    catch (const ResumeAfterCatchException& ex)
++    {
++        ex.GetResumeContext(&resumeSP, &resumeIP);
++        goto RESUME_AFTER_CATCH;
+     }
+ 
++    UNREACHABLE();
++
+ EXIT_FRAME:
+ 
+     // Exit the current frame, MAKE CERTAIN not to trigger any GC between here and the return, since the interpreter
 diff --git a/src/coreclr/vm/interpexec.h b/src/coreclr/vm/interpexec.h
 index 7300cda7a14b6da36bab974dbde01a028d901060..1e2441d6c5ba660e13c9dce5e7441f53026e1abb 100644
 --- a/src/coreclr/vm/interpexec.h
@@ -10309,10 +10467,10 @@ index 0000000000000000000000000000000000000000..b2b34b79b5d174b3577a0c949d141ef2
 +                }
 diff --git a/src/coreclr/vm/interptiering.cpp b/src/coreclr/vm/interptiering.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4d17a60ccde721d0c379e5b11bcd90e41e55f0b
+index 0000000000000000000000000000000000000000..a36b0ddd3afd783b1ff6b272fc6ab340474196c9
 --- /dev/null
 +++ b/src/coreclr/vm/interptiering.cpp
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,362 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -10436,6 +10594,9 @@ index 0000000000000000000000000000000000000000..f4d17a60ccde721d0c379e5b11bcd90e
 +        MODE_COOPERATIVE;
 +    }
 +    CONTRACTL_END;
++
++    // The method can get hot between a native call and Marshal.GetLastSystemError
++    PreserveLastErrorHolder preserveLastError;
 +
 +    pMethod->tierCounter = INT32_MAX;
 +    if (InterlockedExchange((LONG*)&pMethod->isTierCountReported, 1) != 0)
@@ -10643,7 +10804,13 @@ index 0000000000000000000000000000000000000000..f4d17a60ccde721d0c379e5b11bcd90e
 +
 +void InterpreterTieringManager::Optimize(MethodDesc* pMD)
 +{
-+    STANDARD_VM_CONTRACT;
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_TRIGGERS;
++        MODE_PREEMPTIVE;
++    }
++    CONTRACTL_END;
 +
 +#ifdef DEBUGGING_SUPPORTED
 +    if (CORDebuggerAttached())
@@ -11329,6 +11496,108 @@ index 5b1e224c4fa6a732e33269afe44db9f9a8d7a282..d7302e0d2594944c8c3360d96a399d5c
      <TestEnvironment Include="no_tiered_compilation" TieredCompilation="0" />
      <TestEnvironment Include="forcerelocs" ForceRelocs="1" />
      <TestEnvironment Include="jitstress1" JitStress="1" />
+diff --git a/src/tests/JIT/Directed/tailcall/tailcall.il b/src/tests/JIT/Directed/tailcall/tailcall.il
+index c65aa97ccb35b10c4d847fc940d7bdd87037111f..23655413000df880ad340089619806eefa0ade4c 100644
+--- a/src/tests/JIT/Directed/tailcall/tailcall.il
++++ b/src/tests/JIT/Directed/tailcall/tailcall.il
+@@ -37,12 +37,26 @@
+ 
+ }
+ 
++.class private auto ansi beforefieldinit NotInlinedCtor
++       extends [mscorlib]System.Object
++{
++  .method public hidebysig specialname rtspecialname
++          instance void  .ctor() cil managed noinlining
++  {
++    .maxstack  8
++    ldarg.0
++    call       instance void [mscorlib]System.Object::.ctor()
++    ret
++  }
++}
++
+ .class public auto ansi beforefieldinit Class1
+        extends [mscorlib]System.Object
+        implements IFace1
+ {
+   .field private static int32 MaxDepth
+   .field private static int32 Expected
++  .field private static int32 ReachedAfterNewObj
+   .field private int32 'value'
+   .method public hidebysig instance int32
+           Recurse1(int32 depth) cil managed
+@@ -252,6 +266,41 @@
+     IL_0079:  ret
+   }
+ 
++  .method private hidebysig static int32 TailCallOnNull(class Class1 c) cil managed noinlining
++  {
++    .maxstack  2
++    ldarg.0
++    ldc.i4.0
++    tail. callvirt   instance int32 Class1::Recurse3(int32)
++    ret
++  }
++
++  // The tail call above throws before it replaces the frame. Execution that resumes after the
++  // catch must not treat the next call (here the constructor call of newobj) as a tail call.
++  .method private hidebysig static int32 NewObjAfterCaughtTailCall() cil managed noinlining
++  {
++    .maxstack  2
++    .try
++    {
++      ldnull
++      call       int32 Class1::TailCallOnNull(class Class1)
++      pop
++      leave.s    AFTER_CATCH
++    }
++    catch [mscorlib]System.NullReferenceException
++    {
++      pop
++      leave.s    AFTER_CATCH
++    }
++  AFTER_CATCH:
++    newobj     instance void NotInlinedCtor::.ctor()
++    pop
++    ldc.i4.1
++    stsfld     int32 Class1::ReachedAfterNewObj
++    ldc.i4.s   100
++    ret
++  }
++
+   .method public hidebysig static int32  Main() cil managed
+   {
+     .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = (
+@@ -304,10 +353,24 @@
+     IL_006c:  ldc.i4.0
+     IL_006d:  ret
+ 
+-    IL_006e:  ldstr      "Test SUCCESS"
+-    IL_0073:  call       void [System.Console]System.Console::WriteLine(string)
+-    IL_0078:  ldc.i4.s   100
+-    IL_007a:  ret
++    IL_006e:  call       int32 Class1::NewObjAfterCaughtTailCall()
++              ldc.i4.s   100
++              bne.un.s   RESUME_FAILED
++              ldsfld     int32 Class1::ReachedAfterNewObj
++              brfalse.s  RESUME_FAILED
++
++              ldstr      "Test SUCCESS"
++              call       void [System.Console]System.Console::WriteLine(string)
++              ldc.i4.s   100
++              ret
++
++    RESUME_FAILED:
++              ldstr      "A call after a caught exception from a tail call was performed as a tail call"
++              call       void [System.Console]System.Console::WriteLine(string)
++              ldstr      "Test Failed"
++              call       void [System.Console]System.Console::WriteLine(string)
++              ldc.i4.0
++              ret
+   }
+ 
+   .method private hidebysig specialname rtspecialname static
 diff --git a/src/tests/JIT/interpreter/ExceptionsFromCalls/ExceptionsFromCalls.il b/src/tests/JIT/interpreter/ExceptionsFromCalls/ExceptionsFromCalls.il
 new file mode 100644
 index 0000000000000000000000000000000000000000..987ad061559b446ee1fed3b229fe1af88373b6ee
@@ -11577,10 +11846,10 @@ index 0000000000000000000000000000000000000000..689426948a6df25c09b6ebc094c499d1
 +</Project>
 diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer.cs b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae50a121a5482d94e5a8617c5f0670a6aa378ab2
+index 0000000000000000000000000000000000000000..b955e2e46bfec82748c04a9c83f1e3658f7d3c8d
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer.cs
-@@ -0,0 +1,1159 @@
+@@ -0,0 +1,1256 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -11594,6 +11863,15 @@ index 0000000000000000000000000000000000000000..ae50a121a5482d94e5a8617c5f0670a6
 +using System.Runtime.InteropServices;
 +using System.Threading;
 +using Xunit;
++
++internal static class Native
++{
++    [DllImport("kernel32", EntryPoint = "Sleep")]
++    public static extern void SleepWindows(uint milliseconds);
++
++    [DllImport("libc", EntryPoint = "usleep")]
++    public static extern int SleepUnix(uint microseconds);
++}
 +
 +// Runs with DOTNET_InterpTieredCompilation, see the project files. The methods are compiled by the interpreter's
 +// compiler first and by the optimizing compiler as soon as they are called or have looped often enough.
@@ -12090,6 +12368,94 @@ index 0000000000000000000000000000000000000000..ae50a121a5482d94e5a8617c5f0670a6
 +            Assert.Equal(90, LocalClosures(10));
 +            Assert.Equal(2 * i + 3, EscapingClosure(i));
 +        }
++    }
++
++    // ------------------------------------------------------------------------------------------------------------
++    // Native methods without marshalling. A GC does not have to wait for them, whether the bytecode of the caller is
++    // optimized or not, and also if they are called through a pointer. Their stubs are compiled, not interpreted.
++
++    [MethodImpl(NoInlining)]
++    private static void SleepNative(uint milliseconds)
++    {
++        if (OperatingSystem.IsWindows())
++        {
++            Native.SleepWindows(milliseconds);
++        }
++        else
++        {
++            Native.SleepUnix(milliseconds * 1000);
++        }
++    }
++
++    [MethodImpl(NoInlining | MethodImplOptions.NoOptimization)]
++    private static void SleepNativeNotOptimized(uint milliseconds)
++    {
++        if (OperatingSystem.IsWindows())
++        {
++            Native.SleepWindows(milliseconds);
++        }
++        else
++        {
++            Native.SleepUnix(milliseconds * 1000);
++        }
++    }
++
++    [MethodImpl(NoInlining)]
++    private static void SleepNativePointer(uint milliseconds)
++    {
++        if (OperatingSystem.IsWindows())
++        {
++            delegate*<uint, void> sleep = &Native.SleepWindows;
++            sleep(milliseconds);
++        }
++        else
++        {
++            delegate*<uint, int> sleep = &Native.SleepUnix;
++            sleep(milliseconds * 1000);
++        }
++    }
++
++    [Theory]
++    [InlineData(false)]
++    [InlineData(true)]
++    public static void NativeMethods(bool usePointer)
++    {
++        for (int i = 0; i < WarmUp; i++)
++        {
++            SleepNative(0);
++            SleepNativePointer(0);
++        }
++        Thread.Sleep(200); // the methods are being optimized
++
++        bool finishedBeforeNative = false;
++        for (int i = 0; (i < 10) && !finishedBeforeNative; i++) // the thread may be late on a busy machine
++        {
++            int state = 0;
++            Thread thread = new Thread(() =>
++            {
++                SleepNativeNotOptimized(0);
++                Volatile.Write(ref state, 1);
++                if (usePointer)
++                {
++                    SleepNativePointer(500);
++                }
++                else
++                {
++                    SleepNative(500);
++                }
++                Volatile.Write(ref state, 2);
++            });
++            thread.Start();
++            while (Volatile.Read(ref state) == 0)
++            {
++                Thread.Sleep(1);
++            }
++            Thread.Sleep(50);
++            GC.Collect();
++            finishedBeforeNative = Volatile.Read(ref state) == 1;
++            thread.Join();
++        }
++        Assert.True(finishedBeforeNative, "A GC had to wait for a native method");
 +    }
 +
 +    // ------------------------------------------------------------------------------------------------------------
@@ -13410,5 +13776,321 @@ index 0000000000000000000000000000000000000000..051353f1a6831ccc974e5c2c2f0991b3
 +  <ItemGroup>
 +    <Compile Include="StoreInt32ToNativeInt.il" />
 +    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="StoreInt32ToNativeInt:*" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/Regressions/coreclr/GitHub_135463/test135463.cs b/src/tests/Regressions/coreclr/GitHub_135463/test135463.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..23e17a1b0bfcaf7c349e9d7bfb6acaa1116a6728
+--- /dev/null
++++ b/src/tests/Regressions/coreclr/GitHub_135463/test135463.cs
+@@ -0,0 +1,293 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Threading;
++using System.Threading.Tasks;
++using TestLibrary;
++using Xunit;
++
++// ControlledExecution.Run is the API that aborts a thread
++#pragma warning disable SYSLIB0046
++
++public class Runtime_135463
++{
++    private static volatile bool s_readyForCancellation;
++    private static volatile int s_counter;
++    private static string s_trace;
++    // Set by a call-free store right after a catch while an abort is pending. A call there (like the string
++    // concatenation of s_trace) would carry its own safepoint, where the pending abort can be raised even if
++    // nothing raised it again at the end of the catch.
++    private static volatile bool s_reachedAfterCatch;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void RunInfiniteLoop()
++    {
++        while (true)
++        {
++            if ((++s_counter & 0xfffff) == 0)
++            {
++                Thread.Sleep(0);
++            }
++        }
++    }
++
++    private static void WaitUntilAbortIsRequested()
++    {
++        while ((Thread.CurrentThread.ThreadState & ThreadState.AbortRequested) == 0)
++        {
++            Thread.Sleep(10);
++        }
++    }
++
++    // The abort is thrown again at the end of the catch block that swallowed it
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchAbort()
++    {
++        try
++        {
++            s_readyForCancellation = true;
++            RunInfiniteLoop();
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "catch ";
++        }
++
++        s_reachedAfterCatch = true;
++    }
++
++    // The caller catches the abort that was thrown again at the end of the catch block in its callee
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchAbortInCaller()
++    {
++        try
++        {
++            CatchAbort();
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "caller catch ";
++        }
++
++        s_reachedAfterCatch = true;
++    }
++
++    // A thread is not aborted while it runs a finally block, so the abort stays pending at the end of a catch block
++    // that is inside of one
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchInsideOfFinally()
++    {
++        try
++        {
++            try
++            {
++                throw new InvalidOperationException();
++            }
++            finally
++            {
++                s_readyForCancellation = true;
++                WaitUntilAbortIsRequested();
++
++                try
++                {
++                    throw new ArgumentException();
++                }
++                catch (ArgumentException)
++                {
++                    s_trace += "catch in finally ";
++                }
++
++                s_trace += "end of finally ";
++            }
++        }
++        catch (InvalidOperationException)
++        {
++            s_trace += "outer catch ";
++        }
++
++        s_reachedAfterCatch = true;
++    }
++
++    // The abort is requested while a catch runs inside of another catch handler. The inner catch returns into the
++    // outer catch handler, where the abort stays pending, so it is thrown again at the end of the outer catch.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchInsideOfCatch()
++    {
++        try
++        {
++            throw new InvalidOperationException();
++        }
++        catch (InvalidOperationException)
++        {
++            try
++            {
++                throw new ArgumentException();
++            }
++            catch (ArgumentException)
++            {
++                s_readyForCancellation = true;
++                WaitUntilAbortIsRequested();
++                s_trace += "inner catch ";
++            }
++
++            s_trace += "end of outer catch ";
++        }
++
++        s_reachedAfterCatch = true;
++    }
++
++    // The leave of the inner catch exits the outer catch as well
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void LeaveOutOfNestedCatch()
++    {
++        try
++        {
++            throw new InvalidOperationException();
++        }
++        catch (InvalidOperationException)
++        {
++            try
++            {
++                throw new ArgumentException();
++            }
++            catch (ArgumentException)
++            {
++                s_readyForCancellation = true;
++                WaitUntilAbortIsRequested();
++                s_trace += "inner catch ";
++                goto Done;
++            }
++        }
++
++    Done:
++        s_reachedAfterCatch = true;
++    }
++
++    // The leave of the inner catch exits the enclosing try as well, so the abort thrown again at the end of the
++    // inner catch is caught by the enclosing catch
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void LeaveOutOfEnclosingTry()
++    {
++        try
++        {
++            try
++            {
++                s_readyForCancellation = true;
++                RunInfiniteLoop();
++            }
++            catch (ThreadAbortException)
++            {
++                s_trace += "inner catch ";
++                goto Done;
++            }
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "outer catch ";
++        }
++
++    Done:
++        s_reachedAfterCatch = true;
++    }
++
++    // The inner catch returns to the head of the loop, which is the start of both the inner try and the enclosing
++    // try. The abort thrown again at the end of the inner catch is caught by the enclosing catch, not by the inner
++    // catch of the next iteration.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchInLoop()
++    {
++        int count = 0;
++        try
++        {
++            while (true)
++            {
++                try
++                {
++                    s_readyForCancellation = true;
++                    RunInfiniteLoop();
++                }
++                catch (ThreadAbortException)
++                {
++                    s_trace += "catch ";
++                    if (++count == 3)
++                    {
++                        break;
++                    }
++                }
++            }
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "outer catch ";
++        }
++
++        s_reachedAfterCatch = true;
++    }
++
++    private static void CancelWhenReady(CancellationTokenSource cts)
++    {
++        while (!s_readyForCancellation)
++        {
++            Thread.Sleep(10);
++        }
++
++        cts.Cancel();
++    }
++
++    // Runs the action, aborts it once it is ready and checks which of its blocks ran
++    private static void RunAndAbort(string name, Action action, string expectedTrace)
++    {
++        Console.WriteLine(name);
++        s_trace = "";
++        s_readyForCancellation = false;
++        s_reachedAfterCatch = false;
++
++        var cts = new CancellationTokenSource();
++        Task.Run(() => CancelWhenReady(cts));
++
++        Exception exception = null;
++        try
++        {
++            ControlledExecution.Run(action, cts.Token);
++        }
++        catch (Exception e)
++        {
++            exception = e;
++        }
++
++        Assert.IsType<OperationCanceledException>(exception);
++        Assert.Equal(expectedTrace, s_trace);
++        Assert.False(s_reachedAfterCatch);
++    }
++
++    // ControlledExecution is supported on CoreCLR only
++    [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsCoreCLR), nameof(PlatformDetection.IsMultithreadingSupported))]
++    public static void TestEntryPoint()
++    {
++        RunAndAbort(nameof(CatchAbort), CatchAbort, "catch ");
++        RunAndAbort(nameof(CatchAbortInCaller), CatchAbortInCaller, "catch caller catch ");
++        RunAndAbort(nameof(CatchInsideOfFinally), CatchInsideOfFinally, "catch in finally end of finally outer catch ");
++        RunAndAbort(nameof(CatchInsideOfCatch), CatchInsideOfCatch, "inner catch end of outer catch ");
++        RunAndAbort(nameof(LeaveOutOfNestedCatch), LeaveOutOfNestedCatch, "inner catch ");
++    }
++
++    // A positive InterpMode, or a runtime without a JIT, runs these methods in the interpreter.
++    // DOTNET_Interpreter alone does not: RunInterpreter without InterpMode selects only the merged
++    // runner's assembly, and this one stays jitted.
++    public static bool IsJitted =>
++        RuntimeFeature.IsDynamicCodeCompiled &&
++        !(int.TryParse(Environment.GetEnvironmentVariable("DOTNET_InterpMode") ??
++                           Environment.GetEnvironmentVariable("COMPlus_InterpMode"), out int mode) && mode > 0);
++
++    // Jitted code runs these two only with the fix for https://github.com/dotnet/runtime/issues/135637
++    [ActiveIssue("https://github.com/dotnet/runtime/issues/135637", typeof(Runtime_135463), nameof(IsJitted))]
++    [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsCoreCLR), nameof(PlatformDetection.IsMultithreadingSupported))]
++    public static void TestEnclosingTry()
++    {
++        RunAndAbort(nameof(LeaveOutOfEnclosingTry), LeaveOutOfEnclosingTry, "inner catch outer catch ");
++        RunAndAbort(nameof(CatchInLoop), CatchInLoop, "catch outer catch ");
++    }
++}
+diff --git a/src/tests/Regressions/coreclr/GitHub_135463/test135463.csproj b/src/tests/Regressions/coreclr/GitHub_135463/test135463.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0efe27f10c395ab49f603ba2e220ccbe59da87f
+--- /dev/null
++++ b/src/tests/Regressions/coreclr/GitHub_135463/test135463.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <CLRTestPriority>1</CLRTestPriority>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="test135463.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
 +  </ItemGroup>
 +</Project>

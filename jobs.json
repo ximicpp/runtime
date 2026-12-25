@@ -1,4 +1,4 @@
 [
-  {"task": "lookahead-why", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "lookahead-why", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-jit", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-jit-checked", "arch": "x64", "os": "windows-2022"}
 ]
