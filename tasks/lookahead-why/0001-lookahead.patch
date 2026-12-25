@@ -1,0 +1,2038 @@
+diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
+index 0b34bdeaa91..40dd6da5ba6 100644
+--- a/src/coreclr/inc/clrconfigvalues.h
++++ b/src/coreclr/inc/clrconfigvalues.h
+@@ -334,6 +334,14 @@ RETAIL_CONFIG_DWORD_INFO(UNSUPPORTED_TrackDynamicMethodDebugInfo, W("TrackDynami
+ RETAIL_CONFIG_STRING_INFO(INTERNAL_MultiCoreJitProfile, W("MultiCoreJitProfile"), "If set, use the file to store/control multi-core JIT.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_MultiCoreJitProfileWriteDelay, W("MultiCoreJitProfileWriteDelay"), 12, "Set the delay after which the multi-core JIT profile will be written to disk.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_MultiCoreJitMinNumCpus, W("MultiCoreJitMinNumCpus"), 2, "Minimum number of cpus that must be present to allow MultiCoreJit usage.")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJit, W("LookaheadJit"), 0, "Number of background threads that compile the callees of methods that are compiled for their first call.")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJitReverse, W("LookaheadJitReverse"), 1, "LookaheadJit starts with the last callee of a method.")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJitLimit, W("LookaheadJitLimit"), 0, "LookaheadJit pauses while more methods than this are compiled but not used. 0: no limit")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJitLog, W("LookaheadJitLog"), 0, "LookaheadJit prints counts at exit.")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJitWait, W("LookaheadJitWait"), 200, "Microseconds that a thread waits for a method that LookaheadJit compiles now.")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJitSpin, W("LookaheadJitSpin"), 0, "Microseconds that the threads of LookaheadJit spin before they sleep.")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJitR2R, W("LookaheadJitR2R"), 0, "LookaheadJit also follows the calls of methods in modules with precompiled code.")
++RETAIL_CONFIG_DWORD_INFO(EXTERNAL_LookaheadJitDepth, W("LookaheadJitDepth"), 2, "Number of levels of callees that LookaheadJit compiles.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_MultiCoreJitNoProfileGather, W("MultiCoreJitNoProfileGather"), 0, "Set to 1 to disable profile gathering (but leave possibly enabled profile usage).")
+ 
+ #endif
+diff --git a/src/coreclr/vm/appdomain.cpp b/src/coreclr/vm/appdomain.cpp
+index fcf88ce724a..68183455223 100644
+--- a/src/coreclr/vm/appdomain.cpp
++++ b/src/coreclr/vm/appdomain.cpp
+@@ -3582,6 +3582,10 @@ AppDomain::RaiseAssemblyResolveEvent(
+     }
+     CONTRACTL_END;
+ 
++#ifdef FEATURE_MULTICOREJIT
++    MulticoreJitManager::ThrowIfPreparingInBackground();
++#endif
++
+     StackSString ssName;
+     pSpec->GetDisplayName(0, ssName);
+ 
+@@ -3932,6 +3936,10 @@ HRESULT RuntimeInvokeHostAssemblyResolver(INT_PTR pAssemblyLoadContextToBindWith
+     }
+     CONTRACTL_END;
+ 
++#ifdef FEATURE_MULTICOREJIT
++    MulticoreJitManager::ThrowIfPreparingInBackground();
++#endif
++
+     HRESULT hr = E_FAIL;
+ 
+     // Switch to COOP mode since we are going to work with managed references
+diff --git a/src/coreclr/vm/assembly.cpp b/src/coreclr/vm/assembly.cpp
+index c78bd073f67..b946636a207 100644
+--- a/src/coreclr/vm/assembly.cpp
++++ b/src/coreclr/vm/assembly.cpp
+@@ -1897,6 +1897,13 @@ void Assembly::EnsureLoadLevel(FileLoadLevel targetLevel)
+     TRIGGERSGC ();
+     if (IsLoading())
+     {
++#ifdef FEATURE_MULTICOREJIT
++        if (targetLevel >= FILE_ACTIVE && MulticoreJitManager::IsPreparingInBackground() && HasModuleInitializer())
++        {
++            MulticoreJitManager::ThrowIfPreparingInBackground();
++        }
++#endif // FEATURE_MULTICOREJIT
++
+         AppDomain::GetCurrentDomain()->LoadAssembly(this, targetLevel);
+ 
+         // Enforce the loading requirement.  Note that we may have a deadlock in which case we
+@@ -1915,6 +1922,15 @@ void Assembly::EnsureLoadLevel(FileLoadLevel targetLevel)
+ }
+ 
+ #include <optdefault.h>
++
++bool Assembly::HasModuleInitializer()
++{
++    STANDARD_VM_CONTRACT;
++
++    MethodTable * pGlobalMT = GetModule()->GetGlobalMethodTable();
++    return pGlobalMT != NULL && pGlobalMT->HasClassConstructor();
++}
++
+ CHECK Assembly::CheckLoadLevel(FileLoadLevel requiredLevel, BOOL deadlockOK)
+ {
+     CONTRACTL
+diff --git a/src/coreclr/vm/assembly.hpp b/src/coreclr/vm/assembly.hpp
+index e607254138e..d5ba8923c31 100644
+--- a/src/coreclr/vm/assembly.hpp
++++ b/src/coreclr/vm/assembly.hpp
+@@ -99,6 +99,8 @@ public:
+         return EnsureLoadLevel(FILE_ACTIVE);
+     }
+ 
++    bool HasModuleInitializer();
++
+     // CheckActivated is appropriate for asserts that the assembly can be actively used.
+     // Note that this is slightly different from IsActive in that it deals with reentrancy cases properly.
+     CHECK CheckActivated();
+diff --git a/src/coreclr/vm/ceeload.cpp b/src/coreclr/vm/ceeload.cpp
+index f55cc3d5928..628883c4ba3 100644
+--- a/src/coreclr/vm/ceeload.cpp
++++ b/src/coreclr/vm/ceeload.cpp
+@@ -2443,6 +2443,10 @@ Assembly * Module::LoadAssemblyImpl(mdAssemblyRef kAssemblyRef)
+         return pAssembly;
+     }
+ 
++#ifdef FEATURE_MULTICOREJIT
++    MulticoreJitManager::CheckAssemblyRefInBackground(this, kAssemblyRef);
++#endif
++
+     {
+         PEAssemblyHolder pPEAssembly{ GetPEAssembly()->LoadAssembly(kAssemblyRef) };
+         AssemblySpec spec;
+diff --git a/src/coreclr/vm/ceemain.cpp b/src/coreclr/vm/ceemain.cpp
+index 5715dfb4303..b638198b1ca 100644
+--- a/src/coreclr/vm/ceemain.cpp
++++ b/src/coreclr/vm/ceemain.cpp
+@@ -718,6 +718,10 @@ void EEStartupHelper()
+         CodeVersionManager::StaticInitialize();
+ #endif // FEATURE_CODE_VERSIONING
+ 
++#ifdef FEATURE_MULTICOREJIT
++        LookaheadJit::Init();
++#endif
++
+ #ifdef FEATURE_TIERED_COMPILATION
+         TieredCompilationManager::StaticInitialize();
+         CallCountingStub::StaticInitialize();
+@@ -1283,6 +1287,10 @@ void STDMETHODCALLTYPE EEShutDownHelper(BOOL fIsDllUnloading)
+     EX_END_CATCH
+ #endif
+ 
++#ifdef FEATURE_MULTICOREJIT
++    LookaheadJit::Log();
++#endif
++
+     if (!fIsDllUnloading)
+     {
+         ETW::EnumerationLog::ProcessShutdown();
+diff --git a/src/coreclr/vm/jitinterface.cpp b/src/coreclr/vm/jitinterface.cpp
+index 5303a6fcfd6..071cc7779dc 100644
+--- a/src/coreclr/vm/jitinterface.cpp
++++ b/src/coreclr/vm/jitinterface.cpp
+@@ -2876,6 +2876,15 @@ void CEEInfo::EnsureActive(TypeHandle th, MethodDesc * pMD)
+ {
+     STANDARD_VM_CONTRACT;
+ 
++#ifdef FEATURE_MULTICOREJIT
++    if (m_pPrepareCodeConfig != NULL && m_pPrepareCodeConfig->IsForMulticoreJit())
++    {
++        // Module initializers don't run on the background thread of multi-core JIT, see MulticoreJitActivation
++        static_cast<MulticoreJitPrepareCodeConfig *>(m_pPrepareCodeConfig)->AddActivations(th, pMD);
++        return;
++    }
++#endif // FEATURE_MULTICOREJIT
++
+     if (pMD != NULL && pMD->HasMethodInstantiation())
+         pMD->EnsureActive();
+     if (!th.IsTypeDesc())
+@@ -9076,6 +9085,13 @@ void CEEInfo::getFunctionEntryPoint(CORINFO_METHOD_HANDLE  ftnHnd,
+     // Resolve methodImpl.
+     ftn = ftn->GetMethodTable()->MapMethodDeclToMethodImpl(ftn);
+ 
++#ifdef FEATURE_MULTICOREJIT
++    if (LookaheadJit::IsEnabled() && m_pPrepareCodeConfig != NULL)
++    {
++        LookaheadJit::AddCallee(ftn, m_pPrepareCodeConfig);
++    }
++#endif
++
+     if (ftn->IsFCall())
+     {
+         // FCalls can be called directly
+@@ -9132,6 +9148,13 @@ void CEEInfo::getFunctionFixedEntryPoint(CORINFO_METHOD_HANDLE   ftn,
+ 
+     MethodDesc * pMD = GetMethod(ftn);
+ 
++#ifdef FEATURE_MULTICOREJIT
++    if (LookaheadJit::IsEnabled() && m_pPrepareCodeConfig != NULL)
++    {
++        LookaheadJit::AddCallee(pMD, m_pPrepareCodeConfig);
++    }
++#endif
++
+     if (isUnsafeFunctionPointer)
+     {
+         pMD->PrepareForUseAsAFunctionPointer();
+diff --git a/src/coreclr/vm/method.hpp b/src/coreclr/vm/method.hpp
+index 3e45035bf7f..96bc69f2274 100644
+--- a/src/coreclr/vm/method.hpp
++++ b/src/coreclr/vm/method.hpp
+@@ -2707,9 +2707,22 @@ class MulticoreJitPrepareCodeConfig : public PrepareCodeConfig
+ {
+ private:
+     bool m_wasTier0;
++    MulticoreJitActivation* m_pActivations;
++
++    void AddActivation(MethodTable* pMT);
+ 
+ public:
+     MulticoreJitPrepareCodeConfig(MethodDesc* pMethod);
++    ~MulticoreJitPrepareCodeConfig();
++
++    // Used instead of activating the assemblies of the types
++    void AddActivations(TypeHandle th, MethodDesc* pMD);
++
++    MulticoreJitActivation* GetActivations() const
++    {
++        LIMITED_METHOD_CONTRACT;
++        return m_pActivations;
++    }
+ 
+     bool WasTier0() const
+     {
+diff --git a/src/coreclr/vm/methodtable.cpp b/src/coreclr/vm/methodtable.cpp
+index 6b1641f1127..30758648f76 100644
+--- a/src/coreclr/vm/methodtable.cpp
++++ b/src/coreclr/vm/methodtable.cpp
+@@ -7641,6 +7641,54 @@ VOID MethodTable::EnsureInstanceActive()
+ 
+     MethodTable_EnsureInstanceActiveHelper(this, NULL);
+ }
++
++static bool TryEnsureInstanceActiveHelper(MethodTable *pMT, EnsureInstanceActiveRecursionDetector* recursionDetectorInput)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (pMT->GetAuxiliaryData()->IsEnsuredInstanceActive() ||
++        (recursionDetectorInput != NULL && recursionDetectorInput->IsMethodTableBeingEnsured(pMT)))
++    {
++        return true;
++    }
++
++    EnsureInstanceActiveRecursionDetector recursionDetector(pMT, recursionDetectorInput);
++
++    Assembly * pAssembly = pMT->GetModule()->GetAssembly();
++    if (!pAssembly->IsActive())
++    {
++        if (pAssembly->HasModuleInitializer())
++        {
++            return false;
++        }
++
++        pAssembly->EnsureActive();
++    }
++
++    MethodTable * pParentMT = pMT->GetParentMethodTable();
++    if (pParentMT != NULL && !TryEnsureInstanceActiveHelper(pParentMT, &recursionDetector))
++    {
++        return false;
++    }
++
++    Instantiation inst = pMT->GetInstantiation();
++    for (DWORD i = 0; i < inst.GetNumArgs(); i++)
++    {
++        if (!inst[i].IsTypeDesc() && !TryEnsureInstanceActiveHelper(inst[i].AsMethodTable(), &recursionDetector))
++        {
++            return false;
++        }
++    }
++
++    return true;
++}
++
++bool MethodTable::TryEnsureInstanceActive()
++{
++    STANDARD_VM_CONTRACT;
++
++    return TryEnsureInstanceActiveHelper(this, NULL);
++}
+ #endif //!DACCESS_COMPILE
+ 
+ //==========================================================================================
+diff --git a/src/coreclr/vm/methodtable.h b/src/coreclr/vm/methodtable.h
+index 7f0e312ee16..9eea7ce2360 100644
+--- a/src/coreclr/vm/methodtable.h
++++ b/src/coreclr/vm/methodtable.h
+@@ -1164,6 +1164,10 @@ public:
+ #ifndef DACCESS_COMPILE
+     VOID EnsureActive();
+     VOID EnsureInstanceActive();
++
++    // Does the same, but never runs a module initializer and never waits for a thread that runs one. Returns false if
++    // EnsureInstanceActive still has to be called.
++    bool TryEnsureInstanceActive();
+ #endif
+ 
+     CHECK CheckActivated();
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 28230397ed9..c8e391567c0 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -310,6 +310,7 @@ bool RecorderModuleInfo::SetModule(Module * pMod)
+     STANDARD_VM_CONTRACT;
+ 
+     pModule   = pMod;
++    flags     = MulticoreJitManager::IsInMemoryModule(pMod) ? MODULE_FLAG_IN_MEMORY : 0;
+ 
+     LPCUTF8 pModuleName = pMod->GetSimpleName();
+     unsigned lenModuleName = (unsigned) strlen(pModuleName);
+@@ -866,7 +867,7 @@ void MulticoreJitRecorder::PreRecordFirstMethod()
+             ULARGE_INTEGER msDelay;
+ 
+             // SetThreadpoolTimer needs delay to be given in 100 ns unit, negative
+-            msDelay.QuadPart = (ULONGLONG) -(profileWriteTimeout * 10 * 1000 * 1000);
++            msDelay.QuadPart = (ULONGLONG) -((LONGLONG)profileWriteTimeout * 10 * 1000 * 1000);
+             FILETIME ftDueTime;
+             ftDueTime.dwLowDateTime = msDelay.u.LowPart;
+             ftDueTime.dwHighDateTime = msDelay.u.HighPart;
+@@ -1423,6 +1424,17 @@ MulticoreJitCodeInfo MulticoreJitManager::RequestMethodCode(MethodDesc * pMethod
+         return requestedCodeInfo;
+     }
+ 
++    if (LookaheadJit::IsEnabled())
++    {
++        LookaheadJit::WaitForCompile(pMethod);
++        MulticoreJitCodeInfo codeInfo = m_MulticoreJitCodeStorage.QueryAndRemoveMethodCode(pMethod);
++        if (!codeInfo.IsNull())
++        {
++            LookaheadJit::MethodCalled(pMethod);
++        }
++        return codeInfo;
++    }
++
+     return MulticoreJitCodeInfo();
+ }
+ 
+diff --git a/src/coreclr/vm/multicorejit.h b/src/coreclr/vm/multicorejit.h
+index 5c9bc1d1a6e..4461ed8a970 100644
+--- a/src/coreclr/vm/multicorejit.h
++++ b/src/coreclr/vm/multicorejit.h
+@@ -78,6 +78,18 @@ struct MulticoreJitPlayerStat
+ class MulticoreJitPrepareCodeConfig;
+ #endif
+ 
++// The background thread does not run module initializers. It would run them too early and on a thread that the application
++// does not expect. It would also have to wait for a thread that runs one. The types whose assemblies are not active yet are
++// kept with the code instead, and the thread that uses the code activates them, as if it had compiled the method.
++struct MulticoreJitActivation
++{
++    MethodTable * m_pMT;
++    MulticoreJitActivation * m_pNext;
++
++    static void Delete(MulticoreJitActivation * pActivations);
++    static void EnsureActiveAndDelete(MulticoreJitActivation * pActivations);
++};
++
+ class MulticoreJitCodeInfo
+ {
+ private:
+@@ -90,9 +102,10 @@ private:
+     };
+ 
+     TADDR m_entryPointAndTierInfo;
++    MulticoreJitActivation * m_pActivations;
+ 
+ public:
+-    MulticoreJitCodeInfo() : m_entryPointAndTierInfo{}
++    MulticoreJitCodeInfo() : m_entryPointAndTierInfo{}, m_pActivations(NULL)
+     {
+         LIMITED_METHOD_CONTRACT;
+     }
+@@ -133,6 +146,13 @@ public:
+ 
+         return (m_entryPointAndTierInfo & (TADDR)TierInfo::JitSwitchedToOptimized) != 0;
+     }
++
++    // What a thread has to activate before it uses the code
++    MulticoreJitActivation * GetActivations() const
++    {
++        LIMITED_METHOD_CONTRACT;
++        return m_pActivations;
++    }
+ };
+ 
+ 
+@@ -163,7 +183,7 @@ public:
+ 
+ #endif
+ 
+-    void StoreMethodCode(MethodDesc * pMethod, MulticoreJitCodeInfo codeInfo);
++    bool StoreMethodCode(MethodDesc * pMethod, MulticoreJitCodeInfo codeInfo);
+ 
+     bool LookupMethodCode(MethodDesc * pMethod);
+ 
+@@ -196,6 +216,56 @@ public:
+ const LONG SETPROFILEROOTCALLED = 1;
+ 
+ 
++// Lookahead JIT: while a thread compiles a method for its first call, background threads compile the methods that it calls. The code goes
++// to MulticoreJitCodeStorage, so it is used only if the method is called.
++class LookaheadJit
++{
++public:
++    static bool IsEnabled()
++    {
++        LIMITED_METHOD_CONTRACT;
++        return s_threads != 0;
++    }
++
++    static void Init();
++
++    // The JIT asked for the entry point of a method that the caller calls
++    static void AddCallee(MethodDesc * pMD, PrepareCodeConfig * pCallerConfig);
++
++    // The application calls this method for the first time. It takes our code, or compiles the method now.
++    static void MethodCalled(MethodDesc * pMD);
++
++    // Waits a short time when one of our threads compiles this method
++    static void WaitForCompile(MethodDesc * pMD);
++
++    // An application thread did not wait for the code
++    static bool IsCodeTooLate(MethodDesc * pMD);
++
++    static bool IsOwnThread();
++
++    static void Log();
++
++    // For the log: adds the time until the end of the scope to one of the counters
++    enum Timer { AppJit, OwnJit, Wait, Wake, Add, Other, TimerCount };
++    class TimerHolder
++    {
++        Timer   m_timer;
++        int64_t m_start;
++    public:
++        TimerHolder(Timer timer);
++        ~TimerHolder();
++    };
++
++private:
++    static DWORD s_threads;
++    static DWORD s_depth;
++
++    static MethodDesc * GetNext();
++    static void StartThreads();
++    static DWORD WINAPI ThreadProc(void * args);
++    static void CompileMethods();
++};
++
+ // Multicore JIT attachment to AppDomain class
+ class MulticoreJitManager
+ {
+@@ -303,6 +373,13 @@ public:
+ 
+     static FileLoadLevel GetModuleFileLoadLevel(Module * pModule);
+ 
++    static bool IsInMemoryModule(Module * pModule);
++    static void CheckAssemblyRefInBackground(Module * pModule, mdAssemblyRef assemblyRef);
++
++    static bool IsPreparingInBackground();
++
++    static void ThrowIfPreparingInBackground();
++
+     static bool ModuleHasNoCode(Module * pModule);
+ 
+     static DWORD EncodeModuleHelper(void * pModuleContext,
+diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
+index 07a3a22ff7b..dd84a75064b 100644
+--- a/src/coreclr/vm/multicorejitimpl.h
++++ b/src/coreclr/vm/multicorejitimpl.h
+@@ -191,6 +191,9 @@ inline unsigned RoundUp(unsigned val)
+ // First 16 bits are reserved for CorAssemblyFlags.  Use the last bit (bit 31) to allow for expansion of CorAssemblyFlags.
+ const unsigned int VERSIONFLAG_LOADCTX_LOADFROM = 0x40000000;
+ 
++// Flags of a module record
++const unsigned short MODULE_FLAG_IN_MEMORY = 0x1;       // the module was loaded from memory, it can't be loaded by name
++
+ // Module record stored in the profile without the name
+ 
+ class ModuleRecord
+@@ -234,6 +237,13 @@ public:
+         return GetModuleName() + RoundUp(lenModuleName); // after the module name
+     }
+ 
++    bool IsInMemory() const
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        return (flags & MODULE_FLAG_IN_MEMORY) != 0;
++    }
++
+     void SetLoadLevel(FileLoadLevel loadLevel)
+     {
+         LIMITED_METHOD_CONTRACT;
+@@ -293,6 +303,10 @@ private:
+     HRESULT HandleGenericMethodInfoRecord(unsigned moduleIndex, BYTE * signature, unsigned length);
+     void CompileMethodInfoRecord(Module *pModule, MethodDesc *pMethod, bool isGeneric);
+ 
++    template <typename F>
++    void PrepareMethodRecord(F prepare);
++    bool LoadAssemblyRef(Module * pModule, mdAssemblyRef assemblyRef);
++
+     bool CompileMethodDesc(Module * pModule, MethodDesc * pMD);
+     HRESULT PlayProfile();
+ 
+diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
+index 7c7a2cc8447..cb33eb3167a 100644
+--- a/src/coreclr/vm/multicorejitplayer.cpp
++++ b/src/coreclr/vm/multicorejitplayer.cpp
+@@ -65,15 +65,15 @@ MulticoreJitCodeStorage::~MulticoreJitCodeStorage()
+ }
+ 
+ 
+-// Callback from MakeJitWorker to store compiled code, under MethodDesc lock
+-void MulticoreJitCodeStorage::StoreMethodCode(MethodDesc * pMD, MulticoreJitCodeInfo codeInfo)
++// Callback from MakeJitWorker to store compiled code, under MethodDesc lock. Returns false if the code is not stored.
++bool MulticoreJitCodeStorage::StoreMethodCode(MethodDesc * pMD, MulticoreJitCodeInfo codeInfo)
+ {
+     STANDARD_VM_CONTRACT;
+ 
+ #ifdef PROFILING_SUPPORTED
+     if (CORProfilerTrackJITInfo())
+     {
+-        return;
++        return false;
+     }
+ #endif
+ 
+@@ -100,8 +100,11 @@ void MulticoreJitCodeStorage::StoreMethodCode(MethodDesc * pMD, MulticoreJitCode
+             m_nativeCodeMap.Add(pMD, codeInfo);
+ 
+             m_nStored ++;
++            return true;
+         }
+     }
++
++    return false;
+ }
+ 
+ 
+@@ -426,7 +429,7 @@ bool MulticoreJitManager::ModuleHasNoCode(Module * pModule)
+ }
+ 
+ 
+-// We only support default load context, non dynamic module (needed for dependency)
++// We only support modules that are neither dynamic nor collectible (needed for dependency)
+ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+ {
+     CONTRACTL
+@@ -450,12 +453,13 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+         return false;
+     }
+ 
+-    if (!pPEAssembly->GetPEImage()->IsInBundle() && pPEAssembly->GetPath().IsEmpty()) // Ignore in-memory modules
++    // Methods of collectible modules are not supported, see IsMethodSupported. The player keeps pointers to
++    // modules, so it must not use a module that can be unloaded.
++    if (pModule->IsCollectible())
+     {
+         return false;
+     }
+ 
+-
+     if (! fMethodJit)
+     {
+         if (ModuleHasNoCode(pModule))
+@@ -473,6 +477,576 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+ 
+ 
+ 
++// The background thread holds locks of the JIT and of the type loader while it prepares a method. Code of the application, such
++// as AssemblyLoadContext.Load or a module initializer, can wait for a lock of the application, and the owner of that lock can
++// wait for the method or the type. The runtime does not detect such a deadlock. So this code does not run while the thread
++// prepares a method:
++// - If the method needs an assembly that is not loaded yet, the thread gives up, loads the assembly without these locks, and
++//   starts with the method again. See PrepareMethodRecord.
++// - Assemblies with a module initializer are activated by the thread that uses the code. See MulticoreJitActivation.
++// - Anything else leaves the method to the thread that calls it.
++
++static thread_local bool          t_isPreparing        = false;
++static thread_local Module *      t_pAssemblyRefModule = NULL;    // the reference to the assembly that is not loaded yet
++static thread_local mdAssemblyRef t_assemblyRef        = mdAssemblyRefNil;
++
++// static
++bool MulticoreJitManager::IsPreparingInBackground()
++{
++    LIMITED_METHOD_CONTRACT;
++
++    return t_isPreparing;
++}
++
++// static
++void MulticoreJitManager::CheckAssemblyRefInBackground(Module * pModule, mdAssemblyRef assemblyRef)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (t_isPreparing && pModule->GetAssemblyIfLoaded(assemblyRef) == NULL)
++    {
++        t_pAssemblyRefModule = pModule;
++        t_assemblyRef        = assemblyRef;
++        ThrowIfPreparingInBackground();
++    }
++}
++
++// static
++void MulticoreJitManager::ThrowIfPreparingInBackground()
++{
++    STANDARD_VM_CONTRACT;
++
++    if (t_isPreparing)
++    {
++        // This error is transient, so it is not remembered for an assembly
++        ThrowHR(MSEE_E_ASSEMBLYLOADINPROGRESS);
++    }
++}
++
++
++// static
++// Modules loaded from memory have no path. They can be recorded and played back, but the player can't load them by name.
++bool MulticoreJitManager::IsInMemoryModule(Module * pModule)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_ANY;
++    }
++    CONTRACTL_END;
++
++    PEAssembly * pPEAssembly = pModule->GetPEAssembly();
++
++    return !pPEAssembly->IsReflectionEmit() &&
++           !pPEAssembly->GetPEImage()->IsInBundle() &&
++           pPEAssembly->GetPath().IsEmpty();
++}
++
++
++
++///////////////////////////////////////////////////////////////////////////////////
++//
++//               class LookaheadJit
++//
++///////////////////////////////////////////////////////////////////////////////////
++
++// What LookaheadJit knows about a method
++struct LookaheadMethod
++{
++    enum State : BYTE
++    {
++        Queued,  // waits for its compilation, when m_distance is not too large
++        Taken,   // compiled by us
++        Started  // called by the application
++    };
++
++    struct Callee
++    {
++        LookaheadMethod * m_pMethod;
++        Callee *          m_pNext;
++    };
++
++    MethodDesc *      m_pMD;
++    State             m_state;
++    DWORD             m_distance;   // number of calls between this method and one that the application called already
++    LookaheadMethod * m_pNext;      // in the queue for m_distance
++    LookaheadMethod * m_pPrevious;
++    Callee *          m_pCallees;   // in the order in which the JIT saw them, until the application calls this method
++    Callee *          m_pLastCallee;
++};
++
++DWORD LookaheadJit::s_threads = 0;
++DWORD LookaheadJit::s_depth   = 0;
++static LONG s_lookaheadLimit   = 0;     // unused methods that may be stored before only direct callees are compiled, plus a part of the used ones
++static LONG s_lookaheadRatio   = 4;     // the part of the used ones: 1 / ratio
++static LONG s_lookaheadQueued = 0, s_lookaheadCompiled = 0, s_lookaheadFailed = 0, s_lookaheadPaused = 0; // for the log
++
++static CrstStatic                 s_lookaheadLock;
++static CLREventStatic             s_lookaheadEvent;
++static bool                       s_lookaheadStarted = false;
++static DWORD                      s_lookaheadIdle    = 0;
++static const DWORD                MaxLookaheadDistance = 8;
++static LookaheadMethod *          s_pLookaheadQueues[MaxLookaheadDistance + 1];     // for each distance, newest first
++static MapSHashWithRemove<PVOID, LookaheadMethod *> * s_pLookaheadMethods = NULL;
++static thread_local LookaheadMethod * t_pLookaheadMethod = NULL;                    // what this thread of ours compiles
++
++static const DWORD                MaxLookaheadThreads = 16;
++static MethodDesc * volatile      s_lookaheadCurrent[MaxLookaheadThreads]; // what our threads compile now
++static thread_local DWORD         t_lookaheadThread   = 0;   // number of our thread, starts with 1
++static bool     s_lookaheadLog  = false;
++static bool     s_lookaheadR2R  = false;
++static DWORD    s_lookaheadWait = 0;                                                // microseconds
++static DWORD    s_lookaheadSpin = 0;
++static LONG64   s_lookaheadTime[LookaheadJit::TimerCount];
++static LONG     s_lookaheadCount[LookaheadJit::TimerCount];
++static LONG s_lookaheadStartedThreads = 0, s_lookaheadWaits = 0, s_lookaheadGaveUp = 0, s_lookaheadTooLate = 0;
++
++void LookaheadJit::Init()
++{
++    STANDARD_VM_CONTRACT;
++
++    s_threads = min(CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJit), MaxLookaheadThreads);
++    s_depth   = min(CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitDepth), MaxLookaheadDistance);
++    s_lookaheadLimit = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitLimit);
++    s_lookaheadLog  = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitLog) != 0;
++    s_lookaheadR2R  = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitR2R) != 0;
++    s_lookaheadWait = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitWait);
++    s_lookaheadSpin = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitSpin);
++    if (s_lookaheadLimit > 0xffff)
++    {
++        s_lookaheadRatio = s_lookaheadLimit >> 16; // for experiments
++        s_lookaheadLimit &= 0xffff;
++    }
++    if (s_threads != 0)
++    {
++        s_lookaheadLock.Init(CrstMulticoreJitHash);
++        s_lookaheadEvent.CreateAutoEvent(FALSE);
++        s_pLookaheadMethods = new MapSHashWithRemove<PVOID, LookaheadMethod *>();
++    }
++}
++
++LookaheadJit::TimerHolder::TimerHolder(Timer timer)
++{
++    LIMITED_METHOD_CONTRACT;
++    m_timer = timer;
++    m_start = s_lookaheadLog ? minipal_hires_ticks() : 0;
++}
++
++LookaheadJit::TimerHolder::~TimerHolder()
++{
++    LIMITED_METHOD_CONTRACT;
++    if (m_start != 0)
++    {
++        InterlockedExchangeAdd64(&s_lookaheadTime[m_timer], minipal_hires_ticks() - m_start);
++        InterlockedIncrement(&s_lookaheadCount[m_timer]);
++    }
++}
++
++static LookaheadMethod * GetLookaheadMethod(MethodDesc * pMD)
++{
++    STANDARD_VM_CONTRACT;
++
++    LookaheadMethod * pMethod;
++    if (!s_pLookaheadMethods->Lookup(pMD, &pMethod))
++    {
++        pMethod = new LookaheadMethod { pMD, LookaheadMethod::Queued, MaxLookaheadDistance + 1 };
++        s_pLookaheadMethods->Add(pMD, pMethod);
++    }
++    return pMethod;
++}
++
++static void RemoveFromLookaheadQueue(LookaheadMethod * pMethod)
++{
++    LIMITED_METHOD_CONTRACT;
++
++    if (pMethod->m_state != LookaheadMethod::Queued || pMethod->m_distance > MaxLookaheadDistance)
++    {
++        return;
++    }
++
++    if (pMethod->m_pPrevious != NULL)
++    {
++        pMethod->m_pPrevious->m_pNext = pMethod->m_pNext;
++    }
++    else
++    {
++        s_pLookaheadQueues[pMethod->m_distance] = pMethod->m_pNext;
++    }
++    if (pMethod->m_pNext != NULL)
++    {
++        pMethod->m_pNext->m_pPrevious = pMethod->m_pPrevious;
++    }
++    pMethod->m_pNext = pMethod->m_pPrevious = NULL;
++}
++
++// The method is closer to a method that the application called than we knew
++static void SetLookaheadDistance(LookaheadMethod * pMethod, DWORD distance, DWORD maxDistance)
++{
++    LIMITED_METHOD_CONTRACT;
++
++    if (distance >= pMethod->m_distance || distance > maxDistance)
++    {
++        return;
++    }
++
++    RemoveFromLookaheadQueue(pMethod);
++    pMethod->m_distance = distance;
++    if (pMethod->m_state == LookaheadMethod::Queued)
++    {
++        // The last callee comes first in the queue. The application starts with the first one, so both don't need the same method.
++        LookaheadMethod *& pQueue = s_pLookaheadQueues[distance];
++        pMethod->m_pNext = pQueue;
++        if (pQueue != NULL)
++        {
++            pQueue->m_pPrevious = pMethod;
++        }
++        pQueue = pMethod;
++    }
++
++    for (LookaheadMethod::Callee * pCallee = pMethod->m_pCallees; pCallee != NULL; pCallee = pCallee->m_pNext)
++    {
++        SetLookaheadDistance(pCallee->m_pMethod, distance + 1, maxDistance);
++    }
++}
++
++// The next queue to take a method from, or 0
++static DWORD GetLookaheadQueue(DWORD maxDistance)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (s_pLookaheadQueues[1] != NULL)
++    {
++        return 1;
++    }
++
++    for (DWORD i = 2; i <= maxDistance; i++)
++    {
++        if (s_pLookaheadQueues[i] != NULL)
++        {
++            // Code that is never used wastes time and memory, so stop while there is too much of it
++            MulticoreJitCodeStorage & storage = GetAppDomain()->GetMulticoreJitManager().GetMulticoreJitCodeStorage();
++            if (s_lookaheadLimit != 0 && (LONG)storage.GetRemainingMethodCount() > s_lookaheadLimit + (LONG)storage.GetReturned() / s_lookaheadRatio)
++            {
++                s_lookaheadPaused++;
++                return 0;
++            }
++            return i;
++        }
++    }
++    return 0;
++}
++
++void LookaheadJit::MethodCalled(MethodDesc * pMD)
++{
++    STANDARD_VM_CONTRACT;
++
++    bool wake;
++    {
++        CrstHolder holder(&s_lookaheadLock);
++        LookaheadMethod * pMethod = GetLookaheadMethod(pMD);
++        if (pMethod->m_state == LookaheadMethod::Started)
++        {
++            return;
++        }
++
++        RemoveFromLookaheadQueue(pMethod);
++        pMethod->m_state = LookaheadMethod::Started;
++        SetLookaheadDistance(pMethod, 0, s_depth);
++
++        while (pMethod->m_pCallees != NULL)
++        {
++            LookaheadMethod::Callee * pCallee = pMethod->m_pCallees;
++            pMethod->m_pCallees = pCallee->m_pNext;
++            delete pCallee;
++        }
++        wake = s_lookaheadIdle != 0 && GetLookaheadQueue(s_depth) != 0;
++    }
++
++    if (wake)
++    {
++        TimerHolder timer(Wake);
++        s_lookaheadEvent.Set();
++    }
++}
++
++bool LookaheadJit::IsOwnThread()
++{
++    LIMITED_METHOD_CONTRACT;
++    return t_lookaheadThread != 0;
++}
++
++void LookaheadJit::WaitForCompile(MethodDesc * pMD)
++{
++    STANDARD_VM_CONTRACT;
++
++    for (DWORD i = 0; i < s_threads; i++)
++    {
++        if (s_lookaheadCurrent[i] != pMD)
++        {
++            continue;
++        }
++
++        // Most methods compile in less than 0.1 ms. When it takes longer, the thread may not even run,
++        // and it is better to compile the method here too.
++        if (s_lookaheadWait == 0)
++        {
++            break;
++        }
++        InterlockedIncrement(&s_lookaheadWaits);
++        TimerHolder timer(Wait);
++        int64_t end = minipal_hires_ticks() + minipal_hires_tick_frequency() * s_lookaheadWait / 1000000;
++        while (s_lookaheadCurrent[i] == pMD)
++        {
++            if (minipal_hires_ticks() > end)
++            {
++                InterlockedIncrement(&s_lookaheadGaveUp);
++                break;
++            }
++            YieldProcessorNormalized();
++        }
++        break;
++    }
++}
++
++bool LookaheadJit::IsCodeTooLate(MethodDesc * pMD)
++{
++    STANDARD_VM_CONTRACT;
++
++    CrstHolder holder(&s_lookaheadLock);
++    LookaheadMethod * pMethod;
++    if (s_pLookaheadMethods->Lookup(pMD, &pMethod) && pMethod->m_state == LookaheadMethod::Started)
++    {
++        s_lookaheadTooLate++;
++        return true;
++    }
++    return false;
++}
++
++void LookaheadJit::AddCallee(MethodDesc * pMD, PrepareCodeConfig * pCallerConfig)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (!pCallerConfig->GetCodeVersion().IsDefaultVersion())
++    {
++        return; // not the first compilation
++    }
++
++    if (t_isPreparing && !IsOwnThread())
++    {
++        return; // playback of a profile
++    }
++
++    // Threads start a method in a module with precompiled code only because it is missing there. It has few callees like that,
++    // and the application would wait for the first one at once.
++    if (!s_lookaheadR2R && pCallerConfig->GetMethodDesc()->GetLoaderModule()->IsReadyToRun())
++    {
++        return;
++    }
++
++    TimerHolder timer(Add);
++    if (pMD->IsWrapperStub())
++    {
++        pMD = pMD->GetWrappedMethodDesc();
++    }
++
++    if (!MulticoreJitManager::IsMethodSupported(pMD) || pMD->GetNativeCode() != (PCODE)NULL)
++    {
++        return;
++    }
++
++    // Most of these methods have precompiled code, and it is cheap to load
++    if (pMD->GetModule()->IsReadyToRun() && !pMD->HasClassOrMethodInstantiation())
++    {
++        return;
++    }
++
++    bool start = false;
++    bool wake  = false;
++    {
++        CrstHolder holder(&s_lookaheadLock);
++
++        LookaheadMethod * pMethod = GetLookaheadMethod(pMD);
++        if (pMethod->m_state == LookaheadMethod::Started)
++        {
++            return;
++        }
++
++        DWORD distance = 1;
++        if (IsOwnThread())
++        {
++            LookaheadMethod * pCaller = t_pLookaheadMethod;
++            if (pCaller->m_state != LookaheadMethod::Started)
++            {
++                // The distance gets smaller when the application calls the caller
++                LookaheadMethod::Callee * pCallee = new LookaheadMethod::Callee { pMethod, NULL };
++                (pCaller->m_pLastCallee == NULL ? pCaller->m_pCallees : pCaller->m_pLastCallee->m_pNext) = pCallee;
++                pCaller->m_pLastCallee = pCallee;
++            }
++            distance = pCaller->m_distance + 1;
++        }
++
++        SetLookaheadDistance(pMethod, distance, s_depth);
++        s_lookaheadQueued++;
++
++        if (!s_lookaheadStarted)
++        {
++            s_lookaheadStarted = start = true;
++        }
++        wake = s_lookaheadIdle != 0 && GetLookaheadQueue(s_depth) != 0;
++    }
++
++    if (start)
++    {
++        StartThreads();
++    }
++    else if (wake)
++    {
++        TimerHolder timer(Wake);
++        s_lookaheadEvent.Set();
++    }
++}
++
++MethodDesc * LookaheadJit::GetNext()
++{
++    STANDARD_VM_CONTRACT;
++
++    CrstHolder holder(&s_lookaheadLock);
++    DWORD distance = GetLookaheadQueue(s_depth);
++    if (distance == 0)
++    {
++        return NULL;
++    }
++
++    LookaheadMethod * pMethod = s_pLookaheadQueues[distance];
++    RemoveFromLookaheadQueue(pMethod);
++    pMethod->m_state = LookaheadMethod::Taken;
++    t_pLookaheadMethod = pMethod;
++    s_lookaheadCurrent[t_lookaheadThread - 1] = pMethod->m_pMD;
++    return pMethod->m_pMD;
++}
++
++void LookaheadJit::StartThreads()
++{
++    STANDARD_VM_CONTRACT;
++
++    for (DWORD i = 0; i < s_threads; i++)
++    {
++        Thread * pThread = SetupUnstartedThread();
++        if (pThread->CreateNewThread(0, ThreadProc, pThread))
++        {
++            pThread->StartThread();
++        }
++    }
++}
++
++DWORD WINAPI LookaheadJit::ThreadProc(void * args)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_TRIGGERS;
++        MODE_ANY;
++        ENTRY_POINT;
++    }
++    CONTRACTL_END;
++
++    Thread * pThread = (Thread *)args;
++    if (pThread->HasStarted())
++    {
++        pThread->SetBackground(TRUE);
++
++        EX_TRY
++        {
++            GCX_PREEMP();
++            CompileMethods();
++        }
++        EX_CATCH
++        {
++        }
++        EX_END_CATCH
++    }
++
++    DestroyThread(pThread);
++    return 0;
++}
++
++void LookaheadJit::CompileMethods()
++{
++    STANDARD_VM_CONTRACT;
++
++    t_lookaheadThread = (DWORD)InterlockedIncrement(&s_lookaheadStartedThreads);
++
++    while (true)
++    {
++        MethodDesc * pMD = GetNext();
++        if (pMD == NULL && s_lookaheadSpin != 0)
++        {
++            int64_t end = minipal_hires_ticks() + minipal_hires_tick_frequency() * s_lookaheadSpin / 1000000;
++            do
++            {
++                YieldProcessorNormalized();
++                if (VolatileLoad(&s_pLookaheadQueues[1]) != NULL)
++                {
++                    pMD = GetNext();
++                }
++            }
++            while (pMD == NULL && minipal_hires_ticks() < end);
++        }
++        if (pMD == NULL)
++        {
++            InterlockedIncrement((LONG *)&s_lookaheadIdle);
++            pMD = GetNext();
++            if (pMD == NULL)
++            {
++                s_lookaheadEvent.Wait(INFINITE, FALSE);
++            }
++            InterlockedDecrement((LONG *)&s_lookaheadIdle);
++            if (pMD == NULL)
++            {
++                continue;
++            }
++        }
++
++        t_pAssemblyRefModule = NULL;
++        t_isPreparing = true;
++        EX_TRY
++        {
++            if (pMD->GetNativeCode() == (PCODE)NULL)
++            {
++                MulticoreJitPrepareCodeConfig config(pMD);
++                pMD->PrepareCode(&config);
++                InterlockedIncrement(&s_lookaheadCompiled);
++            }
++        }
++        EX_CATCH
++        {
++            t_isPreparing = false;
++            InterlockedIncrement(&s_lookaheadFailed);
++            RethrowTerminalExceptions();
++        }
++        EX_END_CATCH
++        t_isPreparing = false;
++        s_lookaheadCurrent[t_lookaheadThread - 1] = NULL;
++    }
++}
++
++void LookaheadJit::Log()
++{
++    if (CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_LookaheadJitLog) != 0)
++    {
++        MulticoreJitCodeStorage & storage = GetAppDomain()->GetMulticoreJitManager().GetMulticoreJitCodeStorage();
++        fprintf(stderr, "lookahead: queued %d compiled %d failed %d stored %u used %u unused %u pauses %d waits %d gave up %d too late %d\n", (int)s_lookaheadQueued, (int)s_lookaheadCompiled,
++            (int)s_lookaheadFailed, storage.GetStored(), storage.GetReturned(), storage.GetRemainingMethodCount(), (int)s_lookaheadPaused, (int)s_lookaheadWaits, (int)s_lookaheadGaveUp, (int)s_lookaheadTooLate);
++        const char * names[] = { "app jit", "own jit", "wait", "wake", "add", "tier 1" };
++        for (int i = 0; i < TimerCount; i++)
++        {
++            fprintf(stderr, "%s %d / %.1f ms%s", names[i], (int)s_lookaheadCount[i], s_lookaheadTime[i] * 1000.0 / minipal_hires_tick_frequency(), i == TimerCount - 1 ? "\n" : ", ");
++        }
++    }
++}
++
++
+ // static
+ Module * MulticoreJitManager::DecodeModuleFromIndex(void * pModuleContext, DWORD ix)
+ {
+@@ -512,7 +1086,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleRecord(const ModuleRecord * pMod)
+ MulticoreJitPrepareCodeConfig::MulticoreJitPrepareCodeConfig(MethodDesc* pMethod) :
+     // Method code that was pregenerated and loaded is recorded in the multi-core JIT profile, so enable multi-core JIT to also
+     // look up pregenerated code to help parallelize the work
+-    PrepareCodeConfig(NativeCodeVersion(pMethod), FALSE, TRUE), m_wasTier0(false)
++    PrepareCodeConfig(NativeCodeVersion(pMethod), FALSE, TRUE), m_wasTier0(false), m_pActivations(NULL)
+ {
+     WRAPPER_NO_CONTRACT;
+ 
+@@ -525,15 +1099,112 @@ BOOL MulticoreJitPrepareCodeConfig::SetNativeCode(PCODE pCode, PCODE * ppAlterna
+ {
+     WRAPPER_NO_CONTRACT;
+ 
++    if (t_pAssemblyRefModule != NULL)
++    {
++        // The JIT went on without an assembly, for example it did not inline a method. PrepareMethodRecord tries again.
++        return TRUE;
++    }
++
++    if (LookaheadJit::IsOwnThread() && LookaheadJit::IsCodeTooLate(GetMethodDesc()))
++    {
++        return TRUE;
++    }
++
+     MulticoreJitManager & mcJitManager = GetAppDomain()->GetMulticoreJitManager();
+-    mcJitManager.GetMulticoreJitCodeStorage().StoreMethodCode(GetMethodDesc(), MulticoreJitCodeInfo(pCode, this));
++    if (mcJitManager.GetMulticoreJitCodeStorage().StoreMethodCode(GetMethodDesc(), MulticoreJitCodeInfo(pCode, this)))
++    {
++        m_pActivations = NULL; // they belong to the stored code now
++    }
+     return TRUE;
+ }
+ 
++MulticoreJitPrepareCodeConfig::~MulticoreJitPrepareCodeConfig()
++{
++    WRAPPER_NO_CONTRACT;
++
++    MulticoreJitActivation::Delete(m_pActivations);
++}
++
++void MulticoreJitPrepareCodeConfig::AddActivation(MethodTable * pMT)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (pMT == NULL || pMT->TryEnsureInstanceActive())
++    {
++        return;
++    }
++
++    for (MulticoreJitActivation * pActivation = m_pActivations; pActivation != NULL; pActivation = pActivation->m_pNext)
++    {
++        if (pActivation->m_pMT == pMT)
++        {
++            return;
++        }
++    }
++
++    m_pActivations = new MulticoreJitActivation { pMT, m_pActivations };
++}
++
++// See MethodDesc::EnsureActive
++void MulticoreJitPrepareCodeConfig::AddActivations(TypeHandle th, MethodDesc * pMD)
++{
++    STANDARD_VM_CONTRACT;
++
++    if (pMD != NULL && pMD->HasMethodInstantiation())
++    {
++        AddActivation(pMD->GetMethodTable());
++
++        if (!pMD->IsGenericMethodDefinition())
++        {
++            Instantiation methodInst = pMD->GetMethodInstantiation();
++            for (DWORD i = 0; i < methodInst.GetNumArgs(); i++)
++            {
++                AddActivation(methodInst[i].GetMethodTable());
++            }
++        }
++    }
++
++    if (!th.IsTypeDesc())
++    {
++        AddActivation(th.AsMethodTable());
++    }
++}
++
++// static
++void MulticoreJitActivation::Delete(MulticoreJitActivation * pActivations)
++{
++    LIMITED_METHOD_CONTRACT;
++
++    while (pActivations != NULL)
++    {
++        MulticoreJitActivation * pNext = pActivations->m_pNext;
++        delete pActivations;
++        pActivations = pNext;
++    }
++}
++
++// static
++void MulticoreJitActivation::EnsureActiveAndDelete(MulticoreJitActivation * pActivations)
++{
++    STANDARD_VM_CONTRACT;
++
++    while (pActivations != NULL)
++    {
++        MethodTable * pMT = pActivations->m_pMT;
++        MulticoreJitActivation * pNext = pActivations->m_pNext;
++        delete pActivations;
++        pActivations = pNext;
++
++        // The rest is not freed if a module initializer fails
++        pMT->EnsureInstanceActive();
++    }
++}
++
+ MulticoreJitCodeInfo::MulticoreJitCodeInfo(PCODE entryPoint, const MulticoreJitPrepareCodeConfig *pConfig)
+ {
+     WRAPPER_NO_CONTRACT;
+ 
++    m_pActivations = pConfig->GetActivations();
+     m_entryPointAndTierInfo = PCODEToPINSTR(entryPoint);
+     _ASSERTE(m_entryPointAndTierInfo != (TADDR)NULL);
+     _ASSERTE((m_entryPointAndTierInfo & (TADDR)TierInfo::Mask) == 0);
+@@ -621,6 +1292,11 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+ 
+     HRESULT hr = S_OK;
+ 
++    if (pModule->IsCollectible())
++    {
++        return hr;
++    }
++
+     // Check if already matched
+     for (unsigned i = 0; i < m_moduleCount; i ++)
+     {
+@@ -771,6 +1447,14 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+             MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
+             moduleEnumerator.EnumerateLoadedModules(pAppDomain);
+ 
++            if (!mod.IsModuleLoaded() && mod.m_pRecord->IsInMemory())
++            {
++                // The module can't be found by name. Skip it instead of aborting, the application may not have loaded it
++                // yet, or may not load it in this run. Until it is loaded, its methods are filtered out.
++                m_stats.m_nMissingModuleSkip++;
++                return S_OK;
++            }
++
+             if (!mod.m_pModule)
+             {
+                 // Get the assembly name.
+@@ -842,6 +1526,56 @@ Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
+         FALSE); // Don't throw on FileNotFound.
+ }
+ 
++// Runs prepare, which must not run code of the application. If it needs an assembly that is not loaded, loads that assembly and
++// runs prepare again. If it fails for another reason, the thread that calls the method can still compile it, so playback goes on.
++template <typename F>
++void MulticoreJitProfilePlayer::PrepareMethodRecord(F prepare)
++{
++    STANDARD_VM_CONTRACT;
++
++    const MulticoreJitPlayerStat stats = m_stats;
++
++    while (true)
++    {
++        t_pAssemblyRefModule = NULL;
++
++        t_isPreparing = true;
++        EX_TRY
++        {
++            prepare();
++        }
++        EX_CATCH
++        {
++            t_isPreparing = false;
++            RethrowTerminalExceptions();
++        }
++        EX_END_CATCH
++        t_isPreparing = false;
++
++        if (t_pAssemblyRefModule == NULL || !LoadAssemblyRef(t_pAssemblyRefModule, t_assemblyRef))
++        {
++            return;
++        }
++
++        m_stats = stats; // the method counts once
++    }
++}
++
++// Loads the assembly of a reference while the thread holds no locks. Returns false if that fails.
++bool MulticoreJitProfilePlayer::LoadAssemblyRef(Module * pModule, mdAssemblyRef assemblyRef)
++{
++    STANDARD_VM_CONTRACT;
++
++    bool isLoaded = false;
++    EX_TRY
++    {
++        isLoaded = pModule->LoadAssembly(assemblyRef) != NULL;
++    }
++    EX_SWALLOW_NONTERMINAL
++
++    return isLoaded;
++}
++
+ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned moduleIndex, unsigned token)
+ {
+     STANDARD_VM_CONTRACT;
+@@ -864,19 +1598,22 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
+         {
+             Module * pModule = mod.m_pModule;
+ 
+-            // Similar to Module::FindMethod + Module::FindMethodThrowing,
+-            // except it calls GetMethodDescFromMemberDefOrRefOrSpec with strictMetadataChecks=FALSE to allow generic instantiation
+-            MethodDesc * pMethod = NULL;
+-            EX_TRY
+-            {
+-                pMethod = MemberLoader::GetMethodDescFromMemberDefOrRefOrSpec(pModule, token, NULL, FALSE, FALSE);
+-            }
+-            EX_CATCH
++            PrepareMethodRecord([&]()
+             {
+-            }
+-            EX_END_CATCH
++                // Similar to Module::FindMethod + Module::FindMethodThrowing,
++                // except it calls GetMethodDescFromMemberDefOrRefOrSpec with strictMetadataChecks=FALSE to allow generic instantiation
++                MethodDesc * pMethod = NULL;
++                EX_TRY
++                {
++                    pMethod = MemberLoader::GetMethodDescFromMemberDefOrRefOrSpec(pModule, token, NULL, FALSE, FALSE);
++                }
++                EX_CATCH
++                {
++                }
++                EX_END_CATCH
+ 
+-            CompileMethodInfoRecord(pModule, pMethod, false);
++                CompileMethodInfoRecord(pModule, pMethod, false);
++            });
+         }
+         else
+         {
+@@ -918,19 +1655,22 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
+         {
+             Module * pModule = mod.m_pModule;
+ 
+-            SigTypeContext typeContext;   // empty type context
+-            ZapSig::Context zapSigContext(pModule, (void *)this, ZapSig::MulticoreJitTokens);
+-            MethodDesc * pMethod = NULL;
+-            EX_TRY
+-            {
+-                pMethod = ZapSig::DecodeMethod(pModule, (PCCOR_SIGNATURE)signature, &typeContext, &zapSigContext);
+-            }
+-            EX_CATCH
++            PrepareMethodRecord([&]()
+             {
+-            }
+-            EX_END_CATCH
++                SigTypeContext typeContext;   // empty type context
++                ZapSig::Context zapSigContext(pModule, (void *)this, ZapSig::MulticoreJitTokens);
++                MethodDesc * pMethod = NULL;
++                EX_TRY
++                {
++                    pMethod = ZapSig::DecodeMethod(pModule, (PCCOR_SIGNATURE)signature, &typeContext, &zapSigContext);
++                }
++                EX_CATCH
++                {
++                }
++                EX_END_CATCH
+ 
+-            CompileMethodInfoRecord(pModule, pMethod, true);
++                CompileMethodInfoRecord(pModule, pMethod, true);
++            });
+         }
+         else
+         {
+diff --git a/src/coreclr/vm/pendingload.cpp b/src/coreclr/vm/pendingload.cpp
+index 8c7c146abf6..00998d5755e 100644
+--- a/src/coreclr/vm/pendingload.cpp
++++ b/src/coreclr/vm/pendingload.cpp
+@@ -151,6 +151,14 @@ void PendingTypeLoadTable::Entry::SetException(Exception *pException)
+     m_typeHandle = TypeHandle();
+     m_hrResult = COR_E_TYPELOAD;
+ 
++#ifdef FEATURE_MULTICOREJIT
++    if (MulticoreJitManager::IsPreparingInBackground())
++    {
++        // The background thread gives up where other threads don't. They have to try it themselves.
++        m_hrResult = E_ABORT;
++    }
++#endif // FEATURE_MULTICOREJIT
++
+     // we don't care if this fails
+     // we already know the HRESULT so if we can't store
+     // the details - so be it
+diff --git a/src/coreclr/vm/prestub.cpp b/src/coreclr/vm/prestub.cpp
+index ab0c5186f4f..6071e03d4d5 100644
+--- a/src/coreclr/vm/prestub.cpp
++++ b/src/coreclr/vm/prestub.cpp
+@@ -613,11 +613,12 @@ PCODE MethodDesc::GetMulticoreJitCode(PrepareCodeConfig* pConfig, bool* pWasTier
+     MulticoreJitCodeInfo codeInfo;
+     // Quick check before calling expensive out of line function on this method's domain has code JITted by background thread
+     MulticoreJitManager & mcJitManager = GetAppDomain()->GetMulticoreJitManager();
+-    if (mcJitManager.GetMulticoreJitCodeStorage().GetRemainingMethodCount() > 0)
++    if (mcJitManager.GetMulticoreJitCodeStorage().GetRemainingMethodCount() > 0 || LookaheadJit::IsEnabled())
+     {
+         if (MulticoreJitManager::IsMethodSupported(this))
+         {
+             codeInfo = mcJitManager.RequestMethodCode(this); // Query multi-core JIT manager for compiled code
++            MulticoreJitActivation::EnsureActiveAndDelete(codeInfo.GetActivations());
+         #ifdef FEATURE_TIERED_COMPILATION
+             if (!codeInfo.IsNull())
+             {
+@@ -662,6 +663,23 @@ PCODE MethodDesc::JitCompileCode(PrepareCodeConfig* pConfig)
+         m_pszDebugMethodName));
+ 
+     PCODE pCode = (PCODE)NULL;
++
++#ifdef FEATURE_MULTICOREJIT
++    if (LookaheadJit::IsOwnThread() && pConfig->IsForMulticoreJit())
++    {
++        // Don't take the lock of the method, so that no other thread has to wait for this one.
++        // Both may compile the method then, and the code from here is dropped.
++        if ((pCode = pConfig->IsJitCancellationRequested()))
++        {
++            return pCode;
++        }
++
++        ReleaseHolder<JitListLockEntry> pOwnEntry(new JitListLockEntry(AppDomain::GetCurrentDomain()->GetJitLock(), pConfig->GetCodeVersion(), "lookahead jit"));
++        LookaheadJit::TimerHolder timer(LookaheadJit::OwnJit);
++        return JitCompileCodeLockedEventWrapper(pConfig, pOwnEntry);
++    }
++#endif
++
+     {
+         // Enter the global lock which protects the list of all functions being JITd
+         JitListLock::LockHolder pJitLock = AppDomain::GetCurrentDomain()->GetJitLock()->TakeLock();
+@@ -761,6 +779,14 @@ PCODE MethodDesc::JitCompileCode(PrepareCodeConfig* pConfig)
+                 }
+             }
+ 
++#ifdef FEATURE_MULTICOREJIT
++            if (LookaheadJit::IsEnabled() && !pConfig->IsForMulticoreJit())
++            {
++                LookaheadJit::MethodCalled(this);
++            }
++            LookaheadJit::TimerHolder timer(pConfig->GetCodeVersion().IsDefaultVersion() ? LookaheadJit::AppJit : LookaheadJit::Other);
++#endif
++
+             return JitCompileCodeLockedEventWrapper(pConfig, pEntry);
+         }
+     }
+diff --git a/src/coreclr/vm/readytoruninfo.cpp b/src/coreclr/vm/readytoruninfo.cpp
+index 1dec0670835..fb6c4af3ee7 100644
+--- a/src/coreclr/vm/readytoruninfo.cpp
++++ b/src/coreclr/vm/readytoruninfo.cpp
+@@ -1491,6 +1491,13 @@ PCODE ReadyToRunInfo::GetEntryPoint(MethodDesc * pMD, PrepareCodeConfig* pConfig
+     }
+ #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
+ 
++    if (fFixups && pConfig->IsForMulticoreJit())
++    {
++        // The multi-core JIT player can get here before the module is activated. Precompiled code can be used only after
++        // the eager fixups have run, which is also when the code range of the module gets registered.
++        m_pModule->GetAssembly()->EnsureLoadLevel(FILE_LOAD_EAGER_FIXUPS);
++    }
++
+     if (hasFixups && fFixups)
+     {
+         BOOL mayUsePrecompiledPInvokeMethods = TRUE;
+diff --git a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+index d1156288eb6..6f9a644b1a0 100644
+--- a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
++++ b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+@@ -2,6 +2,7 @@
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+ using System;
++using System.Collections.Specialized;
+ using System.Runtime;
+ using System.Runtime.CompilerServices;
+ using System.Text.RegularExpressions;
+@@ -57,6 +58,8 @@ await FooAsyncWithGeneric("MCJ") != "MCJ")
+             return 1;
+         }
+ 
++        UseOtherAssembly();
++
+         ProfileOptimization.StartProfile(null);
+ 
+         return Pass;
+@@ -72,6 +75,14 @@ private static void Foo2()
+     {
+     }
+ 
++    // Nothing else in this test uses the assembly of NameValueCollection. During playback, the multi-core JIT thread loads the
++    // assembly and gets the code of its methods before the main thread activates the assembly.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void UseOtherAssembly()
++    {
++        new NameValueCollection().Add("name", "value");
++    }
++
+     [MethodImpl(MethodImplOptions.NoInlining)]
+     private static int FooWithLoop(int n)
+     {
+diff --git a/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
+new file mode 100644
+index 00000000000..fdfd2631221
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
+@@ -0,0 +1,201 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Reflection;
++using System.Reflection.Emit;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++
++// Records a multi-core JIT profile in one process and plays it back in another one. Checks that the methods of an assembly that
++// was loaded from memory are compiled by the background thread, and that playback goes on if that assembly is not loaded.
++public static class McjInMemoryAssembly
++{
++    private const int Pass = 100;
++    private const string LibName = "McjInMemoryAssemblyLib";
++
++    public static int Main(string[] args)
++    {
++        if (args.Length != 0)
++        {
++            return RunScenario(args[0], args[1], args[2]);
++        }
++
++        string profile = $"McjInMemoryAssembly.{Environment.ProcessId}.mcj";
++        string lib = $"McjInMemoryAssembly.{Environment.ProcessId}.bin";
++        try
++        {
++            // The name of the file does not match the name of the assembly, so the assembly can't be found by name
++            CreateLib(lib);
++
++            bool passed = true;
++
++            // An assembly loaded from memory, in the default and in a custom load context
++            foreach (string scenario in new[] { "default", "custom" })
++            {
++                File.Delete(profile);
++                passed &= RunProcess(scenario + "-record", profile, lib);
++                passed &= File.Exists(profile);
++                passed &= RunProcess(scenario + "-play", profile, lib);
++            }
++
++            // The assembly in the profile is loaded after playback, or it is collectible this time
++            passed &= RunProcess("late-play", profile, lib);
++            passed &= RunProcess("collectible-play", profile, lib);
++
++            // The recording has a collectible assembly
++            File.Delete(profile);
++            passed &= RunProcess("collectible-record", profile, lib);
++            passed &= RunProcess("collectible-play", profile, lib);
++
++            return passed ? Pass : 1;
++        }
++        finally
++        {
++            File.Delete(lib);
++            File.Delete(profile);
++        }
++    }
++
++    private static bool RunProcess(string scenario, string profile, string lib)
++    {
++        string corerun = Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), OperatingSystem.IsWindows() ? "corerun.exe" : "corerun");
++        ProcessStartInfo startInfo = new(corerun);
++        startInfo.ArgumentList.Add(typeof(McjInMemoryAssembly).Assembly.Location);
++        startInfo.ArgumentList.Add(scenario);
++        startInfo.ArgumentList.Add(profile);
++        startInfo.ArgumentList.Add(lib);
++
++        // Don't depend on the number of processors, or on how long the process runs. The values are hexadecimal.
++        startInfo.Environment["DOTNET_MultiCoreJitMinNumCpus"] = "1";
++        startInfo.Environment["DOTNET_MultiCoreJitProfileWriteDelay"] = "64";
++        if (scenario.EndsWith("-play"))
++        {
++            // Don't replace the profile, so that later scenarios play back the recorded one
++            startInfo.Environment["DOTNET_MultiCoreJitNoProfileGather"] = "1";
++        }
++
++        using Process process = Process.Start(startInfo);
++        process.WaitForExit();
++        Console.WriteLine($"{scenario}: exit code {process.ExitCode}");
++        return process.ExitCode == Pass;
++    }
++
++    private static int RunScenario(string scenario, string profile, string lib)
++    {
++        bool play = scenario.EndsWith("-play");
++        bool late = scenario.StartsWith("late");
++        AssemblyLoadContext context = scenario.StartsWith("default")
++            ? AssemblyLoadContext.Default
++            : new AssemblyLoadContext("custom", isCollectible: scenario.StartsWith("collectible"));
++
++        bool libResolving = false;
++        context.Resolving += (_, name) =>
++        {
++            libResolving |= name.Name == LibName;
++            return null;
++        };
++
++        // Compile the code used for the measurement
++        CountCompiledMethods(static () => 0, out _);
++
++        Func<int> libRun = late ? null : LoadLib(context, lib);
++
++        ProfileOptimization.SetProfileRoot(Environment.CurrentDirectory);
++        ProfileOptimization.StartProfile(profile);
++
++        if (play)
++        {
++            WaitForPlayback();
++        }
++
++        libRun ??= LoadLib(context, lib);
++        long libMethods = CountCompiledMethods(libRun, out int libResult);
++        long appMethods = CountCompiledMethods(AppMethod, out int appResult);
++
++        // Stop, this also writes the recorded profile
++        ProfileOptimization.StartProfile(null);
++
++        Console.WriteLine($"{scenario}: the main thread compiled {libMethods} methods of the library, {appMethods} methods of the app");
++
++        bool libPlayedBack = scenario is "default-play" or "custom-play";
++        bool passed = libResult == 3 && appResult == 1 && !libResolving;
++        passed &= libPlayedBack ? libMethods == 0 : libMethods != 0;
++        passed &= !play || appMethods == 0;
++        return passed ? Pass : 1;
++    }
++
++    // public static int Run() => Generic<int>(1) + Generic<string>(null) + Method();
++    private static void CreateLib(string path)
++    {
++        PersistedAssemblyBuilder assembly = new(new AssemblyName(LibName), typeof(object).Assembly);
++        TypeBuilder type = assembly.DefineDynamicModule(LibName).DefineType(LibName, TypeAttributes.Public);
++
++        MethodBuilder method = type.DefineMethod("Method", MethodAttributes.Private | MethodAttributes.Static, typeof(int), null);
++        method.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        ILGenerator il = method.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder generic = type.DefineMethod("Generic", MethodAttributes.Private | MethodAttributes.Static);
++        generic.SetParameters(generic.DefineGenericParameters("T"));
++        generic.SetReturnType(typeof(int));
++        generic.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        il = generic.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder run = type.DefineMethod("Run", MethodAttributes.Public | MethodAttributes.Static, typeof(int), null);
++        il = run.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(typeof(int)));
++        il.Emit(OpCodes.Ldnull);
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(typeof(string)));
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Call, method);
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Ret);
++
++        type.CreateType();
++        assembly.Save(path);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Func<int> LoadLib(AssemblyLoadContext context, string path)
++    {
++        Assembly assembly = context.LoadFromStream(new MemoryStream(File.ReadAllBytes(path)));
++        return assembly.GetType(LibName).GetMethod("Run").CreateDelegate<Func<int>>();
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int AppMethod() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Func<int> func, out int result)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        result = func();
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++
++    // Waits until the other threads have not compiled anything for a while
++    private static void WaitForPlayback()
++    {
++        long last = -1;
++        for (int i = 0; i < 60; i++)
++        {
++            Thread.Sleep(500);
++            long current = JitInfo.GetCompiledMethodCount() - JitInfo.GetCompiledMethodCount(currentThread: true);
++            if (current != 0 && current == last)
++            {
++                return;
++            }
++
++            last = current;
++        }
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.csproj b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.csproj
+new file mode 100644
+index 00000000000..e8037d1e630
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.csproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needs an explicit Main, the test starts itself with arguments -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <!-- Starts corerun -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Starts several processes, which takes too long with GC stress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjInMemoryAssembly.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/TieredCompilation/McjLoadContext.cs b/src/tests/baseservices/TieredCompilation/McjLoadContext.cs
+new file mode 100644
+index 00000000000..6fd07e4a5d2
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjLoadContext.cs
+@@ -0,0 +1,199 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Reflection;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++
++// Records a multi-core JIT profile in one process and plays it back in another one. Checks that the background thread does not
++// run code of the application while it holds locks of the runtime, and that it does not run module initializers.
++public static class McjLoadContext
++{
++    private const int Pass = 100;
++    private const int TimeoutMilliseconds = 120_000;
++    private const string LibName = "McjLoadContextLib";
++
++    public static int Main(string[] args)
++    {
++        if (args.Length != 0)
++        {
++            return args[0] == "lock" ? RunLock(args[1], args[2] == "play") : RunInitializer(args[1], args[2] == "play");
++        }
++
++        bool passed = true;
++        foreach (string scenario in new[] { "lock", "initializer" })
++        {
++            string profile = $"McjLoadContext.{Environment.ProcessId}.{scenario}.mcj";
++            try
++            {
++                passed &= RunProcess(scenario, profile, "record");
++                passed &= File.Exists(profile);
++                passed &= RunProcess(scenario, profile, "play");
++            }
++            finally
++            {
++                File.Delete(profile);
++            }
++        }
++
++        return passed ? Pass : 1;
++    }
++
++    private static bool RunProcess(string scenario, string profile, string mode)
++    {
++        string corerun = Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), OperatingSystem.IsWindows() ? "corerun.exe" : "corerun");
++        ProcessStartInfo startInfo = new(corerun);
++        startInfo.ArgumentList.Add(typeof(McjLoadContext).Assembly.Location);
++        startInfo.ArgumentList.Add(scenario);
++        startInfo.ArgumentList.Add(profile);
++        startInfo.ArgumentList.Add(mode);
++
++        // Don't depend on the number of processors, or on how long the process runs. The values are hexadecimal.
++        startInfo.Environment["DOTNET_MultiCoreJitMinNumCpus"] = "1";
++        startInfo.Environment["DOTNET_MultiCoreJitProfileWriteDelay"] = "64";
++
++        using Process process = Process.Start(startInfo);
++        if (!process.WaitForExit(TimeoutMilliseconds))
++        {
++            Console.WriteLine($"{scenario} {mode}: timeout");
++            process.Kill();
++            return false;
++        }
++
++        Console.WriteLine($"{scenario} {mode}: exit code {process.ExitCode}");
++        return process.ExitCode == Pass;
++    }
++
++    // The load context runs the module initializer of the library while it holds the lock that Load needs. The background thread
++    // has to call Load for the same methods.
++    private static int RunLock(string profile, bool play)
++    {
++        LockedLoadContext context = new();
++        context.LibLoaded = () =>
++        {
++            StartProfile(profile);
++            if (play)
++            {
++                context.WaitForOtherThread();
++            }
++        };
++
++        Assembly lib = context.LoadFromAssemblyName(new AssemblyName(LibName));
++        bool passed = GetInitializerThreadId(lib) == Environment.CurrentManagedThreadId;
++
++        // Stop, this also writes the recorded profile
++        ProfileOptimization.StartProfile(null);
++
++        Console.WriteLine($"lock: Load was called on another thread: {context.CalledOnOtherThread}");
++        return passed && context.CalledOnOtherThread == play ? Pass : 1;
++    }
++
++    // The library is loaded, but its module initializer has not run before playback
++    private static int RunInitializer(string profile, bool play)
++    {
++        // Compile the code used for the measurement
++        CountCompiledMethods(typeof(McjLoadContext).Assembly, out _);
++
++        AssemblyLoadContext context = new("custom");
++        Assembly lib = context.LoadFromAssemblyPath(LibPath);
++
++        StartProfile(profile);
++        if (play)
++        {
++            WaitForPlayback();
++        }
++
++        long methods = CountCompiledMethods(lib, out int threadId);
++
++        // Stop, this also writes the recorded profile
++        ProfileOptimization.StartProfile(null);
++
++        Console.WriteLine($"initializer: ran on thread {threadId}, the main thread {Environment.CurrentManagedThreadId} compiled {methods} methods");
++        return threadId == Environment.CurrentManagedThreadId && (methods == 0) == play ? Pass : 1;
++    }
++
++    private static string LibPath => Path.Combine(Path.GetDirectoryName(typeof(McjLoadContext).Assembly.Location), LibName + ".dll");
++
++    private static void StartProfile(string profile)
++    {
++        ProfileOptimization.SetProfileRoot(Environment.CurrentDirectory);
++        ProfileOptimization.StartProfile(profile);
++    }
++
++    // The library and this assembly have a method with this name
++    public static int GetInitializerThreadId() => 0;
++
++    private static int GetInitializerThreadId(Assembly assembly) =>
++        assembly.GetType(assembly.GetName().Name).GetMethod("GetInitializerThreadId", Type.EmptyTypes).CreateDelegate<Func<int>>()();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Assembly assembly, out int initializerThreadId)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        initializerThreadId = GetInitializerThreadId(assembly);
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++
++    // Waits until the other threads have not compiled anything for a while
++    private static void WaitForPlayback()
++    {
++        long last = -1;
++        for (int i = 0; i < 60; i++)
++        {
++            Thread.Sleep(500);
++            long current = JitInfo.GetCompiledMethodCount() - JitInfo.GetCompiledMethodCount(currentThread: true);
++            if (current != 0 && current == last)
++            {
++                return;
++            }
++
++            last = current;
++        }
++    }
++
++    private sealed class LockedLoadContext : AssemblyLoadContext
++    {
++        private readonly object _lock = new();
++        private readonly int _threadId = Environment.CurrentManagedThreadId;
++        private readonly ManualResetEventSlim _calledOnOtherThread = new();
++
++        public Action LibLoaded;
++
++        public bool CalledOnOtherThread => _calledOnOtherThread.IsSet;
++
++        // Also returns if the other thread does not call Load
++        public void WaitForOtherThread()
++        {
++            if (_calledOnOtherThread.Wait(10_000))
++            {
++                Thread.Sleep(100);
++            }
++        }
++
++        protected override Assembly Load(AssemblyName assemblyName)
++        {
++            if (Environment.CurrentManagedThreadId != _threadId)
++            {
++                _calledOnOtherThread.Set();
++            }
++
++            lock (_lock)
++            {
++                if (assemblyName.Name != LibName)
++                {
++                    return null;
++                }
++
++                Assembly lib = LoadFromAssemblyPath(LibPath);
++                LibLoaded();
++                RuntimeHelpers.RunModuleConstructor(lib.ManifestModule.ModuleHandle);
++                return lib;
++            }
++        }
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjLoadContext.csproj b/src/tests/baseservices/TieredCompilation/McjLoadContext.csproj
+new file mode 100644
+index 00000000000..dc6c08445ba
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjLoadContext.csproj
+@@ -0,0 +1,20 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needs an explicit Main, the test starts itself with arguments -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <!-- Starts corerun -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Starts several processes, which takes too long with GC stress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjLoadContext.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="McjLoadContextLib.csproj" ReferenceOutputAssembly="false" OutputItemType="Content" CopyToOutputDirectory="Always" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/TieredCompilation/McjLoadContextLib.cs b/src/tests/baseservices/TieredCompilation/McjLoadContextLib.cs
+new file mode 100644
+index 00000000000..9d07acef443
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjLoadContextLib.cs
+@@ -0,0 +1,24 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Collections.Generic;
++using System.Runtime.CompilerServices;
++
++public static class McjLoadContextLib
++{
++    private static int s_initializerThreadId;
++
++    [ModuleInitializer]
++    internal static void Initialize()
++    {
++        s_initializerThreadId = Environment.CurrentManagedThreadId;
++        Register();
++    }
++
++    // SortedSet<T> is in an assembly that the load context has to resolve
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Register() => new SortedSet<int> { 1, 2, 3 }.Count;
++
++    public static int GetInitializerThreadId() => s_initializerThreadId;
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjLoadContextLib.csproj b/src/tests/baseservices/TieredCompilation/McjLoadContextLib.csproj
+new file mode 100644
+index 00000000000..3c36ac64d1b
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjLoadContextLib.csproj
+@@ -0,0 +1,10 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <CLRTestKind>BuildOnly</CLRTestKind>
++    <OutputType>Library</OutputType>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjLoadContextLib.cs" />
++  </ItemGroup>
++</Project>
