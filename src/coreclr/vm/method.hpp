@@ -2053,6 +2053,7 @@ public:
 #if defined(FEATURE_INTERPRETER) && !defined(DACCESS_COMPILE)
     bool SetCalliCookie(InterpreterCalliCookie cookie);
     InterpreterCalliCookie GetCalliCookie();
+    void ClearCalliCookie();
 #endif // FEATURE_INTERPRETER && !DACCESS_COMPILE
 
 #ifdef FEATURE_CODE_VERSIONING
