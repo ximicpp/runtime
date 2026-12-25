@@ -1484,12 +1484,12 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
         InterpMethodContextFrame interpMethodContextFrame = {0};
         InterpreterFrame interpreterFrame;
 
-        Frames(TransitionBlock* pTransitionBlock)
-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
+        Frames(Thread* pThread, TransitionBlock* pTransitionBlock)
+        : interpreterFrame(pThread, pTransitionBlock, &interpMethodContextFrame)
         {
         }
     }
-    frames(pTransitionBlock);
+    frames(pThread, pTransitionBlock);
 
     CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
     if (contRef == NULL)
@@ -1932,7 +1932,8 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
     InterpMethod *pMethod = pFrame->startIp->Method;
     _ASSERTE(pMethod->CheckIntegrity());
 
-    if (pExceptionClauseArgs == NULL)
+    bool isFilter = false;
+    if (LIKELY(pExceptionClauseArgs == NULL))
     {
         // Start executing at the beginning of the method
         ip = pFrame->startIp->GetByteCodes();
@@ -1941,6 +1942,7 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
     {
         // Start executing at the beginning of the exception clause
         ip = pExceptionClauseArgs->ip;
+        isFilter = pExceptionClauseArgs->isFilter;
     }
 
     if (UNLIKELY(!pThreadContext->EnsureStack(pFrame->pStack + pMethod->allocaSize)))
@@ -1953,7 +1955,7 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
     pThreadContext->pStackPointer = pFrame->pStack + pMethod->allocaSize;
     stack = pFrame->pStack;
 
-    if ((pExceptionClauseArgs != NULL) && pExceptionClauseArgs->isFilter)
+    if (UNLIKELY(isFilter))
     {
         // * Filter funclets are executed in the current frame, because they are executed
         //   in the first pass of EH when the frames between the current frame and the
