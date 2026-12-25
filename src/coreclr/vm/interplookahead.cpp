@@ -113,7 +113,7 @@ namespace
             newMethod->state = LookaheadMethod::Queued;
             newMethod->isCalled = false;
             s_pMethods->Add(pMD, newMethod);
-            Enqueue(newMethod.Detach());
+            Enqueue(newMethod.Extract());
             return;
         }
 

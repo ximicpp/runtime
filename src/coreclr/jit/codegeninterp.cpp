@@ -861,7 +861,7 @@ bool InterpCodeGen::NoEffectsBetween(int32_t from, int32_t to)
         {
             return false;
         }
-        if (node->OperIsLocalStore() || node->OperIs(GT_STORE_LCL_VARS))
+        if (node->OperIsLocalStore())
         {
             return false;
         }
@@ -894,19 +894,6 @@ bool InterpCodeGen::CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarComm
             if ((start < hi) && (lo < start + size))
             {
                 return false;
-            }
-        }
-        else if (node->OperIs(GT_STORE_LCL_VARS))
-        {
-            GenTreeStoreLclVars* store = node->AsStoreLclVars();
-            for (unsigned j = 0; j < store->gtCount; j++)
-            {
-                unsigned lclNum = store->GetDestination(j).LclNum;
-                int32_t  start  = m_lclOffset[lclNum];
-                if ((start >= 0) && (start < hi) && (lo < start + 8))
-                {
-                    return false;
-                }
             }
         }
         else if (HasMemoryEffect(node))
@@ -2596,7 +2583,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
 
 void InterpCodeGen::EmitReturnStruct(int32_t src, unsigned size)
 {
-    Emit(m_compiler->compLocallocUsed ? INTOP_RET_VT_LOCALLOC : INTOP_RET_VT, src, (int32_t)size);
+    Emit(INTOP_RET_VT, src, (int32_t)size);
 }
 
 void InterpCodeGen::EmitReturn(GenTree* node)
@@ -2610,7 +2597,7 @@ void InterpCodeGen::EmitReturn(GenTree* node)
     GenTree* value = node->AsOp()->GetReturnValue();
     if (node->TypeIs(TYP_VOID) || (value == nullptr))
     {
-        Op(comp->compLocallocUsed ? INTOP_RET_VOID_LOCALLOC : INTOP_RET_VOID);
+        Op(INTOP_RET_VOID);
         return;
     }
     if (varTypeIsStruct(value) || value->OperIs(GT_FIELD_LIST))
@@ -2666,7 +2653,7 @@ void InterpCodeGen::EmitReturn(GenTree* node)
             EmitReturnStruct(src, comp->info.compCompHnd->getClassSize(comp->info.compMethodInfo->args.retTypeClass));
             break;
         default:
-            Emit(comp->compLocallocUsed ? INTOP_RET_LOCALLOC : INTOP_RET, src);
+            Emit(INTOP_RET, src);
             break;
     }
 }
@@ -3031,50 +3018,6 @@ void InterpCodeGen::EmitNode(int32_t index)
             else
             {
                 EmitLocalStore(store->TypeGet(), dst, UseAs(store->TypeGet(), store->Data()));
-            }
-            break;
-        }
-
-        case GT_STORE_LCL_VARS:
-        {
-            // Stores the fields of a struct to separate locals
-            GenTreeStoreLclVars* store = node->AsStoreLclVars();
-            if (!store->Data()->IsCall())
-            {
-                Bailout("store of several fields"); // the locals could overlap the source
-            }
-            int32_t src = Use(store->Data());
-            for (unsigned i = 0; i < store->gtCount; i++)
-            {
-                GenTreeStoreLclVars::Destination& dest   = store->GetDestination(i);
-                LclVarDsc*                        varDsc = m_compiler->lvaGetDesc(dest.LclNum);
-                int32_t                           dst    = m_lclOffset[dest.LclNum];
-                if (dst < 0)
-                {
-                    continue; // not used
-                }
-                if (IsSmallInPlace(varDsc))
-                {
-                    if (m_inFilter)
-                    {
-                        EmitParentStore(varDsc->TypeGet(), dst, src + (int32_t)dest.Offset);
-                    }
-                    else
-                    {
-                        EmitLocalStore(varDsc->TypeGet(), dst, src + (int32_t)dest.Offset);
-                    }
-                }
-                else if (m_inFilter)
-                {
-                    int32_t temp = AllocTemp(TK_Other);
-                    m_toRelease.push_back(EncodeRelease(TK_Other, temp));
-                    Emit(LocalLoadOp(varDsc->TypeGet()), temp, src + (int32_t)dest.Offset);
-                    EmitParentStore(genActualType(varDsc), dst, temp);
-                }
-                else
-                {
-                    Emit(LocalLoadOp(varDsc->TypeGet()), dst, src + (int32_t)dest.Offset);
-                }
             }
             break;
         }
