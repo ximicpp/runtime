@@ -13747,7 +13747,13 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
         {
             interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
         }
-        if (InterpreterLookahead::IsEnabled() && !isForInterpreterTier1)
+        // The stub of a multicast delegate has a loop, and stubs are compiled only once
+        const bool isMulticastStub = ftn->IsILStub() && ftn->AsDynamicMethodDesc()->IsMulticastStub();
+        if (isMulticastStub && (InterpreterTieringManager::GetMode() != InterpreterTieringManager::Mode::Disabled))
+        {
+            interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER1);
+        }
+        if (InterpreterLookahead::IsEnabled() && !isForInterpreterTier1 && !isMulticastStub)
         {
             InterpreterLookahead::CalleeList callees;
             interpreterJitInfo.SetCalleeList(&callees);
