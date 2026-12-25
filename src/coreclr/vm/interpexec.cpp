@@ -1576,7 +1576,8 @@ static NOINLINE void PrepareAsyncHelperMethod(MethodDesc* targetMethod, InterpMe
     {
         targetIp = PrepareInterpreterCode(targetMethod, pFrame, pInterpreterFrame, ip);
     }
-    if (targetIp == NULL && targetMethod->GetCalliCookie() == NULL)
+    // An interpreted method is called through the stub too when the frames take INTERP_FRAME_LIST_SIZE
+    if (targetMethod->GetCalliCookie() == NULL)
     {
         InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
     }
@@ -1637,6 +1638,11 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
         // so that GC doesn't pick garbage in variables that were not yet written to.
         memset(pFrame->pStack, 0, pMethod->allocaSize);
     }
+
+    // Calls from a frame at or below this address start another InterpExecMethod. It depends on the calling frame only, not on
+    // whether that already has a next one: INTOP_CALL_FINALLY can add a frame here too. A P/Invoke method is the exception,
+    // because its call stub can call the native function directly, without the IL stub.
+    const TADDR frameListEnd = (TADDR)pInterpreterFrame - INTERP_FRAME_LIST_SIZE;
 
     int32_t returnOffset, callArgsOffset, methodSlot;
     bool frameNeedsTailcallUpdate = false;
@@ -3712,6 +3718,18 @@ SWITCH_OPCODE:
                             }
                             else
                             {
+                                if (UNLIKELY((TADDR)pFrame <= frameListEnd) && !targetMethod->IsPInvoke())
+                                {
+                                    // The arguments are not reported to the GC once they are shifted
+                                    if (targetMethod->GetCalliCookie() == NULL)
+                                    {
+                                        InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
+                                    }
+                                    ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, pTargetMethod->argsSize);
+                                    InvokeManagedMethod(targetMethod, LOCAL_VAR_ADDR(callArgsOffset, int8_t), returnValueAddress, (PCODE)NULL, pInterpreterFrame->GetContinuationPtr());
+                                    INTOP_NEXT;
+                                }
+
                                 ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, pTargetMethod->argsSize);
 
                                 // Allocate child frame.
@@ -3836,6 +3854,12 @@ CALL_INTERP_METHOD:
                     {
                         // Save current execution state for when we return from called method
                         pFrame->ip = ip;
+
+                        if (UNLIKELY((TADDR)pFrame <= frameListEnd) && !targetMethod->IsPInvoke())
+                        {
+                            InvokeManagedMethod(targetMethod, callArgsAddress, returnValueAddress, (PCODE)NULL, pInterpreterFrame->GetContinuationPtr());
+                            INTOP_NEXT;
+                        }
 
                         // Allocate child frame.
                         {
