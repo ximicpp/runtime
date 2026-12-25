@@ -298,6 +298,10 @@ void DefaultPolicy::NoteBool(InlineObservation obs, bool value)
                 m_IsIntrinsicType = value;
                 break;
 
+            case InlineObservation::CALLEE_HAS_COMPILED_CODE:
+                m_HasCompiledCode = value;
+                break;
+
             case InlineObservation::CALLEE_IS_INSTANCE_CTOR:
                 m_IsInstanceCtor = value;
                 break;
@@ -878,8 +882,12 @@ int DefaultPolicy::DetermineCallsiteNativeSizeEstimate(CORINFO_METHOD_INFO* meth
     int callsiteSize = 55; // Direct call take 5 native bytes; indirect call takes 6 native bytes.
 
 #ifdef TARGET_INTERP
-    // A call costs the interpreter about as much as ten simple instructions
-    callsiteSize += 400;
+    // A call costs the interpreter about as much as ten simple instructions. This is not worth it if the callee is
+    // machine code, because inlined code is interpreted.
+    if (!m_HasCompiledCode)
+    {
+        callsiteSize += 400;
+    }
 #endif // TARGET_INTERP
 
     if (methInfo->args.hasImplicitThis())
@@ -1426,6 +1434,9 @@ void ExtendedDefaultPolicy::NoteInt(InlineObservation obs, int value)
             assert(value != 0);
             m_CodeSize           = static_cast<unsigned>(value);
             unsigned maxCodeSize = static_cast<unsigned>(JitConfig.JitExtDefaultPolicyMaxIL());
+#ifdef TARGET_INTERP
+            maxCodeSize *= m_HasCompiledCode ? 1 : 2;
+#endif // TARGET_INTERP
 
             // TODO: Enable for PgoSource::Static as well if it's not the generic profile we bundle.
             if (m_HasProfileWeights && (m_RootCompiler->fgHaveTrustedProfileWeights()))
@@ -1499,6 +1510,9 @@ void ExtendedDefaultPolicy::NoteInt(InlineObservation obs, int value)
                      !m_ArgFeedsIsKnownConst)
             {
                 unsigned bbLimit = (unsigned)JitConfig.JitExtDefaultPolicyMaxBB();
+#ifdef TARGET_INTERP
+                bbLimit *= m_HasCompiledCode ? 1 : 2;
+#endif // TARGET_INTERP
                 if (m_IsPrejitRoot)
                 {
                     // We're not able to recognize arg-specific foldable branches

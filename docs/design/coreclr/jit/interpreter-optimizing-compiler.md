@@ -19,7 +19,8 @@ executable.
 ### Goals
 
 - Higher throughput of interpreted code that runs often, without a change in behavior.
-- No measurable cost when it is not enabled, see [When the feature is off](#when-the-feature-is-off).
+- Little cost when it is not enabled, up to 1.5 % in the measurements so far, see
+  [When the feature is off](#when-the-feature-is-off).
 - One interpreter: one bytecode format, one execution loop, one frame layout, one model for GC and exception handling.
 - Nothing to maintain twice. The optimizer has no IL importer and no optimizations of its own.
 
@@ -149,6 +150,18 @@ much as ten simple instructions, so 40 bytes are added (`DefaultPolicy::Determin
 IL size and the number of basic blocks of a callee are twice as high as for compiled code. Higher limits make the bytecode larger
 and the compilation slower without further benefit.
 
+None of this applies to a callee that has machine code, because the inlined copy is interpreted. The runtime marks these methods
+when interpreted code calls them (`MethodDesc::PoisonInterpreterCode`), and reports them to the optimizer with
+`CORINFO_FLG_COMPILED`.
+
+Inlining also stops when the method has about 200 locals, instead of about 900. The memory that the largest compilation needs
+often stays with the process, and a few methods needed five times as much as all others. The limit did not make a simulated
+application slower. A very large method with hundreds of small calls can take two to three times as long as without it. That is
+still only a quarter of the time with the interpreter's compiler.
+
+Methods that would need a GS cookie, for example because of a small `localloc`, are not inlined, because the caller could not be
+optimized then. Every `async` method calls such methods.
+
 ### Frame
 
 Every value has a slot in the interpreter frame:
@@ -189,6 +202,9 @@ The optimizer uses the call opcodes of the interpreter's compiler, and its conve
 area, which becomes the parameter area of the callee. Results are written in units of eight bytes. A struct result therefore goes
 directly to its destination only if it fills complete slots, and through a temporary otherwise (`InterpCodeGen::FillsSlots`).
 
+Native functions can write a struct result while they still read the memory that their arguments point to, for example in
+`x = Native(&x)`. These results always go through a temporary (`InterpCodeGen::IsNativeStructCall`).
+
 P/Invoke methods without marshalling are called with `INTOP_CALL_PINVOKE`, and all others through their IL stub. The two compilers
 have to make the same choice, because the call stub of a method remembers its target.
 
@@ -197,6 +213,13 @@ have to make the same choice, because the call stub of a method remembers its ta
 RyuJIT folds field offsets into addresses, so an access through a null reference has a small address that is not always zero. The
 load and store opcodes treat every address in the null area as a null reference. The limit is 64 KB (1 KB on wasm), as for access
 violations in compiled code. RyuJIT emits explicit null checks for larger offsets.
+
+### Hardware-dependent members
+
+A result must not change when a method is optimized. Tier 0 calls members such as `Vector128.IsHardwareAccelerated`,
+`double.MaxNative` and `Vector128.Sum`, whose precompiled versions use the instructions of the hardware. The optimizer calls them
+too. It neither knows their value nor inlines their IL, which can have other results. Therefore it cannot remove the code for
+hardware that does not support an instruction. Only the payload and the sign of a NaN can change.
 
 ### Memory model
 
@@ -208,8 +231,8 @@ The information uses the existing encoder and decoder, with offsets relative to 
 
 - Locals and temporaries with references are *untracked*: they are zeroed on entry and reported for the whole method. References,
   byrefs and other values use different temporaries, so that a slot never changes its kind.
-- Outgoing arguments are reported as pinned interior pointers from their store to the end of the call, because the callee can
-  report them as well.
+- Outgoing arguments are reported as pinned interior pointers during the call instruction, also while the runtime looks up the
+  target, because the callee can report them as well.
 
 An object can stay alive until the method that used it returns, also if the method that used it was inlined. That is allowed, and
 the JIT does the same without optimizations. Two tests expect exact lifetimes and fail: `JIT/Methodical/Arrays/misc/arrres_il_r`
@@ -239,13 +262,6 @@ exceptions from preparing the target to the call, as it does for exceptions from
 - Locations of variables are not reported.
 - Profilers and event listeners see the second compilation in the same way as any other compilation of a method.
 
-## Differences from tier 0
-
-The optimizer inlines the IL implementation of `MaxNative` and `MinNative` of `double` and `float`, `x > y ? x : y`. The
-interpreter's compiler calls the precompiled version, which uses a machine instruction. The results can differ if an operand is NaN
-or if both are zeros with different signs. The documentation of these methods allows this, and results differ between
-architectures too.
-
 ## Fallback
 
 The optimizer finds out whether it supports a method before it allocates memory for the result. It returns `CORJIT_SKIPPED` for
@@ -254,9 +270,8 @@ The optimizer finds out whether it supports a method before it allocates memory 
 - runtime async methods,
 - explicit tail calls that would need a helper, because the helpers identify the caller by its native return address, and `jmp`,
 - `varargs` methods and methods with `UnmanagedCallersOnlyAttribute`,
-- `localloc`, unless it is small and has a constant size,
+- `localloc`, and structs with fixed buffers, because these methods need a GS cookie,
 - parameters and arguments that need an alignment of more than eight bytes,
-- methods that need a GS cookie,
 - LIR nodes without an implementation.
 
 The caller then uses the interpreter's compiler. This keeps the optimizer simple: a gap costs performance, not correctness.
@@ -291,10 +306,10 @@ size. Without it, `DOTNET_InterpTieredCompilation` has no effect there.
 - `FEATURE_INTERPRETER_DIRECT_CALLS` is off in these builds. It removes the virtual functions of `ICorJitInfo`, and the optimizer
   calls the runtime through them.
 - The optimizer needs no executable memory, and no code is loaded or generated at run time.
-- The library `coreclr` grows by 1.9 MB on arm64, or 0.6 MB compressed.
+- The library `coreclr` grows by 1.9 MB on arm64 (0.8 MB with gzip, 0.6 MB with xz).
 
 This was tested on macOS arm64 with `FEATURE_DYNAMIC_CODE_COMPILED=0`, which is the configuration of iOS, also with
-`DOTNET_ReadyToRun=0` in a process that could not get any executable memory, and on an iPhone.
+`DOTNET_ReadyToRun=0` in a process that could not get any executable memory.
 
 ## Testing
 

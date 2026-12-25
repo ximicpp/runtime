@@ -2148,10 +2148,11 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
         {
             // See ArgumentSlot
         }
-        else if ((IsLastInstr(INTOP_MOV_8, 3) || IsLastInstr(INTOP_MOV_4, 3)) && (m_code[mov + 1] >= m_callArgs) &&
-                 (src < m_callArgs))
+        else if ((IsLastInstr(INTOP_MOV_8, 3) || (IsLastInstr(INTOP_MOV_4, 3) && (mov == m_lastArgMove))) &&
+                 (m_code[mov + 1] >= m_callArgs) && (src < m_callArgs))
         {
-            // Arguments have a full slot each, so it does not matter that this copies 8 bytes
+            // Primitive arguments have a full slot each, so it does not matter that this copies 8 bytes. A field of a
+            // struct argument does not: the other half of its slot, or the next slot, can already have its value.
             int32_t firstDst = m_code[mov + 1];
             int32_t firstSrc = m_code[mov + 2];
             RemoveLastInstr();
@@ -2159,7 +2160,8 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
         }
         else
         {
-            Emit((genTypeSize(genActualType(node)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4, dst, src);
+            Emit((genTypeSize(type) == 8) ? INTOP_MOV_8 : INTOP_MOV_4, dst, src);
+            m_lastArgMove = m_lastInstr;
         }
     }
     ReleaseConsumed(mark);
@@ -2281,6 +2283,19 @@ bool InterpCodeGen::IsMarshaledPInvoke(CORINFO_METHOD_HANDLE method)
     return comp->info.compCompHnd->pInvokeMarshalingRequired(method, &sig);
 }
 
+//------------------------------------------------------------------------
+// IsNativeStructCall: Whether this calls a native function that returns a struct. The native ABIs can pass a buffer for
+// the result, which must not overlap anything that the function can access, such as `x` in `x = Native(&x)`.
+//
+bool InterpCodeGen::IsNativeStructCall(GenTreeCall* call)
+{
+    if (call->IsHelperCall() || (call->gtRetClsHnd == NO_CLASS_HANDLE))
+    {
+        return false;
+    }
+    return call->IsUnmanaged() || (call->IsPInvoke() && !IsMarshaledPInvoke(call->gtCallMethHnd));
+}
+
 void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
 {
     if (call->IsTailCall())
@@ -2307,7 +2322,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
     {
         retBufLayout = m_compiler->typGetObjLayout(call->gtRetClsHnd);
         retAddr      = GetAddr(retBuf->GetNode());
-        if (retAddr.isLocal && FillsSlots(retBuf->GetNode(), retBufLayout->GetSize()))
+        if (retAddr.isLocal && FillsSlots(retBuf->GetNode(), retBufLayout->GetSize()) && !IsNativeStructCall(call))
         {
             dst = retAddr.localOffset;
         }
@@ -2436,6 +2451,8 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
                 continue;
             }
             ArgRange range;
+            // The IP of the frame is still callStart while the runtime looks up the target of a virtual call. It can also be
+            // the return address of the previous call. The slots then have other values, which conservative reporting allows.
             range.start = callStart;
             range.end   = (int32_t)m_code.size();
             if (varTypeIsStruct(arg.GetSignatureType()))
@@ -2748,7 +2765,8 @@ int32_t InterpCodeGen::DestFor(int32_t index)
     NodeInfo& info = m_nodes[index];
     GenTree*  node = info.node;
 
-    if ((info.user == index + 1) && !m_nodes[info.user].contained)
+    bool needsTemp = node->IsCall() && IsNativeStructCall(node->AsCall());
+    if ((info.user == index + 1) && !m_nodes[info.user].contained && !needsTemp)
     {
         GenTree* user = m_nodes[info.user].node;
         // Calls always write a full slot for a primitive result, which must not reach the neighbor of a small field.
@@ -2775,7 +2793,7 @@ int32_t InterpCodeGen::DestFor(int32_t index)
         }
     }
 
-    if (info.user >= 0)
+    if ((info.user >= 0) && !needsTemp)
     {
         int32_t slot = ArgumentSlot(index);
         if (slot >= 0)
@@ -2993,6 +3011,7 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
     m_block                      = block;
     m_lastInstr                  = -1;
     m_prevInstr                  = -1;
+    m_lastArgMove                = -1;
     m_blockOffset[block->bbNum] = (int32_t)m_code.size();
     m_inLoop                     = block->getBBWeight(m_compiler) >= 2 * m_compiler->fgFirstBB->getBBWeight(m_compiler);
 

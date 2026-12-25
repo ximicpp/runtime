@@ -10,7 +10,11 @@ using System.Reflection.Emit;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 
 internal static class Native
@@ -20,6 +24,47 @@ internal static class Native
 
     [DllImport("libc", EntryPoint = "usleep")]
     public static extern int SleepUnix(uint microseconds);
+
+    // These return the bytes at the source, rotated by one. They write the result while they read the source.
+    [DllImport("pinvoke", EntryPoint = "rotateBytes3")]
+    public static extern unsafe Bytes3 RotateBytes3(Bytes3* source);
+
+    [DllImport("pinvoke", EntryPoint = "rotateBytes5")]
+    public static extern unsafe Bytes5 RotateBytes5(Bytes5* source);
+
+    [DllImport("pinvoke", EntryPoint = "rotateBytes6")]
+    public static extern unsafe Bytes6 RotateBytes6(Bytes6* source);
+
+    [DllImport("pinvoke", EntryPoint = "rotateBytes7")]
+    public static extern unsafe Bytes7 RotateBytes7(Bytes7* source);
+
+    [DllImport("pinvoke", EntryPoint = "rotateBytes24")]
+    public static extern unsafe Bytes24 RotateBytes24(Bytes24* source);
+}
+
+internal struct Bytes3
+{
+    public byte A, B, C;
+}
+
+internal struct Bytes5
+{
+    public byte A, B, C, D, E;
+}
+
+internal struct Bytes6
+{
+    public byte A, B, C, D, E, F;
+}
+
+internal struct Bytes7
+{
+    public byte A, B, C, D, E, F, G;
+}
+
+internal struct Bytes24
+{
+    public long A, B, C;
 }
 
 // Runs with DOTNET_InterpTieredCompilation, see the project files. The methods are compiled by the interpreter's
@@ -48,6 +93,31 @@ public unsafe class InterpreterOptimizer
     [MethodImpl(NoInlining)]
     private static string CallInlined() => Inlined() + "!";
 
+    // Every async method contains calls to methods with a small localloc
+    [MethodImpl(NoInlining)]
+    private static async Task<string> CallInlinedAsync(Task task)
+    {
+        await task;
+        return Inlined() + "!";
+    }
+
+    private static void CheckOptimized(Func<string> method, string expected)
+    {
+        Stopwatch time = Stopwatch.StartNew();
+        string actual;
+        int calls = 0;
+        do
+        {
+            actual = method();
+            if (++calls > WarmUp)
+            {
+                Thread.Sleep(1);
+            }
+        }
+        while ((actual != expected) && (time.Elapsed < TimeSpan.FromMinutes(1)));
+        Assert.Equal(expected, actual);
+    }
+
     // The optimizing compiler is not a part of every build
     private static bool HasOptimizer()
     {
@@ -60,25 +130,11 @@ public unsafe class InterpreterOptimizer
     [Fact]
     public static void MethodsAreOptimized()
     {
-        if (!HasOptimizer())
+        if (HasOptimizer())
         {
-            return;
+            CheckOptimized(CallInlined, nameof(CallInlined) + "!!");
+            CheckOptimized(() => CallInlinedAsync(Task.CompletedTask).Result, "MoveNext!!");
         }
-
-        string expected = nameof(CallInlined) + "!!";
-        Stopwatch time = Stopwatch.StartNew();
-        string actual;
-        int calls = 0;
-        do
-        {
-            actual = CallInlined();
-            if (++calls > WarmUp)
-            {
-                Thread.Sleep(1);
-            }
-        }
-        while ((actual != expected) && (time.Elapsed < TimeSpan.FromMinutes(1)));
-        Assert.Equal(expected, actual);
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -154,6 +210,436 @@ public unsafe class InterpreterOptimizer
             Assert.Equal(88, SmallResultIntoLocal(42));
             ThreeInts result = ReturnResult(i);
             Assert.Equal((1, i, 3), (result.A, result.B, result.C));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Arguments: moves of arguments are combined, and arguments are computed in the slots that the callee reads
+
+    private struct ReferenceAndInts
+    {
+        public object Reference;
+        public int A;
+        public int B;
+    }
+
+    private struct ReferenceAndFloats
+    {
+        public object Reference;
+        public float A;
+        public int B;
+        public float C;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static int TakeStructAndAddress(ReferenceAndInts value, out int result, int x, int y)
+    {
+        result = x + value.A + value.B;
+        return y;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static int PassStructAndAddress(int x, int y)
+    {
+        int result;
+        return TakeStructAndAddress(default, out result, x, y) + result;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static long TakeStructAndLong(ReferenceAndInts value, long x, int y) => value.A + value.B + x + y;
+
+    [MethodImpl(NoInlining)]
+    private static long PassStructAndLong(int x, long y) => TakeStructAndLong(default, y * 3, x);
+
+    [MethodImpl(NoInlining)]
+    private static double TakeStructAndDouble(ReferenceAndFloats value, double x, int y, float z) =>
+        value.A + value.B + value.C + x + y + z;
+
+    [MethodImpl(NoInlining)]
+    private static double PassStructAndDouble(int x, double y, float z) =>
+        TakeStructAndDouble(new ReferenceAndFloats { A = z, B = x, C = z * 2 }, y * 3, x, z);
+
+    // The slot has an int until the first call returns, and the reference to a string after that
+    [MethodImpl(NoInlining)]
+    private static string CollectAndFormat(int value)
+    {
+        GC.Collect();
+        return value.ToString();
+    }
+
+    [MethodImpl(NoInlining)]
+    private static int TakeReference(object value) => ((string)value).Length;
+
+    [MethodImpl(NoInlining)]
+    private static int PassResult(int value) => TakeReference(CollectAndFormat(value));
+
+    [Fact]
+    public static void Arguments()
+    {
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Assert.Equal(100, PassStructAndAddress(40, 60));
+            Assert.Equal(16, PassStructAndLong(1, 5));
+            Assert.Equal(25, PassStructAndDouble(2, 5, 1.5f));
+        }
+        for (int i = 0; i < 50; i++)
+        {
+            Assert.Equal(5, PassResult(12345));
+        }
+    }
+
+    // Native functions can get a buffer for their result, which must not overlap the memory that they read. Windows x64
+    // uses one for structs of 3, 5, 6 and 7 bytes, too.
+
+    private struct Holder
+    {
+        public byte Before;
+        public Bytes3 Bytes3;
+        public byte Between;
+        public Bytes24 Bytes24;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static void SetBytes(void* bytes, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            ((byte*)bytes)[i] = (byte)(i + 1);
+        }
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string ToHex(void* bytes, int count) => Convert.ToHexString(new ReadOnlySpan<byte>(bytes, count));
+
+    [MethodImpl(NoInlining)]
+    private static string RotateBytes3()
+    {
+        Bytes3 bytes;
+        SetBytes(&bytes, 3);
+        bytes = Native.RotateBytes3(&bytes);
+        bytes = Native.RotateBytes3(&bytes);
+        return ToHex(&bytes, 3);
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string RotateBytes5()
+    {
+        Bytes5 bytes;
+        SetBytes(&bytes, 5);
+        bytes = Native.RotateBytes5(&bytes);
+        bytes = Native.RotateBytes5(&bytes);
+        return ToHex(&bytes, 5);
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string RotateBytes6()
+    {
+        Bytes6 bytes;
+        SetBytes(&bytes, 6);
+        bytes = Native.RotateBytes6(&bytes);
+        bytes = Native.RotateBytes6(&bytes);
+        return ToHex(&bytes, 6);
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string RotateBytes7()
+    {
+        Bytes7 bytes;
+        SetBytes(&bytes, 7);
+        bytes = Native.RotateBytes7(&bytes);
+        bytes = Native.RotateBytes7(&bytes);
+        return ToHex(&bytes, 7);
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string RotateBytes24()
+    {
+        Bytes24 bytes;
+        SetBytes(&bytes, 24);
+        bytes = Native.RotateBytes24(&bytes);
+        bytes = Native.RotateBytes24(&bytes);
+        return ToHex(&bytes, 24);
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string RotateFields()
+    {
+        Holder holder = default;
+        SetBytes(&holder.Bytes3, 3);
+        SetBytes(&holder.Bytes24, 24);
+        holder.Bytes3 = Native.RotateBytes3(&holder.Bytes3);
+        holder.Bytes24 = Native.RotateBytes24(&holder.Bytes24);
+        return $"{holder.Before} {ToHex(&holder.Bytes3, 3)} {holder.Between} {ToHex(&holder.Bytes24, 24)}";
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string RotateWithPointer()
+    {
+        delegate*<Bytes24*, Bytes24> rotate = &Native.RotateBytes24;
+        Bytes24 bytes;
+        SetBytes(&bytes, 24);
+        bytes = rotate(&bytes);
+        return ToHex(&bytes, 24);
+    }
+
+    [Fact]
+    public static void NativeStructResults()
+    {
+        const string Rotated24 = "02030405060708090A0B0C0D0E0F10111213141516171801";
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Assert.Equal("030102", RotateBytes3());
+            Assert.Equal("0304050102", RotateBytes5());
+            Assert.Equal("030405060102", RotateBytes6());
+            Assert.Equal("03040506070102", RotateBytes7());
+            Assert.Equal("030405060708090A0B0C0D0E0F1011121314151617180102", RotateBytes24());
+            Assert.Equal($"0 020301 0 {Rotated24}", RotateFields());
+            Assert.Equal(Rotated24, RotateWithPointer());
+        }
+    }
+
+    // The GC must know the arguments of a call while the runtime looks up its target
+
+    private abstract class Target
+    {
+        public string Name;
+
+        public abstract bool CallVirtual(string first, object second, string third);
+
+        [MethodImpl(NoInlining)]
+        protected bool Check(string first, object second, string third)
+        {
+            // Overwrites the memory that the objects have been moved away from
+            for (int i = 0; i < 60; i++)
+            {
+                byte[] array = new byte[4000];
+                Array.Fill(array, (byte)0xEE);
+                s_object = array;
+            }
+            GC.Collect(0);
+            return (Name[0] == 't') && (first[0] == 'a') && (((string)second)[0] == 'b') && (third[0] == 'c');
+        }
+    }
+
+    private interface ITarget
+    {
+        bool CallInterface(string first, object second, string third);
+    }
+
+    private sealed class Target<T> : Target, ITarget
+    {
+        public override bool CallVirtual(string first, object second, string third) => Check(first, second, third);
+        public bool CallInterface(string first, object second, string third) => Check(first, second, third);
+    }
+
+    private struct Pair<T, U>
+    {
+    }
+
+    private delegate bool OpenDelegate(Target target, string first, object second, string third);
+
+    private static readonly OpenDelegate s_openDelegate = typeof(Target).GetMethod("CallVirtual").CreateDelegate<OpenDelegate>();
+
+    [MethodImpl(NoInlining)]
+    private static string NewString(char first, int i)
+    {
+        s_object = new byte[200];
+        return first + i.ToString();
+    }
+
+    [MethodImpl(NoInlining)]
+    private static object NewTarget(Type type, int i)
+    {
+        s_object = new byte[300];
+        Target target = (Target)Activator.CreateInstance(type);
+        target.Name = NewString('t', i);
+        return target;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static bool CallVirtual(Type type, int i) =>
+        ((Target)NewTarget(type, i)).CallVirtual(NewString('a', i), NewString('b', i), NewString('c', i));
+
+    [MethodImpl(NoInlining)]
+    private static bool CallInterface(Type type, int i) =>
+        ((ITarget)NewTarget(type, i)).CallInterface(NewString('a', i), NewString('b', i), NewString('c', i));
+
+    [MethodImpl(NoInlining)]
+    private static bool CallOpenDelegate(Type type, int i) =>
+        s_openDelegate((Target)NewTarget(type, i), NewString('a', i), NewString('b', i), NewString('c', i));
+
+    [Fact]
+    public static void ArgumentsDuringLookup()
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            Assert.True(CallVirtual(typeof(Target<int>), i));
+            Assert.True(CallInterface(typeof(Target<int>), i));
+            Assert.True(CallOpenDelegate(typeof(Target<int>), i));
+        }
+
+        // A limit for each type, because this thread can hardly run while the other one collects all the time
+        int limit = 0;
+        bool stop = false;
+        Thread collector = new Thread(() =>
+        {
+            int count = 0;
+            while (!Volatile.Read(ref stop))
+            {
+                if (count < Volatile.Read(ref limit))
+                {
+                    GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    count++;
+                }
+                Thread.Yield();
+            }
+        });
+        collector.Start();
+        try
+        {
+            // Only the first call of a method looks up its target
+            Type[] types = { typeof(byte), typeof(short), typeof(int), typeof(long), typeof(float), typeof(double), typeof(char) };
+            int i = 0;
+            foreach (Type first in types)
+            {
+                foreach (Type second in types)
+                {
+                    foreach (Type third in types)
+                    {
+                        Type type = typeof(Pair<,>).MakeGenericType(typeof(Pair<,>).MakeGenericType(first, second), third);
+                        type = typeof(Target<>).MakeGenericType(type);
+                        Volatile.Write(ref limit, (i + 1) * 10);
+                        Assert.True((i++ % 3) switch
+                        {
+                            0 => CallVirtual(type, i),
+                            1 => CallInterface(type, i),
+                            _ => CallOpenDelegate(type, i),
+                        });
+                    }
+                }
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref stop, true);
+            collector.Join();
+        }
+    }
+
+    // Vector<T> can be larger than its two fields
+
+    private struct VectorAndInt<T>
+    {
+        public Vector<T> Vector;
+        public int Int;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static void CopyThroughLocals<T>(ref T source, ref T destination)
+    {
+        T first = source;
+        s_calls++;
+        T second = first;
+        s_calls++;
+        destination = second;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static T CopyInCatch<T>(T value, T other)
+    {
+        T local = value;
+        try
+        {
+            GetLength(null);
+        }
+        catch (NullReferenceException)
+        {
+            return local;
+        }
+        return other;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static int GetLength(string value) => value.Length;
+
+    [MethodImpl(NoInlining)]
+    private static T PassAndReturn<T>(int before, T value, long after) => value;
+
+    [Fact]
+    public static void VectorCopies()
+    {
+        double[] doubles = new double[Vector<double>.Count];
+        for (int i = 0; i < doubles.Length; i++)
+        {
+            doubles[i] = i + 1.5;
+        }
+        Vector<double> vector = new Vector<double>(doubles);
+        VectorAndInt<double> vectorAndInt = new VectorAndInt<double> { Vector = vector, Int = 42 };
+
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Vector<double> copy = default;
+            CopyThroughLocals(ref vector, ref copy);
+            Assert.Equal(vector, copy);
+            Assert.Equal(vector, PassAndReturn(1, vector, 2));
+
+            VectorAndInt<double> copyWithInt = default;
+            CopyThroughLocals(ref vectorAndInt, ref copyWithInt);
+            Assert.Equal((vector, 42), (copyWithInt.Vector, copyWithInt.Int));
+
+            Vector<float> narrow = Vector.Narrow(vector, vector);
+            for (int j = 0; j < doubles.Length; j++)
+            {
+                Assert.Equal((float)doubles[j], narrow[j]);
+                Assert.Equal((float)doubles[j], narrow[j + doubles.Length]);
+            }
+        }
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.Equal(vector, CopyInCatch(vector, default));
+        }
+    }
+
+    // Members that depend on the hardware have the same result in all methods
+
+    [MethodImpl(NoInlining)]
+    private static string GetHardwareSupport() =>
+        $"{Vector.IsHardwareAccelerated} {Vector128.IsHardwareAccelerated} {X86Base.IsSupported} {ArmBase.IsSupported}";
+
+    [MethodImpl(NoInlining)]
+    private static double MaxNative(double x, double y) => double.MaxNative(x, y);
+
+    [MethodImpl(NoInlining)]
+    private static float MinNative(float x, float y) => float.MinNative(x, y);
+
+    [MethodImpl(NoInlining)]
+    private static int ConvertToInt32Native(double x) => double.ConvertToIntegerNative<int>(x);
+
+    [MethodImpl(NoInlining)]
+    private static float Sum(Vector128<float> x) => Vector128.Sum(x);
+
+    [Fact]
+    public static void HardwareSupport()
+    {
+        Type[] types = { typeof(Vector), typeof(Vector128), typeof(X86Base), typeof(ArmBase) };
+        string expected = string.Join(' ', Array.ConvertAll(types, type =>
+            (type.GetProperty("IsHardwareAccelerated") ?? type.GetProperty("IsSupported")).GetValue(null)));
+        Func<double, double, double> maxNative = typeof(double).GetMethod("MaxNative").CreateDelegate<Func<double, double, double>>();
+        Func<float, float, float> minNative = typeof(float).GetMethod("MinNative").CreateDelegate<Func<float, float, float>>();
+        long max = BitConverter.DoubleToInt64Bits(maxNative(0.0, -0.0));
+        int min = BitConverter.SingleToInt32Bits(minNative(-0.0f, 0.0f));
+        int converted = typeof(double).GetMethod("ConvertToIntegerNative").MakeGenericMethod(typeof(int))
+            .CreateDelegate<Func<double, int>>()(double.NaN);
+        Vector128<float> negativeZeros = Vector128.Create(-0.0f);
+        int sum = BitConverter.SingleToInt32Bits(typeof(Vector128).GetMethod("Sum").MakeGenericMethod(typeof(float))
+            .CreateDelegate<Func<Vector128<float>, float>>()(negativeZeros));
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Assert.Equal(expected, GetHardwareSupport());
+            Assert.Equal(max, BitConverter.DoubleToInt64Bits(MaxNative(0.0, -0.0)));
+            Assert.Equal(min, BitConverter.SingleToInt32Bits(MinNative(-0.0f, 0.0f)));
+            Assert.Equal(converted, ConvertToInt32Native(double.NaN));
+            Assert.Equal(sum, BitConverter.SingleToInt32Bits(Sum(negativeZeros)));
         }
     }
 

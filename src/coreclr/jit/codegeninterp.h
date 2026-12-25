@@ -137,6 +137,7 @@ class InterpCodeGen
     int32_t*    m_blockOffset = nullptr;
     BasicBlock* m_block       = nullptr;
     int32_t     m_lastInstr   = -1; // start of the last instruction in the same block
+    int32_t     m_lastArgMove = -1; // start of the last instruction that moves a primitive argument to its slot
     int32_t     m_prevInstr   = -1; // start of the one before it
     bool        m_hasCall     = false;
     bool        m_inLoop      = false;
@@ -223,6 +224,7 @@ class InterpCodeGen
     void    EmitSwitch(GenTree* node);
     void    EmitReturn(GenTree* node);
     bool    IsMarshaledPInvoke(CORINFO_METHOD_HANDLE method);
+    bool    IsNativeStructCall(GenTreeCall* call);
     void    EmitCall(GenTreeCall* call, int32_t dst);
     bool    TryEmitHelper(GenTreeCall* call, int32_t dst);
     void    EmitArg(int32_t dst, CallArg& arg);

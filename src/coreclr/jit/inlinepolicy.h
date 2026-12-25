@@ -115,6 +115,7 @@ public:
         , m_ArgFeedsIsKnownConst(false)
         , m_InsideThrowBlock(false)
         , m_IsIntrinsicType(false)
+        , m_HasCompiledCode(false)
     {
         // empty
     }
@@ -192,6 +193,7 @@ protected:
     bool                    m_ArgFeedsIsKnownConst       : 1;
     bool                    m_InsideThrowBlock           : 1;
     bool                    m_IsIntrinsicType            : 1;
+    bool                    m_HasCompiledCode            : 1;
 };
 
 // ExtendedDefaultPolicy is a slightly more aggressive variant of

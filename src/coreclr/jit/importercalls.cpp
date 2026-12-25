@@ -3363,6 +3363,15 @@ GenTree* Compiler::impIntrinsic(CORINFO_CLASS_HANDLE    clsHnd,
         assert(!info.compMatchedVM);
     }
 
+#ifdef TARGET_INTERP
+    if (ni == NI_PRIMITIVE_ConvertToIntegerNative)
+    {
+        // Call the method, see impDependsOnHardware. Leave the method itself to the interpreter's compiler.
+        return mustExpand ? impUnsupportedNamedIntrinsic(CORINFO_HELP_THROW_NOT_IMPLEMENTED, method, sig, mustExpand)
+                          : nullptr;
+    }
+#endif // TARGET_INTERP
+
     // We specially support the following on all platforms to allow for dead
     // code optimization and to more generally support recursive intrinsics.
 
@@ -9435,6 +9444,17 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
         return;
     }
 
+#ifdef TARGET_INTERP
+    if ((methAttr & CORINFO_FLG_INTRINSIC) != 0)
+    {
+        if (impDependsOnHardware(lookupNamedIntrinsic(fncHandle)))
+        {
+            inlineResult->NoteFatal(InlineObservation::CALLEE_IS_NOINLINE);
+            return;
+        }
+    }
+#endif // TARGET_INTERP
+
     /* Cannot inline synchronized methods */
 
     if (methAttr & CORINFO_FLG_SYNCH)
@@ -9892,7 +9912,13 @@ void Compiler::impDevirtualizeCall(GenTreeCall*            call,
         // the method can't be inlined, so there's no danger here in
         // seeing this particular flag bit in different states between
         // the cached and fresh values.
-        if ((freshBaseMethodAttribs & ~CORINFO_FLG_DONT_INLINE) != (baseMethodAttribs & ~CORINFO_FLG_DONT_INLINE))
+        //
+        // CORINFO_FLG_FORCEINLINE is not reported any more if
+        // CORINFO_FLG_DONT_INLINE is. CORINFO_FLG_COMPILED can change with
+        // calls of the method, and only influences whether inlining is
+        // worthwhile.
+        const DWORD flagsToIgnore = CORINFO_FLG_DONT_INLINE | CORINFO_FLG_FORCEINLINE | CORINFO_FLG_COMPILED;
+        if ((freshBaseMethodAttribs & ~flagsToIgnore) != (baseMethodAttribs & ~flagsToIgnore))
         {
             assert(!"mismatched method attributes");
         }
@@ -11023,6 +11049,11 @@ void Compiler::impCheckCanInline(GenTreeCall*           call,
 
         bool const forceInline = (pParam->methAttr & CORINFO_FLG_FORCEINLINE) != 0;
 
+#ifdef TARGET_INTERP
+        inlineResult->NoteBool(InlineObservation::CALLEE_HAS_COMPILED_CODE,
+                               (pParam->methAttr & CORINFO_FLG_COMPILED) != 0);
+#endif // TARGET_INTERP
+
         compiler->impCanInlineIL(ftn, &methInfo, forceInline, inlineResult);
 
         if (inlineResult->IsFailure())
@@ -11465,6 +11496,39 @@ GenTree* Compiler::impMathIntrinsic(CORINFO_METHOD_HANDLE method,
 
     return op1;
 }
+
+#ifdef TARGET_INTERP
+//------------------------------------------------------------------------
+// impDependsOnHardware: Check for intrinsics whose precompiled version can have another result than their IL
+//
+// Arguments:
+//    ni -- identity returned by lookupNamedIntrinsic
+//
+// Returns:
+//    True if the intrinsic must be called, because the interpreter's compiler calls it. A result must not change when a
+//    method is optimized.
+//
+// Notes:
+//    Examples are the properties for hardware support, conversions of values that are out of range, and the sum of a
+//    vector of negative zeros.
+//
+bool Compiler::impDependsOnHardware(NamedIntrinsic ni)
+{
+    switch (ni)
+    {
+        case NI_IsSupported_Dynamic:
+        case NI_PRIMITIVE_ConvertToIntegerNative:
+        case NI_System_Math_MaxNative:
+        case NI_System_Math_MinNative:
+        case NI_System_Numerics_Intrinsic:
+        case NI_System_Runtime_Intrinsics_Intrinsic:
+            return true;
+
+        default:
+            return false;
+    }
+}
+#endif // TARGET_INTERP
 
 //------------------------------------------------------------------------
 // lookupNamedIntrinsic: map method to jit named intrinsic value
@@ -12673,6 +12737,14 @@ NamedIntrinsic Compiler::lookupNamedIntrinsic(CORINFO_METHOD_HANDLE method)
             }
         }
     }
+
+#ifdef TARGET_INTERP
+    // Call the property like the interpreter's compiler does, see impDependsOnHardware. The property itself calls itself.
+    if ((result == NI_IsSupported_False) && !gtIsRecursiveCall(method, false))
+    {
+        result = NI_IsSupported_Dynamic;
+    }
+#endif // TARGET_INTERP
 
     if (result == NI_Illegal)
     {

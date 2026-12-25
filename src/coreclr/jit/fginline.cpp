@@ -1188,7 +1188,15 @@ void Compiler::fgMorphCallInlineHelper(GenTreeCall* call, InlineResult* result, 
     }
 #endif // defined(DEBUG)
 
-    if (lvaHaveManyLocals(0.9f))
+#ifdef TARGET_INTERP
+    // More is inlined than for native targets. Without a lower limit, a few methods need so much memory that it determines
+    // the footprint of the process, but they don't get faster.
+    const float maxLocals = 0.2f;
+#else
+    const float maxLocals = 0.9f;
+#endif // TARGET_INTERP
+
+    if (lvaHaveManyLocals(maxLocals))
     {
         // For now, attributing this to call site, though it's really
         // more of a budget issue (lvaCount currently includes all
@@ -1430,6 +1438,12 @@ void Compiler::fgInvokeInlineeCompiler(GenTreeCall* call, InlineResult* inlineRe
         return;
     }
 
+#ifdef TARGET_INTERP
+    // Not from the VM, which can have a new answer
+    inlineResult->NoteBool(InlineObservation::CALLEE_HAS_COMPILED_CODE,
+                           (inlineCandidateInfo->methAttr & CORINFO_FLG_COMPILED) != 0);
+#endif // TARGET_INTERP
+
     // Set the trap to catch all errors (including recoverable ones from the EE)
     struct Param
     {
@@ -1574,6 +1588,15 @@ void Compiler::fgInvokeInlineeCompiler(GenTreeCall* call, InlineResult* inlineRe
         inlineResult->NoteFatal(InlineObservation::CALLEE_LACKS_RETURN);
         return;
     }
+
+#ifdef TARGET_INTERP
+    if (InlineeCompiler->getNeedsGSSecurityCookie())
+    {
+        // The interpreter has no GS cookies. The optimizer would have to leave the root method to the interpreter's compiler.
+        inlineResult->NoteFatal(InlineObservation::CALLEE_NEEDS_GS_COOKIE);
+        return;
+    }
+#endif // TARGET_INTERP
 
     // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     // The inlining attempt cannot be failed starting from this point.
