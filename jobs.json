@@ -1,5 +1,4 @@
 [
-  {"task": "interp-jit", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-jit-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-jit-tests", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-main-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-main-jit-tests", "arch": "x64", "os": "windows-2022"}
 ]
