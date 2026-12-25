@@ -59,9 +59,6 @@ struct InterpThreadContext
     // stack, and also needed for the GC to be able to scan the stack.
     PTR_INT8 pStackPointer;
 
-    // The thread that owns this context, so that entering the interpreter needs no thread local lookups
-    PTR_Thread pThread;
-
     FrameDataAllocator frameDataAllocator;
 
 #ifdef DEBUGGING_SUPPORTED
@@ -97,7 +94,7 @@ struct InterpThreadContext
     }
 #endif // DEBUGGING_SUPPORTED
 
-    InterpThreadContext(Thread* pThread);
+    InterpThreadContext();
     ~InterpThreadContext();
 };
 

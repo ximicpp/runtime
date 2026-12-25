@@ -6,6 +6,23 @@
 
 #include "intopsshared.h"
 
+// The conditions of comparisons, in the order of the opcode tables. _UN: unsigned, or for floating point, true if an
+// operand is NaN.
+enum RelopCond
+{
+    RC_EQ,
+    RC_NE,
+    RC_LT,
+    RC_LE,
+    RC_GT,
+    RC_GE,
+    RC_LT_UN,
+    RC_LE_UN,
+    RC_GT_UN,
+    RC_GE_UN,
+    RC_Count
+};
+
 //------------------------------------------------------------------------
 // InterpCodeGen: Translates a method's rationalized LIR into interpreter bytecode.
 //
@@ -119,7 +136,9 @@ class InterpCodeGen
 
     int32_t*    m_blockOffset = nullptr;
     BasicBlock* m_block       = nullptr;
-    int32_t     m_lastInstr   = -1; // start of the previous instruction in the same block
+    int32_t     m_lastInstr   = -1; // start of the last instruction in the same block
+    int32_t     m_prevInstr   = -1; // start of the one before it
+    bool        m_hasCall     = false;
     bool        m_inLoop      = false;
     bool        m_blockHasLabelMapping = false;
 
@@ -140,6 +159,18 @@ class InterpCodeGen
     int32_t NewDataItem(void* value);
     int32_t HelperData(CorInfoHelpFunc helper);
 
+    // Combined instructions
+    bool IsInstr(int32_t instr, int32_t end, InterpOpcode op, int32_t length);
+    bool IsLastInstr(InterpOpcode op, int32_t length);
+    void RemoveLastInstr();
+    bool IsTempSlot(int32_t offset);
+    bool TryFoldLoad(InterpOpcode load, int32_t operand, int32_t* base, int32_t* offset);
+    bool TryFoldConstant(int32_t operand, int32_t* bits);
+    bool TryFoldBoundsCheck(int32_t array, int32_t index);
+    bool TryEmitAddToField(int32_t base, int32_t offset, int32_t src);
+    bool TryEmitBinaryFolded(genTreeOps oper, var_types type, int32_t dst, int32_t a, int32_t b);
+    bool TryEmitBranchFolded(RelopCond cond, var_types type, int32_t a, int32_t b);
+
     // Temps
     int32_t AllocTemp(TempKind kind);
     TempKind KindOf(var_types type);
@@ -152,6 +183,7 @@ class InterpCodeGen
     int32_t   Use(GenTree* node);
     int32_t   UseAs(var_types type, GenTree* node);
     int32_t   Constant(int64_t value, bool is8);
+    void      EmitConstant(int32_t dst, int64_t value, bool is8);
     int32_t   LocalOffset(GenTreeLclVarCommon* node);
     bool      IsSmallInPlace(LclVarDsc* varDsc);
     bool      IsInParent(LclVarDsc* varDsc);
@@ -174,7 +206,7 @@ class InterpCodeGen
     void    EmitValue(GenTree* node, int32_t dst);
     void    EmitMove(var_types type, int32_t dst, int32_t src);
     void    EmitStructMove(int32_t dst, int32_t src, unsigned size);
-    void    EmitLoad(var_types type, int32_t dst, const AddrMode& am);
+    void    EmitLoad(var_types type, int32_t dst, const AddrMode& am, bool singleUse = false);
     void    EmitStore(var_types type, const AddrMode& am, int32_t src, bool barrier);
     int32_t EmitBase(const AddrMode& am, int32_t* offset);
     bool    IsScaledIndex(const AddrMode& am, var_types type);
@@ -194,6 +226,7 @@ class InterpCodeGen
     void    EmitCall(GenTreeCall* call, int32_t dst);
     bool    TryEmitHelper(GenTreeCall* call, int32_t dst);
     void    EmitArg(int32_t dst, CallArg& arg);
+    int32_t ArgumentSlot(int32_t index);
 
     void Layout();
     void EmitAll();

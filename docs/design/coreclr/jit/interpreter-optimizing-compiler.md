@@ -53,13 +53,15 @@ the setting.
 
 ### When the feature is off
 
-The optimizer is not loaded, no counters are emitted and no thread is created. Three changes to the interpreter apply in any case,
+The optimizer is not loaded, no counters are emitted and no thread is created. Two changes to the interpreter apply in any case,
 because the opcodes are shared:
 
 - Loads and stores through a pointer with an address below 64 KB throw `NullReferenceException`, see [Null checks](#null-checks).
   Before, only address zero did, and other small addresses ended the process.
-- Indirect calls and delegate calls remember the target of the last call.
-- The stub that enters the interpreter from compiled code passes the thread context along instead of looking it up twice.
+- Indirect calls and delegate calls remember the methods of the entry points that they have called.
+
+The handlers of the additional opcodes are at the end of the execution loop, so that those of the existing opcodes stay close
+together.
 
 ## Two-step compilation
 
@@ -139,6 +141,14 @@ The phases up to rationalization are those of the other targets. Lowering, regis
 
 `TARGET_INTERP` has 64-bit little-endian target properties. All parameters are passed on the interpreter stack, in IL order.
 
+### Inlining
+
+Inlining is the most important optimization here. RyuJIT weighs the size of the callee against the size of the call, multiplied by
+the expected benefit. For compiled code a call without arguments counts as 5.5 bytes. For the interpreter, a call costs about as
+much as ten simple instructions, so 40 bytes are added (`DefaultPolicy::DetermineCallsiteNativeSizeEstimate`). The limits for the
+IL size and the number of basic blocks of a callee are twice as high as for compiled code. Higher limits make the bytecode larger
+and the compilation slower without further benefit.
+
 ### Frame
 
 Every value has a slot in the interpreter frame:
@@ -158,18 +168,29 @@ node is *contained* in its user when there is an opcode for the combination. Eac
 generated. The `INTOP_J_*` opcodes cover
 
 - compare and branch, also with an immediate operand,
-- arithmetic with an immediate operand, and common pairs of operations,
-- loads and stores with an offset or a scaled index, and with a range check,
+- arithmetic with an immediate operand, or with a field as the second operand, and common pairs of operations,
+- loads and stores with an offset or a scaled index, and of array elements with a range check,
+- the addition of a value to a field,
+- the load of a field through another field, and two moves in a row,
 - the increment, compare and branch at the end of counted loops,
 - block and struct copies, and calls whose result goes directly to a local.
 
 A node is contained only if nothing between it and its user can change its value or observe that its side effects have moved.
+Some pairs, such as two moves, are only visible while the code is generated. An instruction is then combined with the previous one,
+unless a branch can go in between.
+
+An opcode has to earn its place. Each group of opcodes was left out in turn, and the groups without a measurable effect were
+removed again, for example branches that compare a field with a constant, conditional selection and the address of an array
+element.
 
 ### Calls
 
 The optimizer uses the call opcodes of the interpreter's compiler, and its conventions. Arguments are written to the outgoing
 area, which becomes the parameter area of the callee. Results are written in units of eight bytes. A struct result therefore goes
 directly to its destination only if it fills complete slots, and through a temporary otherwise (`InterpCodeGen::FillsSlots`).
+
+P/Invoke methods without marshalling are called with `INTOP_CALL_PINVOKE`, and all others through their IL stub. The two compilers
+have to make the same choice, because the call stub of a method remembers its target.
 
 ### Null checks
 
@@ -190,9 +211,13 @@ The information uses the existing encoder and decoder, with offsets relative to 
 - Outgoing arguments are reported as pinned interior pointers from their store to the end of the call, because the callee can
   report them as well.
 
-An object can stay alive until the method that used it returns. That is allowed, and the JIT does the same without optimizations.
-Tests that expect exact lifetimes fail, such as `JIT/Methodical/Arrays/misc/arrres_il_r`. Reporting the lifetimes that the JIT
-already computes would fix this and also save zeroing the slots.
+An object can stay alive until the method that used it returns, also if the method that used it was inlined. That is allowed, and
+the JIT does the same without optimizations. Two tests expect exact lifetimes and fail: `JIT/Methodical/Arrays/misc/arrres_il_r`
+and `JIT/Directed/lifetime/lifetime1`.
+
+The JIT already computes the lifetimes, and reporting them would also save zeroing the slots. The difficulty is that an interpreter
+frame that waits for a callee has the same code offset as the instruction after the call. The destination of the call has no valid
+value at the first time, and must be reported at the second. The stack walk would have to tell the two apart.
 
 ### Exceptions
 
@@ -206,6 +231,11 @@ exceptions from preparing the target to the call, as it does for exceptions from
 ### Debugging and profiling
 
 - IL offsets follow the rules of the native targets. Code of an inlined method belongs to the call. Stack traces show line numbers.
+- Breakpoints and steps work as in the bytecode of tier 0. The debugger has to know the branches in order to step over them, see
+  `InterpOpIsCondBranch` in `intops.h`.
+- If a debugger attaches later, a method can have two versions, and frames from before the replacement still run the old one.
+  `InterpMethod::pReplacedCode` leads to it, so that breakpoints are set in both versions, and addresses in the old one belong to
+  the right debug information.
 - Locations of variables are not reported.
 - Profilers and event listeners see the second compilation in the same way as any other compilation of a method.
 
@@ -264,8 +294,7 @@ size. Without it, `DOTNET_InterpTieredCompilation` has no effect there.
 - The library `coreclr` grows by 1.9 MB on arm64, or 0.6 MB compressed.
 
 This was tested on macOS arm64 with `FEATURE_DYNAMIC_CODE_COMPILED=0`, which is the configuration of iOS, also with
-`DOTNET_ReadyToRun=0` in a process that could not get any executable memory. It has not been tested on
-a device.
+`DOTNET_ReadyToRun=0` in a process that could not get any executable memory, and on an iPhone.
 
 ## Testing
 
@@ -276,8 +305,8 @@ a device.
   compiled by the optimizer when it is first called, including those of the libraries. The test scenario `interpmode1_optimized`
   runs the existing tests with these settings. The IL tests under `src/tests/JIT` are especially useful, because the optimizer
   has to handle IL that no C# compiler generates.
-- `DOTNET_InterpTieredCompilation=1` tests the replacement of bytecode while methods run. The test scenario is
-  `interpmode1_tiering`.
+- `DOTNET_InterpTieredCompilation=1` tests the replacement of bytecode while methods run, and methods that are called by both kinds
+  of bytecode. The test scenario is `interpmode1_tiering`.
 - Checked builds validate the IR after each phase, as for other targets. `DOTNET_JitDump` works and ends with the bytecode.
   In these builds, `DOTNET_JitDisasm` prints the bytecode of a method, and the dump of a method that was skipped contains the reason.
   `DOTNET_JitDisasmSummary` lists the methods that the optimizer has compiled. It works in release builds too.

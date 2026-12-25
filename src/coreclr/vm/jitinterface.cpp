@@ -13980,6 +13980,7 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
             if (isForInterpreterTier1 && PortableEntryPoint::HasInterpreterData(portableEntryPoint))
             {
                 InterpByteCodeStart* pOldCode = reinterpret_cast<InterpByteCodeStart*>(PortableEntryPoint::GetInterpreterData(portableEntryPoint));
+                pNewCode->Method->pReplacedCode = pOldCode;
                 PortableEntryPoint::ReplaceInterpreterData(portableEntryPoint, pNewCode);
                 ftn->ReplaceInterpreterCode(pOldCode, pNewCode);
             }
@@ -13999,8 +14000,10 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
                 // is not freed before the method is.
                 pPrecode = InterpreterPrecode::FromEntryPoint(existingEntryPoint);
                 InterpByteCodeStart* pOldCode = reinterpret_cast<InterpByteCodeStart*>(pPrecode->GetData()->ByteCodeAddr);
+                InterpByteCodeStart* pNewCode = reinterpret_cast<InterpByteCodeStart*>(PCODEToPINSTR(ret));
+                pNewCode->Method->pReplacedCode = pOldCode;
                 VolatileStore(&pPrecode->GetData()->ByteCodeAddr, (TADDR)ret);
-                ftn->ReplaceInterpreterCode(pOldCode, reinterpret_cast<InterpByteCodeStart*>(ret));
+                ftn->ReplaceInterpreterCode(pOldCode, pNewCode);
             }
             else if (ftn->IsDynamicMethod())
             {

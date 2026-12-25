@@ -23,6 +23,7 @@ class MethodTable;
 #endif
 
 struct CallStubHeader;
+struct InterpByteCodeStart;
 
 // What INTOP_TIER_COUNT subtracts from InterpMethod::tierCounter
 #define INTERP_TIER_COUNT_CALL 32
@@ -47,6 +48,8 @@ struct InterpMethod
     // threads update it without synchronization, so that some counts can get lost.
     int32_t tierCounter;
     int32_t isTierCountReported;
+    // The bytecode that this one has replaced, or NULL. Frames from before that still run it.
+    InterpByteCodeStart* pReplacedCode;
 #ifdef FEATURE_READYTORUN_AUXILIARY_MODULES
     int32_t auxiliaryEntryOpcodeIndex;
 #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
@@ -76,6 +79,7 @@ struct InterpMethod
         this->codeSize = codeSize;
         this->tierCounter = tierCounter;
         this->isTierCountReported = 0;
+        this->pReplacedCode = NULL;
 #ifdef FEATURE_READYTORUN_AUXILIARY_MODULES
         this->auxiliaryEntryOpcodeIndex = -1;
 #endif // FEATURE_READYTORUN_AUXILIARY_MODULES

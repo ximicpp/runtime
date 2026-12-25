@@ -15,7 +15,6 @@
 #include "comdelegate.h"
 #include "gchelpers.inl"
 #include "arraynative.inl"
-#include <minipal/intrinsics.h>
 
 #ifdef TARGET_WASM
 extern "C" void SamplingProfiler_OnSamplepoint();
@@ -792,8 +791,7 @@ typedef void (*HELPER_FTN_V_PP)(void*, void*);
 
 #endif // FEATURE_PORTABLE_ENTRYPOINTS
 
-InterpThreadContext::InterpThreadContext(Thread* pThread)
-    : pThread(pThread)
+InterpThreadContext::InterpThreadContext()
 {
     pStackStart = pStackPointer = (int8_t*)VMToOSInterface::AlignedAllocate(INTERP_STACK_SIZE, INTERP_STACK_SIZE);
     pStackEnd = pStackStart + INTERP_STACK_SIZE;
@@ -948,19 +946,6 @@ NOINLINE static void InterpThrow(InterpMethodContextFrame* pFrame, const int32_t
 {
     pFrame->ip = ip;
     COMPlusThrow(exType);
-}
-
-static FORCEINLINE int32_t InterpPopCount(uint64_t value)
-{
-#ifdef _MSC_VER
-    // Not __popcnt64, which needs a check of the processor
-    value = value - ((value >> 1) & 0x5555555555555555);
-    value = (value & 0x3333333333333333) + ((value >> 2) & 0x3333333333333333);
-    value = (value + (value >> 4)) & 0x0F0F0F0F0F0F0F0F;
-    return (int32_t)((value * 0x0101010101010101) >> 56);
-#else
-    return __builtin_popcountll(value);
-#endif
 }
 
 #define NULL_CHECK(o) do { if ((o) == NULL) { INTERP_THROW(kNullReferenceException); } } while (0)
@@ -1298,12 +1283,12 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
         InterpMethodContextFrame interpMethodContextFrame = {0};
         InterpreterFrame interpreterFrame;
 
-        Frames(TransitionBlock* pTransitionBlock, Thread* pThread)
-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame, pThread)
+        Frames(TransitionBlock* pTransitionBlock)
+        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
         {
         }
     }
-    frames(pTransitionBlock, pThread);
+    frames(pTransitionBlock);
 
     CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
     if (contRef == NULL)
@@ -1595,7 +1580,7 @@ MAIN_LOOP:
     try
     {
         INSTALL_MANAGED_EXCEPTION_DISPATCHER;
-        INSTALL_UNWIND_AND_CONTINUE_HANDLER_FOR_THREAD(pThreadContext->pThread);
+        INSTALL_UNWIND_AND_CONTINUE_HANDLER;
         while (true)
         {
 #if USE_COMPUTED_GOTO
@@ -1656,7 +1641,6 @@ SWITCH_OPCODE:
                     ip++;
                     INTOP_NEXT;
 #endif // DEBUGGING_SUPPORTED
-#include "interpexecjops.inl"
                 INTOP_CASE(INTOP_INITLOCALS)
                     memset(LOCAL_VAR_ADDR(ip[1], void), 0, ip[2]);
                     ip += 3;
@@ -3479,7 +3463,7 @@ SWITCH_OPCODE:
 // If we're not using portable entrypoints, we can use NonVirtualEntry2MethodDesc to figure out where tailcalls go. Since this is
 // somewhat expensive, we only do it for tailcalls which are relatively rare. Other calls use EntryPointToMethodDesc, which
 // remembers its results, but does not recognize every entry point.
-                    else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL)
+                    else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL && !targetMethod->IsPInvoke())
                     {
                         goto CALL_INTERP_METHOD;
                     }
@@ -4965,6 +4949,10 @@ do                                                                      \
                     ip += 3;
                     INTOP_NEXT;
                 }
+
+                // Opcodes that only the optimizing compiler emits
+#include "interpexecjops.inl"
+
 #if USE_COMPUTED_GOTO
                 // Labels for IR-only opcodes that are never emitted.
                 // The dispatch table needs valid labels for all enum values.

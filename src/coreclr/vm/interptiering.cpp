@@ -122,7 +122,7 @@ bool InterpreterTieringManager::OnMethodHot(InterpMethod* pMethod)
     }
     CONTRACTL_END;
 
-    // The method can get hot between a native call and Marshal.GetLastSystemError
+    // This can run between a P/Invoke and the code that reads its error
     PreserveLastErrorHolder preserveLastError;
 
     pMethod->tierCounter = INT32_MAX;

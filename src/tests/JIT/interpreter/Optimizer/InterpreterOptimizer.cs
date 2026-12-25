@@ -7,6 +7,7 @@ using System.IO;
 using System.Numerics;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -485,6 +486,112 @@ public unsafe class InterpreterOptimizer
     }
 
     // ------------------------------------------------------------------------------------------------------------
+    // An abort of the thread is raised again where a catch returns to, and must not reach the handlers of the code
+    // that follows
+
+    private static volatile bool s_canAbort;
+    private static string s_trace;
+
+    [MethodImpl(NoInlining)]
+    private static void WaitForAbort(bool wait)
+    {
+        s_canAbort = wait;
+        while (wait)
+        {
+            s_int++;
+        }
+    }
+
+    [MethodImpl(NoInlining)]
+    private static void AbortInLoop(bool wait)
+    {
+        int count = 0;
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    WaitForAbort(wait);
+                    if (!wait)
+                    {
+                        break;
+                    }
+                }
+                catch (ThreadAbortException)
+                {
+                    s_trace += "inner ";
+                    if (++count == 3)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        catch (ThreadAbortException)
+        {
+            s_trace += "outer ";
+        }
+    }
+
+    [MethodImpl(NoInlining)]
+    private static void AbortBeforeKeepAlive(bool wait, object o)
+    {
+        try
+        {
+            try
+            {
+                WaitForAbort(wait);
+                s_int = 0;
+            }
+            catch (ThreadAbortException)
+            {
+                s_trace += "inner ";
+            }
+            GC.KeepAlive(o); // generates no code
+        }
+        catch (ThreadAbortException)
+        {
+            s_trace += "outer ";
+        }
+    }
+
+    private static string TraceOfAbort(Action action)
+    {
+        s_trace = "";
+        s_canAbort = false;
+        using var source = new CancellationTokenSource();
+        Thread thread = new Thread(() =>
+        {
+            while (!s_canAbort)
+            {
+                Thread.Sleep(1);
+            }
+            source.Cancel();
+        });
+        thread.Start();
+#pragma warning disable SYSLIB0046 // the only way to abort a thread
+        Assert.Throws<OperationCanceledException>(() => ControlledExecution.Run(action, source.Token));
+#pragma warning restore SYSLIB0046
+        thread.Join();
+        return s_trace;
+    }
+
+    [Fact]
+    public static void ThreadAborts()
+    {
+        for (int i = 0; i < WarmUp; i++)
+        {
+            AbortInLoop(false);
+            AbortBeforeKeepAlive(false, null);
+        }
+        Thread.Sleep(200); // the methods are being optimized
+
+        Assert.Equal("inner outer ", TraceOfAbort(() => AbortInLoop(true)));
+        Assert.Equal("inner outer ", TraceOfAbort(() => AbortBeforeKeepAlive(true, "x")));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
     // Delegates, which the JIT can allocate in the frame
 
     [MethodImpl(NoInlining)]
@@ -604,6 +711,31 @@ public unsafe class InterpreterOptimizer
             thread.Join();
         }
         Assert.True(finishedBeforeNative, "A GC had to wait for a native method");
+    }
+
+    // Each instantiation becomes hot on its own
+    [MethodImpl(NoInlining)]
+    private static int BecomesHot<T>() => sizeof(T);
+
+    [MethodImpl(NoInlining)]
+    private static void CallsWithSystemError<T>()
+    {
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Marshal.SetLastSystemError(i + 1);
+            BecomesHot<T>();
+            Assert.Equal(i + 1, Marshal.GetLastSystemError());
+        }
+    }
+
+    [Fact]
+    public static void LastSystemError()
+    {
+        CallsWithSystemError<byte>();
+        CallsWithSystemError<short>();
+        CallsWithSystemError<int>();
+        CallsWithSystemError<long>();
+        CallsWithSystemError<Guid>();
     }
 
     // ------------------------------------------------------------------------------------------------------------

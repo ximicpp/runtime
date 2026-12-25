@@ -76,6 +76,7 @@ void InterpCodeGen::Op(InterpOpcode op)
     {
         Bailout("no opcode");
     }
+    m_prevInstr = m_lastInstr;
     m_lastInstr = (int32_t)m_code.size();
     m_code.push_back((int32_t)op);
 }
@@ -233,6 +234,79 @@ void InterpCodeGen::ReleaseConsumed(size_t mark)
 }
 
 //------------------------------------------------------------------------
+// Combined instructions
+//
+// An instruction can take over the work of the ones right before it. That does not change the order in which anything
+// happens, and no operand can have been overwritten in between.
+
+bool InterpCodeGen::IsInstr(int32_t instr, int32_t end, InterpOpcode op, int32_t length)
+{
+    return (instr >= 0) && (m_code[instr] == op) && (instr + length == end);
+}
+
+bool InterpCodeGen::IsLastInstr(InterpOpcode op, int32_t length)
+{
+    return IsInstr(m_lastInstr, (int32_t)m_code.size(), op, length);
+}
+
+void InterpCodeGen::RemoveLastInstr()
+{
+    m_code.resize((size_t)m_lastInstr, 0);
+    while (!m_ilMappings.empty() && (m_ilMappings.back().slot > m_lastInstr))
+    {
+        m_ilMappings.pop_back(); // the mapping of the removed instruction covers the combined one
+    }
+    m_lastInstr = m_prevInstr;
+    m_prevInstr = -1;
+}
+
+// Temps hold the values of nodes, which have a single user. Their slots are known in the second pass only.
+bool InterpCodeGen::IsTempSlot(int32_t offset)
+{
+    return m_final && (offset >= m_tempBase[0]) && (offset < m_localsEnd);
+}
+
+// If the last instruction loads a field into the temp that holds an operand, remove it and return the address.
+bool InterpCodeGen::TryFoldLoad(InterpOpcode load, int32_t operand, int32_t* base, int32_t* offset)
+{
+    if (!IsTempSlot(operand) || !IsLastInstr(load, 4) || (m_code[m_lastInstr + 1] != operand))
+    {
+        return false;
+    }
+    *base   = m_code[m_lastInstr + 2];
+    *offset = m_code[m_lastInstr + 3];
+    RemoveLastInstr();
+    return true;
+}
+
+// If the last instruction loads a float constant into the temp that holds an operand, remove it and return the value.
+bool InterpCodeGen::TryFoldConstant(int32_t operand, int32_t* bits)
+{
+    if (!IsTempSlot(operand) || !IsLastInstr(INTOP_LDC_I4, 3) || (m_code[m_lastInstr + 1] != operand))
+    {
+        return false;
+    }
+    *bits = m_code[m_lastInstr + 2];
+    if ((*bits & INT32_MAX) > 0x7F800000)
+    {
+        return false; // The bits of a NaN depend on the order of the operands
+    }
+    RemoveLastInstr();
+    return true;
+}
+
+// If the last instruction is the range check of this array element, remove it.
+bool InterpCodeGen::TryFoldBoundsCheck(int32_t array, int32_t index)
+{
+    if (!IsLastInstr(INTOP_J_BOUNDS_ARR, 3) || (m_code[m_lastInstr + 1] != index) || (m_code[m_lastInstr + 2] != array))
+    {
+        return false;
+    }
+    RemoveLastInstr();
+    return true;
+}
+
+//------------------------------------------------------------------------
 // Operands
 //
 // Value numbers are not used any more at this point, so they hold the index of the node in its block.
@@ -329,26 +403,44 @@ int32_t InterpCodeGen::Constant(int64_t value, bool is8)
     }
     int32_t temp = AllocTemp(TK_Other);
     m_toRelease.push_back(EncodeRelease(TK_Other, temp));
+    EmitConstant(temp, value, is8);
+    return temp;
+}
+
+void InterpCodeGen::EmitConstant(int32_t dst, int64_t value, bool is8)
+{
     if (is8)
     {
         if (value == 0)
         {
-            Emit(INTOP_LDC_I8_0, temp);
+            Emit(INTOP_LDC_I8_0, dst);
         }
         else
         {
-            Emit(INTOP_LDC_I8, temp, (int32_t)value, (int32_t)(value >> 32));
+            Emit(INTOP_LDC_I8, dst, (int32_t)value, (int32_t)(value >> 32));
         }
     }
     else if (value == 0)
     {
-        Emit(INTOP_LDC_I4_0, temp);
+        Emit(INTOP_LDC_I4_0, dst);
     }
     else
     {
-        Emit(INTOP_LDC_I4, temp, (int32_t)value);
+        Emit(INTOP_LDC_I4, dst, (int32_t)value);
     }
-    return temp;
+}
+
+static int64_t ConstantBits(GenTree* node)
+{
+    if (node->OperIs(GT_CNS_INT))
+    {
+        return node->AsIntCon()->IconValue();
+    }
+    if (node->TypeIs(TYP_FLOAT))
+    {
+        return BitOperations::SingleToUInt32Bits(forceCastToFloat(node->AsDblCon()->DconValue()));
+    }
+    return (int64_t)BitOperations::DoubleToUInt64Bits(node->AsDblCon()->DconValue());
 }
 
 // Is this an int32 value for a location of eight bytes?
@@ -410,20 +502,7 @@ int32_t InterpCodeGen::Use(GenTree* node)
             return Constant(node->AsIntCon()->IconValue(), genTypeSize(node) == 8);
 
         case GT_CNS_DBL:
-            if (node->TypeIs(TYP_FLOAT))
-            {
-                float   f = forceCastToFloat(node->AsDblCon()->DconValue());
-                int32_t bits;
-                memcpy(&bits, &f, sizeof(bits));
-                return Constant(bits, false);
-            }
-            else
-            {
-                double  d = node->AsDblCon()->DconValue();
-                int64_t bits;
-                memcpy(&bits, &d, sizeof(bits));
-                return Constant(bits, true);
-            }
+            return Constant(ConstantBits(node), genTypeSize(node) == 8);
 
         default:
             break;
@@ -983,7 +1062,8 @@ static bool IsNullPage(ssize_t address)
     return (size_t)address < 0x10000;
 }
 
-void InterpCodeGen::EmitLoad(var_types type, int32_t dst, const AddrMode& am)
+// EmitLoad: singleUse means that this is the only instruction that uses the address.
+void InterpCodeGen::EmitLoad(var_types type, int32_t dst, const AddrMode& am, bool singleUse)
 {
     // Rows: based, scaled index, absolute
     static const InterpOpcode ops[3][6] = {{INTOP_LDIND_I1, INTOP_LDIND_U1, INTOP_LDIND_I2, INTOP_LDIND_U2,
@@ -992,6 +1072,8 @@ void InterpCodeGen::EmitLoad(var_types type, int32_t dst, const AddrMode& am)
                                             INTOP_J_LDX_4, INTOP_J_LDX_8},
                                            {INTOP_J_LDABS_I1, INTOP_J_LDABS_U1, INTOP_J_LDABS_I2, INTOP_J_LDABS_U2,
                                             INTOP_J_LDABS_4, INTOP_J_LDABS_8}};
+    static const InterpOpcode elementOps[]  = {INTOP_INVALID, INTOP_J_LDELEM_U1, INTOP_INVALID,
+                                               INTOP_INVALID, INTOP_J_LDELEM_4,  INTOP_J_LDELEM_8};
     int column = (type == TYP_BYTE)     ? 0
                  : (type == TYP_UBYTE)  ? 1
                  : (type == TYP_SHORT)  ? 2
@@ -1010,12 +1092,24 @@ void InterpCodeGen::EmitLoad(var_types type, int32_t dst, const AddrMode& am)
     {
         int32_t base  = Use(am.base);
         int32_t index = Use(am.index);
+        if ((elementOps[column] != INTOP_INVALID) && TryFoldBoundsCheck(base, index))
+        {
+            Emit(elementOps[column], dst, base, index, (int32_t)am.offset);
+            return;
+        }
         Emit(ops[1][column], dst, base, index, (int32_t)am.offset);
     }
     else
     {
         int32_t offset;
         int32_t base = EmitBase(am, &offset);
+        int32_t outerBase;
+        int32_t outerOffset;
+        if (singleUse && (column >= 4) && TryFoldLoad(INTOP_LDIND_I8, base, &outerBase, &outerOffset))
+        {
+            Emit((column == 4) ? INTOP_J_LDIND2_4 : INTOP_J_LDIND2_8, dst, outerBase, outerOffset, offset);
+            return;
+        }
         Emit(ops[0][column], dst, base, offset);
     }
 }
@@ -1042,14 +1136,59 @@ void InterpCodeGen::EmitStore(var_types type, const AddrMode& am, int32_t src, b
     {
         int32_t base  = Use(am.base);
         int32_t index = Use(am.index);
+        if (!barrier && (column >= 2) && TryFoldBoundsCheck(base, index))
+        {
+            Emit((column == 2) ? INTOP_J_STELEM_4 : INTOP_J_STELEM_8, base, index, src, (int32_t)am.offset);
+            return;
+        }
         Emit(ops[1][column], base, index, src, (int32_t)am.offset);
     }
     else
     {
         int32_t offset;
         int32_t base = EmitBase(am, &offset);
+        if ((column == 2) && TryEmitAddToField(base, offset, src))
+        {
+            return;
+        }
         Emit(ops[0][column], base, src, offset);
     }
+}
+
+// TryEmitAddToField: field += value, if the last instructions load the field and compute the sum
+bool InterpCodeGen::TryEmitAddToField(int32_t base, int32_t offset, int32_t src)
+{
+    if (!IsTempSlot(src) || (src == base))
+    {
+        return false;
+    }
+
+    int32_t sum  = m_lastInstr;
+    bool    isR4 = IsLastInstr(INTOP_J_ADD_R4_MEM, 5);
+    if ((isR4 || IsLastInstr(INTOP_J_ADD_I4_MEM, 5)) && (m_code[sum + 1] == src) && (m_code[sum + 3] == base) &&
+        (m_code[sum + 4] == offset))
+    {
+        int32_t value = m_code[sum + 2];
+        RemoveLastInstr();
+        Emit(isR4 ? INTOP_J_ADDTO_R4 : INTOP_J_ADDTO_I4, base, offset, value);
+        return true;
+    }
+
+    int32_t load = m_prevInstr;
+    if (IsLastInstr(INTOP_ADD_I4_IMM, 4) && (m_code[sum + 1] == src) && IsInstr(load, sum, INTOP_LDIND_I4, 4))
+    {
+        int32_t field = m_code[load + 1];
+        int32_t value = m_code[sum + 3];
+        if ((m_code[sum + 2] == field) && IsTempSlot(field) && (field != base) && (m_code[load + 2] == base) &&
+            (m_code[load + 3] == offset))
+        {
+            RemoveLastInstr();
+            RemoveLastInstr();
+            Emit(INTOP_J_ADDTO_I4_IMM, base, offset, value);
+            return true;
+        }
+    }
+    return false;
 }
 
 // EmitBase: Reduce an address mode to a base in the frame and an offset. An absolute address is all in the base, so
@@ -1331,9 +1470,17 @@ void InterpCodeGen::EmitBinary(GenTree* node, int32_t dst)
             int32_t                   c       = Use((mul == op1) ? op2 : op1);
             static const InterpOpcode maddOps[] = {INTOP_J_MULADD_I4, INTOP_J_MULADD_I8, INTOP_J_MULADD_R4,
                                                    INTOP_J_MULADD_R8};
+            int32_t                   bits;
             if (node->OperIs(GT_ADD))
             {
-                Emit(maddOps[t], dst, a, b, c);
+                if ((t == 2) && TryFoldConstant(b, &bits))
+                {
+                    Emit(INTOP_J_MULADD_R4_IMM, dst, a, bits, c);
+                }
+                else
+                {
+                    Emit(maddOps[t], dst, a, b, c);
+                }
             }
             else if (mul == op1)
             {
@@ -1474,23 +1621,60 @@ void InterpCodeGen::EmitBinary(GenTree* node, int32_t dst)
     }
     int32_t a = Use(op1);
     int32_t b = Use(op2);
-    Emit(ops[t], dst, a, b);
+    if (!TryEmitBinaryFolded(node->OperGet(), node->TypeGet(), dst, a, b))
+    {
+        Emit(ops[t], dst, a, b);
+    }
 }
 
-enum RelopCond
+// TryEmitBinaryFolded: Emit an operation together with the load of a field or constant that the last instruction does.
+bool InterpCodeGen::TryEmitBinaryFolded(genTreeOps oper, var_types type, int32_t dst, int32_t a, int32_t b)
 {
-    RC_EQ,
-    RC_NE,
-    RC_LT,
-    RC_LE,
-    RC_GT,
-    RC_GE,
-    RC_LT_UN,
-    RC_LE_UN,
-    RC_GT_UN,
-    RC_GE_UN,
-    RC_Count
-};
+    // Rows: int, float; columns: add, subtract, multiply
+    static const InterpOpcode memOps[2][3]        = {{INTOP_J_ADD_I4_MEM, INTOP_J_SUB_I4_MEM, INTOP_INVALID},
+                                                     {INTOP_J_ADD_R4_MEM, INTOP_J_SUB_R4_MEM, INTOP_J_MUL_R4_MEM}};
+    static const InterpOpcode reverseMemOps[2][3] = {{INTOP_J_ADD_I4_MEM, INTOP_J_RSUB_I4_MEM, INTOP_INVALID},
+                                                     {INTOP_J_ADD_R4_MEM, INTOP_J_RSUB_R4_MEM, INTOP_J_MUL_R4_MEM}};
+
+    int column = (oper == GT_ADD) ? 0 : (oper == GT_SUB) ? 1 : (oper == GT_MUL) ? 2 : -1;
+    if ((column < 0) || !((type == TYP_INT) || (type == TYP_FLOAT)))
+    {
+        return false;
+    }
+    int     row = (type == TYP_FLOAT) ? 1 : 0;
+    int32_t base;
+    int32_t offset;
+    if (memOps[row][column] != INTOP_INVALID)
+    {
+        if (TryFoldLoad(INTOP_LDIND_I4, b, &base, &offset))
+        {
+            Emit(memOps[row][column], dst, a, base, offset);
+            return true;
+        }
+        if (TryFoldLoad(INTOP_LDIND_I4, a, &base, &offset))
+        {
+            Emit(reverseMemOps[row][column], dst, b, base, offset);
+            return true;
+        }
+    }
+    int32_t bits;
+    if (type == TYP_FLOAT)
+    {
+        if (TryFoldConstant(b, &bits))
+        {
+            // x - constant is x + -constant
+            Emit((oper == GT_MUL) ? INTOP_J_MUL_R4_IMM : INTOP_J_ADD_R4_IMM, dst, a,
+                 (oper == GT_SUB) ? (bits ^ INT32_MIN) : bits);
+            return true;
+        }
+        if ((oper != GT_SUB) && TryFoldConstant(a, &bits))
+        {
+            Emit((oper == GT_MUL) ? INTOP_J_MUL_R4_IMM : INTOP_J_ADD_R4_IMM, dst, b, bits);
+            return true;
+        }
+    }
+    return false;
+}
 
 static RelopCond CondOf(GenTree* relop, bool floating, bool* ok)
 {
@@ -1538,7 +1722,8 @@ static RelopCond ReverseCond(RelopCond c, bool floating)
 
 void InterpCodeGen::EmitCompareValue(GenTree* node, int32_t dst)
 {
-    static const InterpOpcode immOps[2][RC_Count] = {COND_ROW(INTOP_J_C, _I4_IMM), COND_ROW(INTOP_J_C, _I8_IMM)};
+    static const InterpOpcode immOps[2][RC_Count] = {COND_ROW(INTOP_J_C, _I4_IMM),
+                                                     {INTOP_J_CEQ_I8_IMM, INTOP_J_CNE_I8_IMM}};
     static const InterpOpcode regOps[2][RC_Count] = {
         {INTOP_CEQ_I4, INTOP_J_CNE_I4, INTOP_CLT_I4, INTOP_J_CLE_I4, INTOP_CGT_I4, INTOP_J_CGE_I4, INTOP_CLT_UN_I4,
          INTOP_J_CLE_UN_I4, INTOP_CGT_UN_I4, INTOP_J_CGE_UN_I4},
@@ -1560,12 +1745,13 @@ void InterpCodeGen::EmitCompareValue(GenTree* node, int32_t dst)
     {
         Bailout("floating-point comparison");
     }
-    if ((t < 2) && IsImm(op2, &imm))
+    bool hasImm = (t == 0) || ((t == 1) && (cond <= RC_NE));
+    if (hasImm && IsImm(op2, &imm))
     {
         Emit(immOps[t][cond], dst, Use(op1), imm);
         return;
     }
-    if ((t < 2) && IsImm(op1, &imm))
+    if (hasImm && IsImm(op1, &imm))
     {
         Emit(immOps[t][SwapCond(cond)], dst, Use(op2), imm);
         return;
@@ -1597,10 +1783,11 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
          INTOP_BLE_UN_R4, INTOP_BGT_UN_R4, INTOP_BGE_UN_R4},
         {INTOP_BEQ_R8, INTOP_BNE_UN_R8, INTOP_BLT_R8, INTOP_BLE_R8, INTOP_BGT_R8, INTOP_BGE_R8, INTOP_BLT_UN_R8,
          INTOP_BLE_UN_R8, INTOP_BGT_UN_R8, INTOP_BGE_UN_R8}};
-    static const InterpOpcode immOps[2][RC_Count]     = {COND_ROW(INTOP_J_B, _I4_IMM), COND_ROW(INTOP_J_B, _I8_IMM)};
-    static const InterpOpcode loopOps[2][RC_Count]    = {COND_ROW(INTOP_J_BL, _I4), COND_ROW(INTOP_J_BL, _I8)};
-    static const InterpOpcode loopImmOps[2][RC_Count] = {COND_ROW(INTOP_J_BL, _I4_IMM), COND_ROW(INTOP_J_BL, _I8_IMM)};
-    static const InterpOpcode addOps[RC_Count]        = {
+    static const InterpOpcode immOps[2][RC_Count] = {COND_ROW(INTOP_J_B, _I4_IMM),
+                                                     {INTOP_J_BEQ_I8_IMM, INTOP_J_BNE_I8_IMM}};
+    static const InterpOpcode loopOps[RC_Count]    = COND_ROW(INTOP_J_BL, _I4);
+    static const InterpOpcode loopImmOps[RC_Count] = COND_ROW(INTOP_J_BL, _I4_IMM);
+    static const InterpOpcode addOps[RC_Count]     = {
         INTOP_INVALID,       INTOP_J_ADDBLNE_I4, INTOP_J_ADDBLLT_I4, INTOP_J_ADDBLLE_I4, INTOP_J_ADDBLGT_I4,
         INTOP_J_ADDBLGE_I4, INTOP_INVALID,      INTOP_INVALID,      INTOP_INVALID,      INTOP_INVALID};
     static const InterpOpcode addImmOps[RC_Count] = {
@@ -1650,7 +1837,7 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
         std::swap(op1, op2);
         cond = SwapCond(cond);
     }
-    bool    hasImm = (t < 2) && IsImm(op2, &imm);
+    bool    hasImm = ((t == 0) || ((t == 1) && (cond <= RC_NE))) && IsImm(op2, &imm);
     int32_t last   = m_lastInstr;
     int32_t a      = Use(op1);
     int32_t b      = hasImm ? imm : Use(op2);
@@ -1666,35 +1853,52 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
             cond = SwapCond(cond);
         }
         int32_t step = m_code[last + 3];
-        m_code.resize((size_t)last, 0);
-        while (!m_ilMappings.empty() && (m_ilMappings.back().slot > last))
-        {
-            m_ilMappings.pop_back(); // the increment's mapping covers the combined instruction
-        }
+        RemoveLastInstr();
         Emit(hasImm ? addImmOps[cond] : addOps[cond], a, step, b);
         EmitTarget(m_lastInstr, target);
         EmitJump(other);
         return;
     }
 
-    if (t >= 2)
+    if (loop && (t == 0))
+    {
+        Emit(hasImm ? loopImmOps[cond] : loopOps[cond], a, b);
+    }
+    else if (loop || hasImm || (t >= 2) || !TryEmitBranchFolded(cond, op1->TypeGet(), a, b))
     {
         if (loop)
         {
             Op(INTOP_SAFEPOINT);
         }
-        Emit(regOps[t][cond], a, b);
-    }
-    else if (loop)
-    {
-        Emit(hasImm ? loopImmOps[t][cond] : loopOps[t][cond], a, b);
-    }
-    else
-    {
         Emit(hasImm ? immOps[t][cond] : regOps[t][cond], a, b);
     }
     EmitTarget(m_lastInstr, target);
     EmitJump(other);
+}
+
+// TryEmitBranchFolded: Emit a comparison together with the load of a field that the last instruction does.
+bool InterpCodeGen::TryEmitBranchFolded(RelopCond cond, var_types type, int32_t a, int32_t b)
+{
+    static const InterpOpcode memOps[RC_Count] = {
+        INTOP_J_BEQ_I4_MEM, INTOP_J_BNE_I4_MEM,    INTOP_J_BLT_I4_MEM, INTOP_J_BLE_I4_MEM, INTOP_J_BGT_I4_MEM,
+        INTOP_J_BGE_I4_MEM, INTOP_J_BLT_UN_I4_MEM, INTOP_INVALID,      INTOP_INVALID,      INTOP_J_BGE_UN_I4_MEM};
+    int32_t base;
+    int32_t offset;
+    if (genTypeSize(type) == 8)
+    {
+        return false;
+    }
+    if ((memOps[cond] != INTOP_INVALID) && TryFoldLoad(INTOP_LDIND_I4, b, &base, &offset))
+    {
+        Emit(memOps[cond], a, base, offset);
+        return true;
+    }
+    if ((memOps[SwapCond(cond)] != INTOP_INVALID) && TryFoldLoad(INTOP_LDIND_I4, a, &base, &offset))
+    {
+        Emit(memOps[SwapCond(cond)], b, base, offset);
+        return true;
+    }
+    return false;
 }
 
 void InterpCodeGen::EmitSwitch(GenTree* node)
@@ -1927,14 +2131,74 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
             EmitMove(TYP_LONG, dst, Use(node));
         }
     }
-    else
+    else if (varTypeIsSmall(type))
     {
         // The callee expects small integers to be extended.
+        Emit(LocalLoadOp(type), dst, Use(node));
+    }
+    else if (node->OperIs(GT_CNS_INT, GT_CNS_DBL) && !m_inLoop && !IsWidened(type, node))
+    {
+        EmitConstant(dst, ConstantBits(node), genTypeSize(node) == 8);
+    }
+    else
+    {
         int32_t src = UseAs(type, node);
-        Emit(varTypeIsSmall(type) ? LocalLoadOp(type) : (genTypeSize(genActualType(type)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4,
-             dst, src);
+        int32_t mov = m_lastInstr;
+        if (src == dst)
+        {
+            // See ArgumentSlot
+        }
+        else if ((IsLastInstr(INTOP_MOV_8, 3) || IsLastInstr(INTOP_MOV_4, 3)) && (m_code[mov + 1] >= m_callArgs) &&
+                 (src < m_callArgs))
+        {
+            // Arguments have a full slot each, so it does not matter that this copies 8 bytes
+            int32_t firstDst = m_code[mov + 1];
+            int32_t firstSrc = m_code[mov + 2];
+            RemoveLastInstr();
+            Emit(INTOP_J_MOV2, firstDst, firstSrc, dst, src);
+        }
+        else
+        {
+            Emit((genTypeSize(genActualType(node)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4, dst, src);
+        }
     }
     ReleaseConsumed(mark);
+}
+
+// ArgumentSlot: If a value is an argument of a call and there is no other call before that one, it can be computed right
+// into the slot of the argument. Returns -1 if not. Nothing but calls writes to the outgoing arguments.
+int32_t InterpCodeGen::ArgumentSlot(int32_t index)
+{
+    NodeInfo& info = m_nodes[index];
+    GenTree*  user = m_nodes[info.user].node;
+    if (!user->IsCall() || user->IsHelperCall() || varTypeIsStruct(info.node))
+    {
+        return -1;
+    }
+    for (int32_t i = index + 1; i < info.user; i++)
+    {
+        if (m_nodes[i].node->IsCall())
+        {
+            return -1;
+        }
+    }
+    int32_t offset = m_callArgs;
+    for (CallArg& arg : user->AsCall()->gtArgs.Args())
+    {
+        if (arg.GetWellKnownArg() == WellKnownArg::RetBuffer)
+        {
+            continue;
+        }
+        bool isStruct = varTypeIsStruct(arg.GetSignatureType());
+        if (arg.GetNode() == info.node)
+        {
+            bool direct = !isStruct && !varTypeIsSmall(arg.GetSignatureType()) &&
+                          !IsWidened(arg.GetSignatureType(), info.node);
+            return direct ? offset : -1;
+        }
+        offset += isStruct ? (int32_t)roundUp(arg.GetSignatureLayout()->GetSize(), 8u) : 8;
+    }
+    return -1;
 }
 
 bool InterpCodeGen::TryEmitHelper(GenTreeCall* call, int32_t dst)
@@ -2031,6 +2295,8 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
     {
         Bailout("call kind");
     }
+
+    m_hasCall = true;
 
     // A struct returned through a hidden buffer is written straight into the frame.
     CallArg*     retBuf       = call->gtArgs.GetRetBufferArg();
@@ -2324,35 +2590,8 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
 
         case GT_CNS_INT:
         case GT_CNS_DBL:
-        {
-            bool    is8 = genTypeSize(node) == 8;
-            int32_t src;
-            if (node->OperIs(GT_CNS_INT) && is8)
-            {
-                int64_t v = node->AsIntCon()->IconValue();
-                if (v == 0)
-                {
-                    Emit(INTOP_LDC_I8_0, dst);
-                }
-                else
-                {
-                    Emit(INTOP_LDC_I8, dst, (int32_t)v, (int32_t)(v >> 32));
-                }
-            }
-            else if (node->OperIs(GT_CNS_INT))
-            {
-                Emit(INTOP_LDC_I4, dst, (int32_t)node->AsIntCon()->IconValue());
-            }
-            else
-            {
-                bool contained         = Info(node).contained;
-                Info(node).contained   = true;
-                src                    = Use(node);
-                Info(node).contained   = contained;
-                EmitMove(node->TypeGet(), dst, src);
-            }
+            EmitConstant(dst, ConstantBits(node), genTypeSize(node) == 8);
             break;
-        }
 
         case GT_FTN_ADDR:
         {
@@ -2413,16 +2652,6 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
             EmitCompareValue(node, dst);
             break;
 
-        case GT_SELECT:
-        {
-            GenTreeConditional* select = node->AsConditional();
-            int32_t             c      = Use(select->gtCond);
-            int32_t             a      = Use(select->gtOp1);
-            int32_t             b      = Use(select->gtOp2);
-            Emit((genTypeSize(node) == 8) ? INTOP_J_SELECT_I8 : INTOP_J_SELECT_I4, dst, c, a, b);
-            break;
-        }
-
         case GT_CAST:
             EmitCast(node->AsCast(), dst);
             break;
@@ -2440,12 +2669,17 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
             break;
 
         case GT_IND:
-            EmitLoad(node->TypeGet(), dst, GetAddr(node->AsIndir()->Addr()));
+            EmitLoad(node->TypeGet(), dst, GetAddr(node->AsIndir()->Addr()), /* singleUse */ true);
             break;
 
         case GT_ARR_LENGTH:
-            Emit(INTOP_LDIND_I4, dst, Use(node->AsArrLen()->ArrRef()), node->AsArrLen()->ArrLenOffset());
+        {
+            AddrMode am;
+            am.base   = node->AsArrLen()->ArrRef();
+            am.offset = node->AsArrLen()->ArrLenOffset();
+            EmitLoad(TYP_INT, dst, am, /* singleUse */ true);
             break;
+        }
 
         case GT_MDARR_LENGTH:
         case GT_MDARR_LOWER_BOUND:
@@ -2538,6 +2772,16 @@ int32_t InterpCodeGen::DestFor(int32_t index)
         {
             m_nodes[info.user].done = true;
             return LocalOffset(user->AsLclFld());
+        }
+    }
+
+    if (info.user >= 0)
+    {
+        int32_t slot = ArgumentSlot(index);
+        if (slot >= 0)
+        {
+            info.loc = slot;
+            return slot;
         }
     }
 
@@ -2748,6 +2992,7 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
 {
     m_block                      = block;
     m_lastInstr                  = -1;
+    m_prevInstr                  = -1;
     m_blockOffset[block->bbNum] = (int32_t)m_code.size();
     m_inLoop                     = block->getBBWeight(m_compiler) >= 2 * m_compiler->fgFirstBB->getBBWeight(m_compiler);
 
@@ -2813,13 +3058,12 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
 
     if ((int32_t)m_code.size() == m_blockOffset[block->bbNum])
     {
+        // A block that a catch returns to needs an instruction, see CodeGen::genIsCatchRetTargetWithoutCode. If an abort
+        // of the thread is pending, it is raised again at that address, which has to be in the EH regions of the block.
         for (BasicBlock* const predBlock : block->PredBlocks())
         {
             if (predBlock->KindIs(BBJ_EHCATCHRET))
             {
-                // If a thread abort is pending when a catch returns, the runtime raises it again at the address the
-                // catch returns to and finds the handlers by that address. It has to be in the EH region of this block,
-                // not in the one of the code that follows.
                 Op(INTOP_NOP);
                 break;
             }
@@ -3003,7 +3247,11 @@ void InterpCodeGen::EmitAll()
         m_blockOffset[i] = -1;
     }
 
-    Emit(INTOP_J_ENTRY, m_zeroStart, (m_zeroEnd - m_zeroStart) / 8);
+    // A method without calls cannot be part of a recursion that never reaches a GC poll
+    if (m_hasCall || (m_zeroStart != m_zeroEnd))
+    {
+        Emit(INTOP_J_ENTRY, m_zeroStart, (m_zeroEnd - m_zeroStart) / 8);
+    }
     for (size_t i = 0; i < m_consts.size(); i++)
     {
         int32_t offset = m_constBase + (int32_t)i * 8;
@@ -3270,8 +3518,9 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
     // Outgoing arguments are reported conservatively, because the callee may report them as well.
     unsigned  slotCount = (unsigned)m_maxCallArgs / 8;
     GcSlotId* slotIds   = new (comp, CMK_GC) GcSlotId[slotCount + 1];
-    int32_t*  liveEnd   = new (comp, CMK_GC) int32_t[slotCount + 1];
+    uint32_t* liveEnd   = new (comp, CMK_GC) uint32_t[slotCount + 1]; // zero if the slot is not live
     memset(slotIds, 0xFF, sizeof(GcSlotId) * (slotCount + 1));
+    memset(liveEnd, 0, sizeof(uint32_t) * (slotCount + 1));
     for (size_t i = 0; i < m_argRanges.size(); i++)
     {
         unsigned slot = (unsigned)(m_argRanges[i].offset - m_callArgs) / 8;
@@ -3279,7 +3528,6 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
         {
             slotIds[slot] = encoder->GetStackSlotId(m_argRanges[i].offset,
                                                     (GcSlotFlags)(GC_SLOT_INTERIOR | GC_SLOT_PINNED), GC_FRAMEREG_REL);
-            liveEnd[slot] = -1;
         }
     }
     encoder->FinalizeSlotIds();
@@ -3288,9 +3536,23 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
         unsigned slot  = (unsigned)(m_argRanges[i].offset - m_callArgs) / 8;
         uint32_t start = (uint32_t)m_argRanges[i].start * 4 + (uint32_t)sizeof(void*);
         uint32_t end   = min((uint32_t)m_argRanges[i].end * 4 + (uint32_t)sizeof(void*) + 1, codeLength);
-        // The ranges of one slot are in order and at least one move apart.
-        encoder->SetSlotState(start, slotIds[slot], GC_SLOT_LIVE);
-        encoder->SetSlotState(end, slotIds[slot], GC_SLOT_DEAD);
+        // The ranges of one slot are in order. They meet if the result of a call is an argument of the next one.
+        if (start > liveEnd[slot])
+        {
+            if (liveEnd[slot] != 0)
+            {
+                encoder->SetSlotState(liveEnd[slot], slotIds[slot], GC_SLOT_DEAD);
+            }
+            encoder->SetSlotState(start, slotIds[slot], GC_SLOT_LIVE);
+        }
+        liveEnd[slot] = end;
+    }
+    for (unsigned slot = 0; slot < slotCount; slot++)
+    {
+        if (liveEnd[slot] != 0)
+        {
+            encoder->SetSlotState(liveEnd[slot], slotIds[slot], GC_SLOT_DEAD);
+        }
     }
     encoder->Build();
 
