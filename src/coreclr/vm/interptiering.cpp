@@ -328,7 +328,13 @@ void InterpreterTieringManager::ProcessWorkItem(WorkItem* pItem)
 
 void InterpreterTieringManager::Optimize(MethodDesc* pMD)
 {
-    STANDARD_VM_CONTRACT;
+    CONTRACTL
+    {
+        NOTHROW;
+        GC_TRIGGERS;
+        MODE_PREEMPTIVE;
+    }
+    CONTRACTL_END;
 
 #ifdef DEBUGGING_SUPPORTED
     if (CORDebuggerAttached())
