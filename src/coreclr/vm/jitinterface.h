@@ -1011,6 +1011,7 @@ public:
 
     virtual void getFieldInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_ACCESS_FLAGS flags, CORINFO_FIELD_INFO* pResult) override final;
 
+#ifndef DACCESS_COMPILE
     // The methods that the compiled method calls are added to this list if there is one
     void SetCalleeList(InterpreterLookahead::CalleeList* pCallees)
     {
@@ -1020,6 +1021,7 @@ public:
 
 private:
     InterpreterLookahead::CalleeList* m_pCallees = NULL;
+#endif // !DACCESS_COMPILE
 };
 #endif // FEATURE_INTERPRETER
 
