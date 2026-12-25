@@ -968,6 +968,7 @@ static void InterpHalt()
 #endif // DEBUG
 
 #ifdef DEBUGGING_SUPPORTED
+// Not inlined, because it has a CONTEXT, which would make the frame of InterpExecMethod a lot larger.
 static NOINLINE void InterpBreakpoint(const int32_t *ip, const InterpMethodContextFrame *pFrame, const int8_t *stack, InterpreterFrame *pInterpreterFrame)
 {
     Thread *pThread = GetThread();
@@ -1585,7 +1586,8 @@ FCIMPL2(ContinuationObject*, AsyncHelpers_ResumeInterpreterContinuation, Continu
 FCIMPLEND
 #endif // TARGET_WASMARCH
 
-static void DECLSPEC_NORETURN HandleInterpreterStackOverflow(InterpreterFrame* pInterpreterFrame)
+// Not inlined, see InterpBreakpoint.
+NOINLINE static void DECLSPEC_NORETURN HandleInterpreterStackOverflow(InterpreterFrame* pInterpreterFrame)
 {
     CONTRACTL
     {
@@ -1973,8 +1975,11 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
     // because its call stub can call the native function directly, without the IL stub.
     const TADDR frameListEnd = (TADDR)pInterpreterFrame - INTERP_FRAME_LIST_SIZE;
 
+    // These are set and used by the same handler, or by the code that it jumps to. No value may be in use when the next
+    // handler starts, opcode included: it would take a register away from ip, stack or pFrame in all handlers.
     int32_t returnOffset, callArgsOffset, methodSlot;
-    bool frameNeedsTailcallUpdate = false;
+    bool frameNeedsTailcallUpdate;
+    bool isGenericContinuation;
     MethodDesc* targetMethod;
     uint32_t opcode;
 
@@ -3826,10 +3831,13 @@ SWITCH_OPCODE:
                 }
 
                 INTOP_CASE(INTOP_CALLVIRT_TAIL)
+                    frameNeedsTailcallUpdate = true;
+                    goto CALLVIRT_OR_TAIL;
                 INTOP_CASE(INTOP_CALLVIRT)
+                    frameNeedsTailcallUpdate = false;
+CALLVIRT_OR_TAIL:
                 {
                     pFrame->ip = ip;
-                    frameNeedsTailcallUpdate = (InterpGetOpcode(opcode) == INTOP_CALLVIRT_TAIL);
                     returnOffset = ip[1];
                     callArgsOffset = ip[2];
                     methodSlot = ip[3];
@@ -3885,13 +3893,16 @@ SWITCH_OPCODE:
                     }
 
                     ip += 5;
-                    goto CALL_INTERP_METHOD;
+                    goto CALL_OR_TAILCALL_INTERP_METHOD;
                 }
 
                 INTOP_CASE(INTOP_CALLI_TAIL)
+                    frameNeedsTailcallUpdate = true;
+                    goto CALLI_OR_TAIL;
                 INTOP_CASE(INTOP_CALLI)
+                    frameNeedsTailcallUpdate = false;
+CALLI_OR_TAIL:
                 {
-                    frameNeedsTailcallUpdate = (InterpGetOpcode(opcode) == INTOP_CALLI_TAIL);
                     returnOffset = ip[1];
                     int8_t* returnValueAddress = LOCAL_VAR_ADDR(returnOffset, int8_t);
                     callArgsOffset = ip[2];
@@ -3911,7 +3922,6 @@ SWITCH_OPCODE:
 
                     if (flags & (int32_t)CalliFlags::PInvoke)
                     {
-                        frameNeedsTailcallUpdate = false;
                         if (flags & (int32_t)CalliFlags::SuppressGCTransition)
                         {
                             InvokeUnmanagedCalli(calliFunctionPointer, cookie, callArgsAddress, returnValueAddress);
@@ -3936,7 +3946,7 @@ SWITCH_OPCODE:
                         Object *pThisObj = *(Object**)callArgsAddress;
                         NULL_CHECK(pThisObj);
                         targetMethod = ResolveOpenVirtualDelegateTarget(delegateObj, pThisObj);
-                        goto CALL_INTERP_METHOD;
+                        goto CALL_OR_TAILCALL_INTERP_METHOD;
                     }
 #endif // FEATURE_CACHED_INTERFACE_DISPATCH
 #ifndef FEATURE_PORTABLE_ENTRYPOINTS
@@ -3945,13 +3955,13 @@ SWITCH_OPCODE:
 // remembers its results, but does not recognize every entry point.
                     else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL && !targetMethod->IsPInvoke())
                     {
-                        goto CALL_INTERP_METHOD;
+                        goto CALL_OR_TAILCALL_INTERP_METHOD;
                     }
                     // INTOP_CALL_PINVOKE makes the native function the target of the method's call stub, so the stub can't
                     // be used for calls that need a GC transition.
                     else if ((targetMethod = EntryPointToMethodDesc(calliFunctionPointer)) != NULL && !targetMethod->IsPInvoke())
                     {
-                        goto CALL_INTERP_METHOD;
+                        goto CALL_OR_TAILCALL_INTERP_METHOD;
                     }
 #endif // !FEATURE_PORTABLE_ENTRYPOINTS
                     else
@@ -3966,7 +3976,7 @@ SWITCH_OPCODE:
                         // for correctness for Newobj allocator helpers where the MethodDesc does not
                         // represent the actual entrypoint.
                         if (PortableEntryPoint::PrefersInterpreterEntryPoint(calliFunctionPointer) || !PortableEntryPoint::HasNativeEntryPoint(calliFunctionPointer))
-                            goto CALL_INTERP_METHOD;
+                            goto CALL_OR_TAILCALL_INTERP_METHOD;
 
                         cookie = targetMethod->GetCalliCookie();
                         if (cookie == NULL)
@@ -3982,7 +3992,6 @@ SWITCH_OPCODE:
                         if (!targetMethod->IsAsyncMethod())
                             pCalliContinuationRet = nullptr;
 #endif // FEATURE_PORTABLE_ENTRYPOINTS
-                        frameNeedsTailcallUpdate = false;
                         InvokeCalliStub(calliFunctionPointer, cookie, callArgsAddress, returnValueAddress, pCalliContinuationRet);
                     }
 
@@ -3994,7 +4003,6 @@ SWITCH_OPCODE:
                     // This opcode handles p/invokes that don't use a managed wrapper for marshaling. These
                     //  calls are special in that they need an InlinedCallFrame in order for proper EH to happen
 
-                    frameNeedsTailcallUpdate = false;
                     returnOffset = ip[1];
                     callArgsOffset = ip[2];
                     int8_t* callArgsAddress = LOCAL_VAR_ADDR(callArgsOffset, int8_t);
@@ -4025,10 +4033,13 @@ SWITCH_OPCODE:
                 }
 
                 INTOP_CASE(INTOP_CALLDELEGATE_TAIL)
+                    frameNeedsTailcallUpdate = true;
+                    goto CALLDELEGATE_OR_TAIL;
                 INTOP_CASE(INTOP_CALLDELEGATE)
+                    frameNeedsTailcallUpdate = false;
+CALLDELEGATE_OR_TAIL:
                 {
                     pFrame->ip = ip;
-                    frameNeedsTailcallUpdate = (InterpGetOpcode(opcode) == INTOP_CALLDELEGATE_TAIL);
                     returnOffset = ip[1];
                     callArgsOffset = ip[2];
                     methodSlot = ip[3];
@@ -4097,7 +4108,6 @@ SWITCH_OPCODE:
                             {
                                 ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, pTargetMethod->argsSize);
                                 UpdateFrameForTailCall(pFrame, targetIp, LOCAL_VAR_ADDR(callArgsOffset, int8_t));
-                                frameNeedsTailcallUpdate = false;
                             }
                             else
                             {
@@ -4156,7 +4166,7 @@ SWITCH_OPCODE:
                         {
                             ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetArgsSize);
 
-                            goto CALL_INTERP_METHOD;
+                            goto CALL_OR_TAILCALL_INTERP_METHOD;
                         }
                     }
                     else
@@ -4174,7 +4184,7 @@ SWITCH_OPCODE:
                         // In this case targetMethod holds a pointer to the MethodDesc that will be called by using targetMethodObj as
                         // the this pointer. This may be the final method (in the case of instance method delegates), or it may be a
                         // shuffle thunk, or multicast invoke method.
-                        goto CALL_INTERP_METHOD;
+                        goto CALL_OR_TAILCALL_INTERP_METHOD;
                     }
 
                     // targetMethod holds a pointer to the Invoke method of the delegate, not the final actual target.
@@ -4184,7 +4194,6 @@ SWITCH_OPCODE:
                     // Save current execution state for when we return from called method
                     pFrame->ip = ip;
 
-                    frameNeedsTailcallUpdate = false;
                     InvokeDelegateInvokeMethod(targetMethod, callArgsAddress, returnValueAddress, targetAddress, pInterpreterFrame->GetContinuationPtr());
                     INTOP_NEXT;
                 }
@@ -4230,15 +4239,17 @@ SWITCH_OPCODE:
                     ip += 4;
                     goto CALL_INTERP_SLOT;
                 }
+                INTOP_CASE(INTOP_CALL_TAIL)
+                    returnOffset = ip[1];
+                    callArgsOffset = ip[2];
+                    targetMethod = (MethodDesc*)pMethod->pDataItems[ip[3]];
+                    ip += 4;
+                    frameNeedsTailcallUpdate = true;
+                    goto CALL_OR_TAILCALL_INTERP_METHOD;
                 INTOP_CASE(INTOP_CALL_NULLCHECK)
                     // Check the target this pointer in the call for null
                     NULL_CHECK(LOCAL_VAR(ip[2], void*));
-#if !USE_COMPUTED_GOTO
-                    FALLTHROUGH;
-#endif
-                INTOP_CASE(INTOP_CALL_TAIL)
                 {
-                    frameNeedsTailcallUpdate = (InterpGetOpcode(opcode) == INTOP_CALL_TAIL);
                     returnOffset = ip[1];
                     callArgsOffset = ip[2];
                     methodSlot = ip[3];
@@ -4247,6 +4258,8 @@ SWITCH_OPCODE:
 CALL_INTERP_SLOT:
                     targetMethod = (MethodDesc*)pMethod->pDataItems[methodSlot];
 CALL_INTERP_METHOD:
+                    frameNeedsTailcallUpdate = false;
+CALL_OR_TAILCALL_INTERP_METHOD:
 
                     int8_t* callArgsAddress = LOCAL_VAR_ADDR(callArgsOffset, int8_t);
                     int8_t* returnValueAddress = LOCAL_VAR_ADDR(returnOffset, int8_t);
@@ -4262,7 +4275,6 @@ CALL_INTERP_METHOD:
                     {
                         // If we didn't get the interpreter code pointer setup, then this is a method we need to invoke as a compiled method.
                         // Interpreter-FIXME: Implement tailcall via helpers, see https://github.com/dotnet/runtime/blob/main/docs/design/features/tailcalls-with-helpers.md
-                        frameNeedsTailcallUpdate = false;
                         InvokeManagedMethod(targetMethod, callArgsAddress, returnValueAddress, (PCODE)NULL, pInterpreterFrame->GetContinuationPtr());
                         INTOP_NEXT;
                     }
@@ -4274,7 +4286,6 @@ CALL_INTERP_METHOD:
 #endif
                         InterpMethod* pTargetMethod = targetIp->Method;
                         UpdateFrameForTailCall(pFrame, targetIp, callArgsAddress);
-                        frameNeedsTailcallUpdate = false;
                     }
                     else
                     {
@@ -5214,12 +5225,16 @@ do                                                                      \
                     INTOP_NEXT;
 
                 INTOP_CASE(INTOP_HANDLE_CONTINUATION_GENERIC)
+                    isGenericContinuation = true;
+                    goto HANDLE_CONTINUATION;
                 INTOP_CASE(INTOP_HANDLE_CONTINUATION)
+                    isGenericContinuation = false;
+HANDLE_CONTINUATION:
                 {
                     pFrame->ip = ip;
-                    int32_t helperOffset = InterpGetOpcode(opcode) == INTOP_HANDLE_CONTINUATION_GENERIC ? 4 : 3;
-                    int32_t ipAdjust = InterpGetOpcode(opcode) == INTOP_HANDLE_CONTINUATION_GENERIC ? 5 : 4;
-                    int32_t suspendDataOffset = InterpGetOpcode(opcode) == INTOP_HANDLE_CONTINUATION_GENERIC ? 3 : 2;
+                    int32_t helperOffset = isGenericContinuation ? 4 : 3;
+                    int32_t ipAdjust = isGenericContinuation ? 5 : 4;
+                    int32_t suspendDataOffset = isGenericContinuation ? 3 : 2;
                     InterpAsyncSuspendData *pAsyncSuspendData = (InterpAsyncSuspendData*)pMethod->pDataItems[ip[suspendDataOffset]];
 
                     // Zero out locals that need zeroing
@@ -5242,7 +5257,7 @@ do                                                                      \
                     MethodDesc *pILTargetMethod = NULL;
                     HELPER_FTN_P_PP helperFtn = NULL;
                     HELPER_FTN_P_PPIP helperFtnGeneric = NULL;
-                    if (InterpGetOpcode(opcode) == INTOP_HANDLE_CONTINUATION_GENERIC)
+                    if (isGenericContinuation)
                     {
                         helperFtnGeneric = GetPossiblyIndirectHelper<HELPER_FTN_P_PPIP>(pMethod, ip[helperOffset], &pILTargetMethod);
                     }
@@ -5260,7 +5275,7 @@ do                                                                      \
                         // Pass argument to the target method
                         SET_LOCAL_VAR_OBJREF(callArgsOffset, pInterpreterFrame->GetContinuation());
                         LOCAL_VAR(callArgsOffset + INTERP_STACK_SLOT_SIZE, MethodTable*) = pContinuationType;
-                        if (InterpGetOpcode(opcode) == INTOP_HANDLE_CONTINUATION_GENERIC)
+                        if (isGenericContinuation)
                         {
                             LOCAL_VAR(callArgsOffset + 2 * INTERP_STACK_SLOT_SIZE, int32_t) = pAsyncSuspendData->keepAliveOffset;
                             LOCAL_VAR(callArgsOffset + 3 * INTERP_STACK_SLOT_SIZE, uintptr_t) = LOCAL_VAR(ip[2], uintptr_t);
@@ -5275,7 +5290,7 @@ do                                                                      \
                     OBJECTREF chainedContinuation = pInterpreterFrame->GetContinuation();
                     pInterpreterFrame->SetContinuation(NULL);
                     Object** pDest = LOCAL_VAR_ADDR(ip[1], Object*);
-                    if (InterpGetOpcode(opcode) == INTOP_HANDLE_CONTINUATION_GENERIC)
+                    if (isGenericContinuation)
                     {
                         uintptr_t context = LOCAL_VAR(ip[2], uintptr_t);
                         ip += ipAdjust;
@@ -5637,10 +5652,6 @@ RESUME_AFTER_CATCH:
 
         pInterpreterFrame->SetIsFaulting(false);
         pInterpreterFrame->SetIsPreparingCall(false);
-
-        // A tail call that threw before it was dispatched (e.g. on a null 'this') leaves the flag set, and the
-        // handlers that jump to the shared call path rely on it being clear.
-        frameNeedsTailcallUpdate = false;
 
         // If the thread is being aborted, the abort has to be raised again now that the catch handler is done, like
         // EECodeManager::ResumeAfterCatch does for compiled code.
