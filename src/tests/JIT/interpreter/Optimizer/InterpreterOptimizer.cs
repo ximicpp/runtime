@@ -12,6 +12,15 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Xunit;
 
+internal static class Native
+{
+    [DllImport("kernel32", EntryPoint = "Sleep")]
+    public static extern void SleepWindows(uint milliseconds);
+
+    [DllImport("libc", EntryPoint = "usleep")]
+    public static extern int SleepUnix(uint microseconds);
+}
+
 // Runs with DOTNET_InterpTieredCompilation, see the project files. The methods are compiled by the interpreter's
 // compiler first and by the optimizing compiler as soon as they are called or have looped often enough.
 public unsafe class InterpreterOptimizer
@@ -507,6 +516,94 @@ public unsafe class InterpreterOptimizer
             Assert.Equal(90, LocalClosures(10));
             Assert.Equal(2 * i + 3, EscapingClosure(i));
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Native methods without marshalling. A GC does not have to wait for them, whether the bytecode of the caller is
+    // optimized or not, and also if they are called through a pointer. Their stubs are compiled, not interpreted.
+
+    [MethodImpl(NoInlining)]
+    private static void SleepNative(uint milliseconds)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Native.SleepWindows(milliseconds);
+        }
+        else
+        {
+            Native.SleepUnix(milliseconds * 1000);
+        }
+    }
+
+    [MethodImpl(NoInlining | MethodImplOptions.NoOptimization)]
+    private static void SleepNativeNotOptimized(uint milliseconds)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Native.SleepWindows(milliseconds);
+        }
+        else
+        {
+            Native.SleepUnix(milliseconds * 1000);
+        }
+    }
+
+    [MethodImpl(NoInlining)]
+    private static void SleepNativePointer(uint milliseconds)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            delegate*<uint, void> sleep = &Native.SleepWindows;
+            sleep(milliseconds);
+        }
+        else
+        {
+            delegate*<uint, int> sleep = &Native.SleepUnix;
+            sleep(milliseconds * 1000);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public static void NativeMethods(bool usePointer)
+    {
+        for (int i = 0; i < WarmUp; i++)
+        {
+            SleepNative(0);
+            SleepNativePointer(0);
+        }
+        Thread.Sleep(200); // the methods are being optimized
+
+        bool finishedBeforeNative = false;
+        for (int i = 0; (i < 10) && !finishedBeforeNative; i++) // the thread may be late on a busy machine
+        {
+            int state = 0;
+            Thread thread = new Thread(() =>
+            {
+                SleepNativeNotOptimized(0);
+                Volatile.Write(ref state, 1);
+                if (usePointer)
+                {
+                    SleepNativePointer(500);
+                }
+                else
+                {
+                    SleepNative(500);
+                }
+                Volatile.Write(ref state, 2);
+            });
+            thread.Start();
+            while (Volatile.Read(ref state) == 0)
+            {
+                Thread.Sleep(1);
+            }
+            Thread.Sleep(50);
+            GC.Collect();
+            finishedBeforeNative = Volatile.Read(ref state) == 1;
+            thread.Join();
+        }
+        Assert.True(finishedBeforeNative, "A GC had to wait for a native method");
     }
 
     // ------------------------------------------------------------------------------------------------------------
