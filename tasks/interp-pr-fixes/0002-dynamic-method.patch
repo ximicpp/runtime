@@ -23,20 +23,30 @@ index 647c157ae97..a3be15ed0e6 100644
      bool hasSwiftError = m_isSwiftCallConv && m_hasSwiftError;
      bool hasSwiftReturnLowering = m_isSwiftCallConv && m_hasSwiftReturnLowering && !m_interpreterToNative;
 diff --git a/src/coreclr/vm/dynamicmethod.cpp b/src/coreclr/vm/dynamicmethod.cpp
-index 2635114df41..293b9b36ac9 100644
+index 2635114df41..352016d55d6 100644
 --- a/src/coreclr/vm/dynamicmethod.cpp
 +++ b/src/coreclr/vm/dynamicmethod.cpp
-@@ -270,6 +270,10 @@ DynamicMethodDesc* DynamicMethodTable::GetDynamicMethod(BYTE *psig, DWORD sigSiz
+@@ -270,6 +270,9 @@ DynamicMethodDesc* DynamicMethodTable::GetDynamicMethod(BYTE *psig, DWORD sigSiz
      // so that can't fail either.
      pNewMD->Reset(); // Run the Reset after setting the signature and flags, since Reset may need to examine
                       // the signature to establish the correct entrypoint details.
 +#ifdef FEATURE_INTERPRETER
-+    // The cookie depends on the signature and on the compiled code.
-+    pNewMD->ClearCalliCookie();
++    _ASSERTE(pNewMD->GetCalliCookie() == NULL); // it depends on the signature and on the compiled code
 +#endif // FEATURE_INTERPRETER
  
  #ifdef _DEBUG
      pNewMD->m_pszDebugMethodName = name;
+@@ -889,6 +892,10 @@ bool DynamicMethodDesc::TryDestroy()
+         return false;
+     }
+ 
++#ifdef FEATURE_INTERPRETER
++    ClearCalliCookie();
++#endif // FEATURE_INTERPRETER
++
+     // See ModuleHandle_GetDynamicMethod() for allocation of these DynamicMethodDesc members.
+     // Free the member field memory here prior to storage reclamation below.
+     delete[] m_pszMethodName;
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
 index 9b622a675b6..e24ae93359a 100644
 --- a/src/coreclr/vm/interpexec.cpp
@@ -64,7 +74,7 @@ index 9b622a675b6..e24ae93359a 100644
      }
  
 diff --git a/src/coreclr/vm/method.cpp b/src/coreclr/vm/method.cpp
-index 35ea6169847..1177fe19de9 100644
+index 35ea6169847..cf9dd9ed919 100644
 --- a/src/coreclr/vm/method.cpp
 +++ b/src/coreclr/vm/method.cpp
 @@ -325,6 +325,22 @@ InterpreterCalliCookie MethodDesc::GetCalliCookie()
@@ -72,7 +82,7 @@ index 35ea6169847..1177fe19de9 100644
      return (InterpreterCalliCookie)VolatileLoadWithoutBarrier(&codeData->CalliCookie);
  }
 +
-+// Deletes the calli cookie of a dynamic method when the MethodDesc is reused for another one
++// Deletes the calli cookie of a dynamic method that is destroyed. The MethodDesc can be reused for another one.
 +void MethodDesc::ClearCalliCookie()
 +{
 +    LIMITED_METHOD_CONTRACT;
