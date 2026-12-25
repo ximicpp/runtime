@@ -890,6 +890,7 @@ private:
     void                UnlinkBBs(InterpBasicBlock *from, InterpBasicBlock *to);
 
     void    EmitTierCount(int32_t weight);
+    void    EmitLoopSafepoint();
     void    EmitBranch(InterpOpcode opcode, int ilOffset);
     void    EmitOneArgBranch(InterpOpcode opcode, int ilOffset, int insSize);
     void    EmitTwoArgBranch(InterpOpcode opcode, int ilOffset, int insSize);
