@@ -310,6 +310,7 @@ RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpMode, W("InterpMode"), 0, "Enables Inter
 RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpTieredCompilation, W("InterpTieredCompilation"), 0, "1: compile interpreted methods that run often again with an optimizing compiler, on a background thread; 2: on the thread that runs them, for testing.")
 RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpTieringExcludeAssemblies, W("InterpTieringExcludeAssemblies"), "Do not use the optimizing compiler of InterpTieredCompilation for this semicolon-delimited list of assemblies.")
 RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpOptimizerName, W("InterpOptimizerName"), "Optimizing compiler to use for InterpTieredCompilation")
+RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpAssemblies, W("InterpAssemblies"), "Test only: with InterpMode=1, interpret only the code of these assemblies (simple names, separated by semicolons)")
 #endif // FEATURE_INTERPRETER
 
 RETAIL_CONFIG_DWORD_INFO(EXTERNAL_JitHostMaxSlabCache, W("JitHostMaxSlabCache"), 0x1000000, "Sets jit host max slab cache size, 16MB default")

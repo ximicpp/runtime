@@ -4690,6 +4690,10 @@ GenTree* Compiler::fgMorphPotentialTailCall(GenTreeCall* call)
 #ifdef TARGET_INTERP
         // The helpers find the caller by the address of its return address, which an interpreted method doesn't have.
         // Leave the method to the simple interpreter compiler, which has instructions for tail calls.
+        if (JitConfig.InterpJitTrace() != 0)
+        {
+            fprintf(stderr, "interpjit: skipped %s: explicit tail call\n", eeGetMethodFullName(info.compMethodHnd));
+        }
         fatal(CORJIT_SKIPPED);
 #endif // TARGET_INTERP
 
