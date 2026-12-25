@@ -53,7 +53,8 @@ OLD = INTERPRET
 KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment",
          ("lifetime1", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed"}
 # The optimizer compiles every method, before its first call or in the background after it
-NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
+# A test of the optimizer expects that this assembly is excluded
+NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1", "DOTNET_InterpTieringExcludeAssemblies": "InterpreterOptimizerExcludedLib"}
 MODES = {"jit": {}, "old": OLD, "new": NEW, "new-background": {**NEW, "DOTNET_InterpTieredCompilation": "1"}, "project": {}}
 work = out / "work"
 work.mkdir()
