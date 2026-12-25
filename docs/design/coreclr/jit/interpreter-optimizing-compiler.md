@@ -257,9 +257,9 @@ Some pairs, such as the load of an operand from a field, are only visible while 
 combined with the previous one, unless a branch can go in between.
 
 An opcode has to earn its place. Each group of opcodes was left out in turn. Branches on a field, divisions by a constant,
-comparisons whose result is a value, conditional selection and the address of an array element have little effect one by one.
-On main they were removed again. This branch keeps them, because without all of them a simulated application takes up to about 2 %
-more cycles.
+comparisons whose result is a value, conditional selection and the address of an array element have little effect one by one. On the
+branch for main they were removed again. This branch keeps them, because without all of them a simulated application takes up to
+about 2 % more cycles.
 
 ### Calls
 
