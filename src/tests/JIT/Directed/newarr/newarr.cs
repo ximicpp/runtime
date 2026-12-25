@@ -18,6 +18,7 @@ public class AA
         uint SMALL2 = 0x7fffffff;
         uint BIG1 = 0x80000000;
         uint BIG2 = 0xffffffff;
+        long BIG3 = 0x100000001;
         int[] array = null;
         AA[,,] marray = null;
         try
@@ -99,6 +100,16 @@ public class AA
         catch (OverflowException)
         {
             Console.WriteLine("Test 8 passed");
+        }
+        try
+        {
+            array = new int[BIG3];
+            Console.WriteLine("Test 9 failed");
+            return 109;
+        }
+        catch (OverflowException)
+        {
+            Console.WriteLine("Test 9 passed");
         }
         Console.WriteLine("All tests passed");
         return 100;

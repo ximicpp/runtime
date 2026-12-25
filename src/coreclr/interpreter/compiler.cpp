@@ -11415,6 +11415,12 @@ retry_emit:
                 CorInfoHelpFunc helpFunc = m_compHnd->getNewArrHelper(arrayClsHnd);
                 DeclarePointerIsClass(arrayClsHnd);
 
+                // handle nint length, newarr takes an int32 length
+                if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
+                {
+                    EmitConv(m_pStackPointer - 1, StackTypeI4, INTOP_CONV_OVF_I4_I8);
+                }
+
                 m_pStackPointer--;
                 int newArrLenVar = m_pStackPointer[0].var;
                 PushInterpType(InterpTypeO, NULL);
@@ -11576,6 +11582,11 @@ retry_emit:
                     case InterpTypeVT:
                     {
                         int size = m_compHnd->getClassSize(elemClsHnd);
+                        // handle nint index case
+                        if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
+                        {
+                            EmitNintIndexCheck(m_pStackPointer - 2, m_pStackPointer - 1);
+                        }
                         m_pStackPointer -= 2;
                         AddIns(INTOP_LDELEM_VT);
                         m_pLastNewIns->SetSVars2(m_pStackPointer[0].var, m_pStackPointer[1].var);
@@ -11750,6 +11761,11 @@ retry_emit:
                     {
                         int size = m_compHnd->getClassSize(elemClsHnd);
                         bool hasRefs = GetInterpreterStackMap(elemClsHnd)->m_slotCount > 0;
+                        // handle nint index case
+                        if (m_pStackPointer[-2].GetStackType() == StackTypeI8)
+                        {
+                            EmitNintIndexCheck(m_pStackPointer - 3, m_pStackPointer - 2);
+                        }
                         m_pStackPointer -= 3;
                         if (hasRefs)
                         {

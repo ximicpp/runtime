@@ -24,6 +24,48 @@ public class NintIndexOutOfRangeTest
         LdElemATestHelper(ref arr[i]);
     }
 
+    struct Struct
+    {
+        public int A, B, C;
+    }
+
+    struct StructWithRef
+    {
+        public object O;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void StelemStruct<T>(T[] arr, nint i, T value) where T : struct
+        => arr[i] = value;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static T LdelemStruct<T>(T[] arr, nint i) where T : struct
+        => arr[i];
+
+    static bool ThrowsForStructs<T>(nint index) where T : struct
+    {
+        var arr = new T[10];
+        bool passed = true;
+
+        try
+        {
+            StelemStruct(arr, index, default);
+            passed = false;
+            Console.WriteLine($"Failed to throw IndexOutOfRange when storing {typeof(T)}");
+        }
+        catch (IndexOutOfRangeException) {}
+
+        try
+        {
+            LdelemStruct(arr, index);
+            passed = false;
+            Console.WriteLine($"Failed to throw IndexOutOfRange when loading {typeof(T)}");
+        }
+        catch (IndexOutOfRangeException) {}
+
+        return passed;
+    }
+
     [Fact]
     [ActiveIssue("https://github.com/dotnet/runtime/issues/91923", typeof(PlatformDetection), nameof(PlatformDetection.IsAppleMobile))]
     [ActiveIssue("https://github.com/dotnet/runtime/issues/91923", typeof(PlatformDetection), nameof(PlatformDetection.IsMonoInterpreter))]
@@ -64,6 +106,12 @@ public class NintIndexOutOfRangeTest
             Console.WriteLine("Failed to throw IndexOutOfRange when accessing element");
         }
         catch (IndexOutOfRangeException) {}
+
+        // Try to store and load structs
+        if (!ThrowsForStructs<Struct>(index))
+            failed = true;
+        if (!ThrowsForStructs<StructWithRef>(index))
+            failed = true;
 
         if (failed)
             return 1;
