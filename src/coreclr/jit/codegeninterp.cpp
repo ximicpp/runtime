@@ -2810,6 +2810,21 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
         default:
             Bailout("block kind");
     }
+
+    if ((int32_t)m_code.size() == m_blockOffset[block->bbNum])
+    {
+        for (BasicBlock* const predBlock : block->PredBlocks())
+        {
+            if (predBlock->KindIs(BBJ_EHCATCHRET))
+            {
+                // If a thread abort is pending when a catch returns, the runtime raises it again at the address the
+                // catch returns to and finds the handlers by that address. It has to be in the EH region of this block,
+                // not in the one of the code that follows.
+                Op(INTOP_NOP);
+                break;
+            }
+        }
+    }
 }
 
 //------------------------------------------------------------------------
