@@ -140,8 +140,10 @@ elif step == "build-before":
 elif step == "build-after":
     run("git", "checkout", "HEAD", "--", "src/coreclr")
     run("git", "status", "--short")
-    build("clr.runtime")
+    build(settings.get("after_build", "clr.runtime"))
     copy_runtime()
+    if "corelib" in settings.get("after_build", ""):
+        shutil.copy2(product / "System.Private.CoreLib.dll", layout / "Tests/Core_Root/System.Private.CoreLib.dll")
 elif step in ("check-before", "check-after"):
     check(step[6:])
 elif step == "result":

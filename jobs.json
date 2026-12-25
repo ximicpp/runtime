@@ -1,3 +1,4 @@
 [
-  {"task": "mcj-own-contexts-2", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "mcj-in-memory-2", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "mcj-collectible-wait", "arch": "x64", "os": "ubuntu-24.04"}
 ]
