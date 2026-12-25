@@ -1,3 +1,5 @@
 [
-  {"task": "interp-1101-own", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "interp-1101-own", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "interp-1101-regression", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "interp-1101-methodical", "arch": "x64", "os": "ubuntu-24.04"}
 ]

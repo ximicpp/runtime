@@ -1,0 +1,15 @@
+diff --git a/src/tests/async/regression/135922.cs b/src/tests/async/regression/135922.cs
+index 9b3729c..39882fa 100644
+--- a/src/tests/async/regression/135922.cs
++++ b/src/tests/async/regression/135922.cs
+@@ -8,7 +8,9 @@ using Xunit;
+ public class Runtime_135922
+ {
+     [Fact]
+-    public static async Task TestEntryPoint()
++    public static void TestEntryPoint() => Run().GetAwaiter().GetResult();
++
++    private static async Task Run()
+     {
+ #pragma warning disable xUnit1030 // The compiler-inserted TransparentAwait call this test exercises is only produced for the ConfigureAwait(false) shape.
+         // Regression: Task<ValueTask>
