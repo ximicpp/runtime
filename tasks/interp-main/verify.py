@@ -9,6 +9,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--timeout", type=int, default=300)
+p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
@@ -159,7 +160,7 @@ def order(item):
     return FIRST.index(last) if last in FIRST else len(FIRST) + (not own_tests(item[0])), item[0]
 
 
-with ThreadPoolExecutor(3) as pool:
+with ThreadPoolExecutor(a.jobs) as pool:
     for future in as_completed([pool.submit(one, item) for item in sorted(programs.items(), key=order)]):
         name, found = future.result()
         print("done", name, *(f"{mode} {found[mode][1]} {found[mode][3]}s" for mode in MODES if mode in found), flush=True)
