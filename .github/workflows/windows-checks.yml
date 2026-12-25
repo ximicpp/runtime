@@ -25,6 +25,7 @@ jobs:
     outputs:
       jobs: ${{ steps.read.outputs.jobs }}
       linux: ${{ steps.read.outputs.linux }}
+      macos: ${{ steps.read.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -32,6 +33,7 @@ jobs:
         run: |
           echo "jobs=$(jq -c 'map(select(.os | startswith("windows")))' jobs.json)" >> "$GITHUB_OUTPUT"
           echo "linux=$(jq -c 'map(select(.os | startswith("ubuntu")))' jobs.json)" >> "$GITHUB_OUTPUT"
+          echo "macos=$(jq -c 'map(select(.os | startswith("macos")))' jobs.json)" >> "$GITHUB_OUTPUT"
 
   check:
     needs: list
@@ -142,5 +144,61 @@ jobs:
         with:
           name: build-logs-${{ matrix.job.task }}-linux-${{ matrix.job.arch }}
           path: /home/runner/r/artifacts/log
+          retention-days: 3
+          if-no-files-found: ignore
+
+  check-macos:
+    needs: list
+    if: ${{ needs.list.outputs.macos != '[]' }}
+    name: ${{ matrix.job.task }}, macos ${{ matrix.job.arch }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        job: ${{ fromJSON(needs.list.outputs.macos) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 150
+    env:
+      TASK: ${{ matrix.job.task }} ${{ matrix.job.arch }}
+      REPO: /Users/runner/r
+      RESULTS: /Users/runner/results
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Prepare the machine
+        run: |
+          sw_vers; sysctl -n hw.ncpu hw.memsize; df -h /System/Volumes/Data
+          # Large tools of the image that this build doesn't use
+          current=$(realpath "$(xcode-select -p)/../..")
+          for x in /Applications/Xcode*.app; do [ -L "$x" ] || [ "$x" = "$current" ] || sudo rm -rf "$x"; done
+          sudo rm -rf ~/Library/Android /Library/Developer/CoreSimulator ~/.dotnet
+          df -h /System/Volumes/Data
+      - name: Get the sources
+        run: python3 run.py source $TASK
+      - name: Install the build tools
+        run: bash "$REPO/eng/common/native/install-dependencies.sh" osx
+      - name: Build without the fix
+        run: python3 run.py build-before $TASK
+      - name: Check without the fix
+        run: python3 run.py check-before $TASK
+      - name: Build with the fix
+        run: python3 run.py build-after $TASK
+      - name: Check with the fix
+        run: python3 run.py check-after $TASK
+      - name: Result
+        if: always()
+        run: python3 run.py result $TASK
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results-${{ matrix.job.task }}-macos-${{ matrix.job.arch }}
+          path: /Users/runner/results
+          retention-days: 7
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: build-logs-${{ matrix.job.task }}-macos-${{ matrix.job.arch }}
+          path: /Users/runner/r/artifacts/log
           retention-days: 3
           if-no-files-found: ignore

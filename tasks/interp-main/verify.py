@@ -13,12 +13,13 @@ p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
-system = "windows" if WINDOWS else "linux"
-products = next(d for c in ("Checked", "Release") for d in sorted((pathlib.Path(a.repo) / "artifacts/bin/coreclr").glob(f"{system}.*.{c}")) if (d / ("coreclr.dll" if WINDOWS else "libcoreclr.so")).exists())
+MAC = sys.platform == "darwin"
+system = "windows" if WINDOWS else "osx" if MAC else "linux"
+products = next(d for c in ("Checked", "Release") for d in sorted((pathlib.Path(a.repo) / "artifacts/bin/coreclr").glob(f"{system}.*.{c}")) if (d / ("coreclr.dll" if WINDOWS else "libcoreclr.dylib" if MAC else "libcoreclr.so")).exists())
 arch = products.name.split(".")[1]
 out = pathlib.Path(a.out) / a.phase
 out.mkdir(parents=True)
-library = lambda n: f"{n}.dll" if WINDOWS else f"lib{n}.so"
+library = lambda n: f"{n}.dll" if WINDOWS else f"lib{n}.dylib" if MAC else f"lib{n}.so"
 OPTIMIZER = library(f"clrjit_universal_interp_{arch}")
 lines, failures, count = [], [], 0
 

@@ -7,8 +7,9 @@ config = json.loads((kit / "tasks.json").read_text())
 settings = config[task]
 base = settings.get("base", config["base"])
 directory = kit / "tasks" / settings.get("directory", task)
-LINUX = sys.platform == "linux"
-system = "linux" if LINUX else "windows"
+MAC = sys.platform == "darwin"
+UNIX = MAC or sys.platform == "linux"
+system = "osx" if MAC else "linux" if UNIX else "windows"
 repo = pathlib.Path(os.environ.get("REPO", r"C:\r"))
 results = pathlib.Path(os.environ.get("RESULTS", r"C:\results"))
 layout = repo / f"artifacts/tests/coreclr/{system}.{arch}.Checked"
@@ -28,7 +29,7 @@ def disk(when):
 
 
 def build(subset):
-    if LINUX:
+    if UNIX:
         run("./build.sh", "-s", subset, "-rc", "Checked", "-lc", "Release", "-arch", arch)
         disk(f"after {subset}")
         return
@@ -40,7 +41,9 @@ def build(subset):
 
 def copy_runtime():
     for name in ("coreclr", "clrinterpreter", "clrjit"):
-        name = f"lib{name}.so" if LINUX else f"{name}.dll"
+        name = f"lib{name}.dylib" if MAC else f"lib{name}.so" if UNIX else f"{name}.dll"
+        # A new file, because macOS kills programs that load a signed library that was overwritten
+        (layout / "Tests/Core_Root" / name).unlink(missing_ok=True)
         shutil.copy2(product / name, layout / "Tests/Core_Root" / name)
 
 
@@ -51,7 +54,7 @@ def check(phase):
     command = [sys.executable, "-u", str(verify), "--repo", str(repo), "--phase", phase, "--out", str(results),
                "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout), *settings.get("verify", [])]
     # The scripts of the crossgen tests start R2RDump with this .NET, the one of the machine is too old
-    dotnet = str(repo / ".dotnet" / ("dotnet" if LINUX else "dotnet.exe"))
+    dotnet = str(repo / ".dotnet" / ("dotnet" if UNIX else "dotnet.exe"))
     process = subprocess.Popen(command, cwd=repo, env={**os.environ, "__TestDotNetCmd": dotnet}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     lines = []
     for line in process.stdout:
@@ -68,7 +71,7 @@ def build_tests():
     for tests in settings["tests"]:
         environment = {"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None
         kind = "tree" if tests.get("tree") else "dir"
-        if LINUX:
+        if UNIX:
             run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests["dirs"]), env=environment)
             continue
         directories = [a for d in tests["dirs"] for a in (kind, d.replace("/", "\\"))]
@@ -80,7 +83,7 @@ def single_build():
     """A task with one build only. Its script does everything else"""
     configuration = settings.get("configuration", "Release")
     properties = f"/p:Subset={settings['release']} /p:Configuration=Release /p:RuntimeConfiguration={configuration} /p:TargetArchitecture={arch} {settings.get('arguments', '')}"
-    if LINUX:
+    if UNIX:
         code = run("./build.sh", "-s", settings["release"], "-c", "Release", "-rc", configuration, "-arch", arch, *settings.get("arguments", "").split(), check=False)
     else:
         code = run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
@@ -91,7 +94,7 @@ def single_build():
         # All errors of the native code in one run, not only the first ones
         results.mkdir(parents=True, exist_ok=True)
         command = ["ninja", "-C", str(objects), "-k", "0"]
-        if not LINUX:
+        if not UNIX:
             # The first run stops at warnings in the precompiled header. The second one shows the warnings of all files
             script = repo / "artifacts/errors.cmd"
             script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" -k 0\nset _CL_=/WX-\nninja -C "{objects}" -k 0\n')
