@@ -1,0 +1,150 @@
+From af49d68594e3a28205e1dbe95b29c6f361387d7c Mon Sep 17 00:00:00 2001
+Subject: [PATCH] [clr-interp] Check 64-bit array indices and lengths
+
+ldelem and stelem of a value type element and newarr used only the low
+32 bits of a native int index or length.
+---
+ src/coreclr/interpreter/compiler.cpp          | 16 +++++++
+ .../Directed/Arrays/nintindexoutofrange.cs    | 48 +++++++++++++++++++
+ src/tests/JIT/Directed/newarr/newarr.cs       | 11 +++++
+ 3 files changed, 75 insertions(+)
+
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e15..04800658c1d 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -11650,6 +11650,12 @@ retry_emit:
+                 CorInfoHelpFunc helpFunc = m_compHnd->getNewArrHelper(arrayClsHnd);
+                 DeclarePointerIsClass(arrayClsHnd);
+ 
++                // handle nint length, newarr takes an int32 length
++                if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
++                {
++                    EmitConv(m_pStackPointer - 1, StackTypeI4, INTOP_CONV_OVF_I4_I8);
++                }
++
+                 m_pStackPointer--;
+                 int newArrLenVar = m_pStackPointer[0].var;
+                 PushInterpType(InterpTypeO, NULL);
+@@ -11811,6 +11817,11 @@ retry_emit:
+                     case InterpTypeVT:
+                     {
+                         int size = m_compHnd->getClassSize(elemClsHnd);
++                        // handle nint index case
++                        if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
++                        {
++                            EmitNintIndexCheck(m_pStackPointer - 2, m_pStackPointer - 1);
++                        }
+                         m_pStackPointer -= 2;
+                         AddIns(INTOP_LDELEM_VT);
+                         m_pLastNewIns->SetSVars2(m_pStackPointer[0].var, m_pStackPointer[1].var);
+@@ -11985,6 +11996,11 @@ retry_emit:
+                     {
+                         int size = m_compHnd->getClassSize(elemClsHnd);
+                         bool hasRefs = GetInterpreterStackMap(elemClsHnd)->m_slotCount > 0;
++                        // handle nint index case
++                        if (m_pStackPointer[-2].GetStackType() == StackTypeI8)
++                        {
++                            EmitNintIndexCheck(m_pStackPointer - 3, m_pStackPointer - 2);
++                        }
+                         m_pStackPointer -= 3;
+                         if (hasRefs)
+                         {
+diff --git a/src/tests/JIT/Directed/Arrays/nintindexoutofrange.cs b/src/tests/JIT/Directed/Arrays/nintindexoutofrange.cs
+index a1879d69387..889a44afc28 100644
+--- a/src/tests/JIT/Directed/Arrays/nintindexoutofrange.cs
++++ b/src/tests/JIT/Directed/Arrays/nintindexoutofrange.cs
+@@ -24,6 +24,48 @@ static void LdElemA(object[] arr, nint i)
+         LdElemATestHelper(ref arr[i]);
+     }
+ 
++    struct Struct
++    {
++        public int A, B, C;
++    }
++
++    struct StructWithRef
++    {
++        public object O;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void StelemStruct<T>(T[] arr, nint i, T value) where T : struct
++        => arr[i] = value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static T LdelemStruct<T>(T[] arr, nint i) where T : struct
++        => arr[i];
++
++    static bool ThrowsForStructs<T>(nint index) where T : struct
++    {
++        var arr = new T[10];
++        bool passed = true;
++
++        try
++        {
++            StelemStruct(arr, index, default);
++            passed = false;
++            Console.WriteLine($"Failed to throw IndexOutOfRange when storing {typeof(T)}");
++        }
++        catch (IndexOutOfRangeException) {}
++
++        try
++        {
++            LdelemStruct(arr, index);
++            passed = false;
++            Console.WriteLine($"Failed to throw IndexOutOfRange when loading {typeof(T)}");
++        }
++        catch (IndexOutOfRangeException) {}
++
++        return passed;
++    }
++
+     [Fact]
+     [ActiveIssue("https://github.com/dotnet/runtime/issues/91923", typeof(PlatformDetection), nameof(PlatformDetection.IsAppleMobile))]
+     public static unsafe int TestEntryPoint()
+@@ -64,6 +106,12 @@ public static unsafe int TestEntryPoint()
+         }
+         catch (IndexOutOfRangeException) {}
+ 
++        // Try to store and load structs
++        if (!ThrowsForStructs<Struct>(index))
++            failed = true;
++        if (!ThrowsForStructs<StructWithRef>(index))
++            failed = true;
++
+         if (failed)
+             return 1;
+         else
+diff --git a/src/tests/JIT/Directed/newarr/newarr.cs b/src/tests/JIT/Directed/newarr/newarr.cs
+index 8526baee5f1..8767f7d7fb8 100644
+--- a/src/tests/JIT/Directed/newarr/newarr.cs
++++ b/src/tests/JIT/Directed/newarr/newarr.cs
+@@ -17,6 +17,7 @@ public static int TestEntryPoint()
+         uint SMALL2 = 0x7fffffff;
+         uint BIG1 = 0x80000000;
+         uint BIG2 = 0xffffffff;
++        long BIG3 = 0x100000001;
+         int[] array = null;
+         AA[,,] marray = null;
+         try
+@@ -99,6 +100,16 @@ public static int TestEntryPoint()
+         {
+             Console.WriteLine("Test 8 passed");
+         }
++        try
++        {
++            array = new int[BIG3];
++            Console.WriteLine("Test 9 failed");
++            return 109;
++        }
++        catch (OverflowException)
++        {
++            Console.WriteLine("Test 9 passed");
++        }
+         Console.WriteLine("All tests passed");
+         return 100;
+     }
+-- 
+2.54.0 (Apple Git-157)
+

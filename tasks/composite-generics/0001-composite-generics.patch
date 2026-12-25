@@ -1,0 +1,129 @@
+From 77573d3573dd9cbd94f86714d0b0fcc85720181d Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Fix crash when a composite image contains unrelated generics
+
+RegisterUnrelatedR2RModule registered the info of the composite image,
+which has no module. Register its first component instead.
+---
+ src/coreclr/vm/readytoruninfo.cpp             | 43 ++++++++++---------
+ .../CompositeUnrelatedGenerics.cs             | 24 +++++++++++
+ .../CompositeUnrelatedGenerics.csproj         | 19 ++++++++
+ 3 files changed, 65 insertions(+), 21 deletions(-)
+ create mode 100644 src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.cs
+ create mode 100644 src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj
+
+diff --git a/src/coreclr/vm/readytoruninfo.cpp b/src/coreclr/vm/readytoruninfo.cpp
+index 1dec0670835..293aa1ec61f 100644
+--- a/src/coreclr/vm/readytoruninfo.cpp
++++ b/src/coreclr/vm/readytoruninfo.cpp
+@@ -725,31 +725,32 @@ void ReadyToRunInfo::RegisterUnrelatedR2RModule()
+ {
+     LIMITED_METHOD_CONTRACT; // This function takes no locks, and can never fail
+ 
+-    if (m_pNativeImage == NULL)
++    // Produce a singly linked list of R2R modules with code in unrelated modules.
++    // This code shouldn't be run until the module is given process lifetime tenure
++    if ((m_pCompositeInfo->m_pHeader->CoreHeader.Flags & READYTORUN_FLAG_UNRELATED_R2R_CODE) == 0)
++        return;
++
++    if (m_isComponentAssembly)
+     {
+-        // Produce a singly linked list of R2R modules with code in unrelated modules.
+-        // This code shouldn't be run until the module is given process lifetime tenure
+-        if (m_pHeader->CoreHeader.Flags & READYTORUN_FLAG_UNRELATED_R2R_CODE)
+-        {
+-            ReadyToRunInfo* oldGlobalValue;
+-            oldGlobalValue = s_pGlobalR2RModules;
+-            if (InterlockedCompareExchangeT(&m_pNextR2RForUnrelatedCode, dac_cast<PTR_ReadyToRunInfo>(dac_cast<TADDR>(oldGlobalValue) | 0x1), NULL) != NULL)
+-            {
+-                // Some other thread is registering or has registered this R2R image for unrelated generics
+-                // ReadyToRun code loading. we can simply return, as this process cannot fail.
+-                return;
+-            }
++        // The composite image's own info has no module, so it can't be used for lookups. Register the first component
++        // instead. One is enough, because all components share the instance entry points of the composite image.
++        if (InterlockedCompareExchangeT(&m_pCompositeInfo->m_pNextR2RForUnrelatedCode, dac_cast<PTR_ReadyToRunInfo>((TADDR)0x1), NULL) != NULL)
++            return;
++    }
+ 
+-            while (InterlockedCompareExchangeT(&s_pGlobalR2RModules, this, oldGlobalValue) != oldGlobalValue)
+-            {
+-                oldGlobalValue = s_pGlobalR2RModules;
+-                m_pNextR2RForUnrelatedCode = dac_cast<PTR_ReadyToRunInfo>(dac_cast<TADDR>(oldGlobalValue) | 0x1);
+-            }
+-        }
++    ReadyToRunInfo* oldGlobalValue;
++    oldGlobalValue = s_pGlobalR2RModules;
++    if (InterlockedCompareExchangeT(&m_pNextR2RForUnrelatedCode, dac_cast<PTR_ReadyToRunInfo>(dac_cast<TADDR>(oldGlobalValue) | 0x1), NULL) != NULL)
++    {
++        // Some other thread is registering or has registered this R2R image for unrelated generics
++        // ReadyToRun code loading. we can simply return, as this process cannot fail.
++        return;
+     }
+-    else
++
++    while (InterlockedCompareExchangeT(&s_pGlobalR2RModules, this, oldGlobalValue) != oldGlobalValue)
+     {
+-        m_pCompositeInfo->RegisterUnrelatedR2RModule();
++        oldGlobalValue = s_pGlobalR2RModules;
++        m_pNextR2RForUnrelatedCode = dac_cast<PTR_ReadyToRunInfo>(dac_cast<TADDR>(oldGlobalValue) | 0x1);
+     }
+ }
+ 
+diff --git a/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.cs b/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.cs
+new file mode 100644
+index 00000000000..6c83837626d
+--- /dev/null
++++ b/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.cs
+@@ -0,0 +1,24 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System.Collections.Generic;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++// The composite image of this test contains code for instantiations over framework types only.
++// The runtime finds this code in the list of images with unrelated generics.
++public class CompositeUnrelatedGenerics
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Count()
++    {
++        var dictionary = new Dictionary<short, long>();
++        for (short i = 0; i < 100; i++)
++            dictionary[i] = i;
++
++        return dictionary.Count;
++    }
++
++    [Fact]
++    public static void TestEntryPoint() => Assert.Equal(100, Count());
++}
+diff --git a/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj b/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj
+new file mode 100644
+index 00000000000..cd4ff5d68db
+--- /dev/null
++++ b/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj
+@@ -0,0 +1,19 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestTargetUnsupported -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- We skip the ReadyToRun tests when sanitized due to build complexity -->
++    <CLRTestTargetUnsupported Condition="'$(EnableNativeSanitizers)' != ''">true</CLRTestTargetUnsupported>
++    <CLRTestTargetUnsupported Condition="'$(TargetsWasmArch)' == 'true'">true</CLRTestTargetUnsupported>
++
++    <!-- This is an explicit crossgen test, it always uses a composite image -->
++    <AlwaysUseCrossGen2>true</AlwaysUseCrossGen2>
++    <CrossGen2TestExtraArguments>$(CrossGen2TestExtraArguments) --opt-cross-module:* --non-local-generics-module:*</CrossGen2TestExtraArguments>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+
