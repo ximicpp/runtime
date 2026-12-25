@@ -7918,6 +7918,50 @@ CORINFO_CLASS_HANDLE CEEInfo::getTypeDefinition(CORINFO_CLASS_HANDLE type)
  * i.e. do not inline across assemblies
  *************************************************************/
 
+#ifdef FEATURE_INTERPRETER
+// Test only: DOTNET_InterpAssemblies=A;B limits the interpreter to the code of the listed assemblies and to generic code
+// that is instantiated over their types. Everything else is compiled by the JIT. It needs DOTNET_InterpMode=1.
+static bool IsInterpretedAssembly(Module* pModule, LPCUTF8 list)
+{
+    LPCUTF8 name = pModule->GetAssembly()->GetSimpleName();
+    size_t length = strlen(name);
+    while (*list != 0)
+    {
+        size_t entry = strcspn(list, ";");
+        if ((entry == length) && (_strnicmp(list, name, length) == 0))
+            return true;
+        list += entry;
+        if (*list == ';')
+            list++;
+    }
+    return false;
+}
+
+static LPCUTF8 GetInterpretedAssemblies()
+{
+    static LPCUTF8 volatile s_list = NULL;
+    if (s_list == NULL)
+    {
+        LPWSTR value = CLRConfig::GetConfigValue(CLRConfig::EXTERNAL_InterpAssemblies);
+        LPUTF8 list = NULL;
+        if (value != NULL)
+        {
+            int size = WideCharToMultiByte(CP_UTF8, 0, value, -1, NULL, 0, NULL, NULL);
+            list = new char[size];
+            WideCharToMultiByte(CP_UTF8, 0, value, -1, list, size, NULL, NULL);
+        }
+        s_list = (list != NULL) ? list : "";
+    }
+    return s_list;
+}
+
+static bool UsesInterpreter(MethodDesc* pMD)
+{
+    LPCUTF8 list = GetInterpretedAssemblies();
+    return (*list == 0) || IsInterpretedAssembly(pMD->GetModule(), list) || IsInterpretedAssembly(pMD->GetLoaderModule(), list);
+}
+#endif // FEATURE_INTERPRETER
+
 CorInfoInline CEEInfo::canInline (CORINFO_METHOD_HANDLE hCaller,
                                   CORINFO_METHOD_HANDLE hCallee)
 {
@@ -7970,6 +8014,16 @@ CorInfoInline CEEInfo::canInline (CORINFO_METHOD_HANDLE hCaller,
     pOrigCaller = m_pMethodBeingCompiled;
     Module *      pOrigCallerModule;
     pOrigCallerModule = pOrigCaller->GetLoaderModule();
+
+#ifdef FEATURE_INTERPRETER
+    // Precompiled code does not inline the methods of an assembly that is replaced later
+    if (*GetInterpretedAssemblies() != 0 && UsesInterpreter(pCallee) && !UsesInterpreter(pOrigCaller))
+    {
+        result = INLINE_FAIL;
+        szFailReason = "Inlinee is interpreted";
+        goto exit;
+    }
+#endif // FEATURE_INTERPRETER
 
     if (pCallee->IsNotInline())
     {
@@ -13982,7 +14036,7 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
     }
 
     // If the interpreter was loaded, use it.
-    if (interpreterMgr->IsInterpreterLoaded())
+    if (interpreterMgr->IsInterpreterLoaded() && UsesInterpreter(ftn))
     {
         CInterpreterJitInfo interpreterJitInfo{ config, ftn, ILHeader, interpreterMgr };
         const bool isForInterpreterTier1 = config->IsForInterpreterTier1();

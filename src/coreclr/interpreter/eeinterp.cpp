@@ -83,7 +83,8 @@ CorJitResult CILInterp::compileMethod(ICorJitInfo*         compHnd,
             {
                 doInterpret = true;
                 const char *assemblyName = compHnd->getClassAssemblyName(compHnd->getMethodClass(methodInfo->ftn));
-                if (assemblyName && !strcmp(assemblyName, "System.Private.CoreLib"))
+                const char *assemblies = InterpConfig.InterpAssemblies();
+                if (((assemblies == nullptr) || (assemblies[0] == 0)) && assemblyName && !strcmp(assemblyName, "System.Private.CoreLib"))
                     doInterpret = false;
                 break;
             }

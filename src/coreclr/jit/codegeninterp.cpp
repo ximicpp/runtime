@@ -64,6 +64,11 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)
 void InterpCodeGen::Bailout(const char* reason)
 {
     JITDUMP("Interpreter codegen bailout: %s\n", reason);
+    if (JitConfig.InterpJitTrace() != 0)
+    {
+        fprintf(stderr, "interpjit: skipped %s: %s\n",
+                m_compiler->eeGetMethodFullName(m_compiler->info.compMethodHnd), reason);
+    }
     fatal(CORJIT_SKIPPED);
 }
 
@@ -3650,6 +3655,10 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
 #endif
 
     BuildOutput(methodCodePtr, methodCodeSize);
+    if (JitConfig.InterpJitTrace() != 0)
+    {
+        fprintf(stderr, "interpjit: compiled %s\n", comp->eeGetMethodFullName(comp->info.compMethodHnd));
+    }
 }
 
 //------------------------------------------------------------------------

@@ -922,6 +922,7 @@ RELEASE_CONFIG_INTEGER(JitWasmFunclets, "JitWasmFunclets", 1)
 #if defined(TARGET_INTERP)
 // Methods to compile to interpreter bytecode. This is the same opt-in list the interpreter library reads.
 RELEASE_CONFIG_METHODSET(Interpreter, "Interpreter")
+RELEASE_CONFIG_INTEGER(InterpJitTrace, "InterpJitTrace", 0) // Test only: list the methods that are compiled and skipped
 #endif // defined(TARGET_INTERP)
 
 // Allow to enregister locals with struct type.
