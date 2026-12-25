@@ -973,6 +973,8 @@ public:
 
     virtual CORINFO_METHOD_HANDLE getAsyncResumptionStub(void** entryPoint) override final;
 
+    CorInfoInline canInline(CORINFO_METHOD_HANDLE hCaller, CORINFO_METHOD_HANDLE hCallee) override final;
+
     // The optimizing compiler asks for profile data, the interpreter has none
     HRESULT allocPgoInstrumentationBySchema(
         CORINFO_METHOD_HANDLE ftnHnd,
