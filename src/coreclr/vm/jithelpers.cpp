@@ -807,11 +807,11 @@ EXTERN_C HCIMPL2(void, IL_Throw_Impl,  Object* obj, TransitionBlock* transitionB
 
     FC_CAN_TRIGGER_GC();
 
+    INSTALL_RESUME_AFTER_CATCH_HANDLER_WITH_CONTEXT(exceptionFrame.GetContext(), READ_SSP());
     if (oref == 0)
         DispatchManagedException(kNullReferenceException);
 
     NormalizeThrownObject(&oref);
-    INSTALL_RESUME_AFTER_CATCH_HANDLER_WITH_CONTEXT(exceptionFrame.GetContext(), READ_SSP());
     DispatchManagedException(oref, exceptionFrame.GetContext());
     UNINSTALL_RESUME_AFTER_CATCH_HANDLER_WITH_CONTEXT;
 
