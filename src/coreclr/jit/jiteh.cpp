@@ -2622,6 +2622,10 @@ bool Compiler::fgCreateFiltersForGenericExceptions()
 
 #ifdef TARGET_INTERP
             // The bytecode generator does not support filters, see eeHasExceptionFilter
+            if (JitConfig.InterpJitTrace() != 0)
+            {
+                fprintf(stderr, "interpjit: skipped %s: generic catch\n", eeGetMethodFullName(info.compMethodHnd));
+            }
             fatal(CORJIT_SKIPPED);
 #endif // TARGET_INTERP
 

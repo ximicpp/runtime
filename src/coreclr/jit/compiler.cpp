@@ -6737,6 +6737,10 @@ int Compiler::compCompileHelper(CORINFO_MODULE_HANDLE classPtr,
 #ifdef TARGET_INTERP
     if (!compIsForInlining() && eeHasExceptionFilter(info.compMethodHnd, methodInfo->EHcount))
     {
+        if (JitConfig.InterpJitTrace() != 0)
+        {
+            fprintf(stderr, "interpjit: skipped %s: exception filter\n", eeGetMethodFullName(info.compMethodHnd));
+        }
         return CORJIT_SKIPPED;
     }
 #endif // TARGET_INTERP
