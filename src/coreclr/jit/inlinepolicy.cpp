@@ -888,6 +888,11 @@ int DefaultPolicy::DetermineCallsiteNativeSizeEstimate(CORINFO_METHOD_INFO* meth
 {
     int callsiteSize = 55; // Direct call take 5 native bytes; indirect call takes 6 native bytes.
 
+#ifdef TARGET_INTERP
+    // A call costs the interpreter about as much as ten simple instructions
+    callsiteSize += 400;
+#endif // TARGET_INTERP
+
     if (methInfo->args.hasImplicitThis())
     {
         callsiteSize += 30; // "mov" or "lea"
