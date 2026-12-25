@@ -170,6 +170,13 @@
     "before": "RESULT: the problem is reproduced",
     "after": "RESULT: all"
   },
+  "mcj-missing-2": {
+    "release": "clr+libs",
+    "configuration": "Checked",
+    "arguments": "/p:LibrariesConfiguration=Release",
+    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
+    "after": "RESULT: all 10 checks pass"
+  },
   "mcj-late-11": {
     "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
     "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
