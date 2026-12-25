@@ -2,8 +2,14 @@ name: windows-checks
 on:
   push:
     branches: [windows-checks]
+    # Other changes don't start anything
+    paths: [jobs.json]
 permissions:
   contents: read
+# One run at a time. A run that waits is replaced by the next push
+concurrency:
+  group: windows-checks
+  cancel-in-progress: false
 env:
   DOTNET_NOLOGO: 1
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -33,10 +39,11 @@ jobs:
     name: ${{ matrix.job.task }}, ${{ matrix.job.arch }}
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         job: ${{ fromJSON(needs.list.outputs.jobs) }}
     runs-on: ${{ matrix.job.os }}
-    timeout-minutes: 350
+    timeout-minutes: 150
     defaults:
       run:
         shell: cmd
@@ -89,10 +96,11 @@ jobs:
     name: ${{ matrix.job.task }}, linux ${{ matrix.job.arch }}
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         job: ${{ fromJSON(needs.list.outputs.linux) }}
     runs-on: ${{ matrix.job.os }}
-    timeout-minutes: 350
+    timeout-minutes: 150
     env:
       TASK: ${{ matrix.job.task }} ${{ matrix.job.arch }}
       REPO: /home/runner/r

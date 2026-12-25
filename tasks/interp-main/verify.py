@@ -105,8 +105,9 @@ if not programs:
     failures.append("no tests")
     finish()
 
-few = len(programs) <= 20
-if few:
+# The tests of the interpreter also run as their projects say, the many others only run without the optimizer if they fail with it
+own_tests = lambda name: name == "Interpreter" or name.startswith("JIT.interpreter.")
+if any(map(own_tests, programs)):
     # Is the bytecode really made by the JIT? Both JITs write a line for every method, the bytecode compiler does not
     target = programs.get("Interpreter") or next(iter(programs.values()))
     methods = [len(re.findall(r"^ *\d+: JIT compiled ", run("trace", target, mode, {"DOTNET_JitDisasmSummary": "1"})[4], re.M)) for mode in ("old", "new")]
@@ -118,6 +119,7 @@ if few:
 
 def one(item):
     name, dll = item
+    few = own_tests(name)
     found = {}
     for mode in ("new", "new-background", "old", "jit"):
         if few or mode.startswith("new") or not (found["new"][0] and found["new-background"][0]):
@@ -148,11 +150,11 @@ with ThreadPoolExecutor(3) as pool:
             if not found["project"][0]:
                 print("FAIL", name, "project", *found["project"][1:4], flush=True)
                 failures.append(f"{name}/project")
-        if few or "old" in found:
+        if own_tests(name) or "old" in found:
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
 lines += ["", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
 
-if few:
+if any(map(own_tests, programs)):
     # All IL tests below src/tests/JIT, because the optimizer has to accept IL that no C# compiler writes
     ilasm = next((f for f in products.rglob("ilasm.exe" if WINDOWS else "ilasm") if f.is_file()), None)
     text = "ilasm is not in the output of the build"

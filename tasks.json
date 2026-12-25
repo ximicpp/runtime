@@ -77,17 +77,10 @@
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [{"dirs": ["JIT/interpreter"], "tree": true}],
-    "after": "RESULT: all"
-  },
-  "interp-jit-tests": {
-    "directory": "interp-jit",
-    "script": "interp-main",
-    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [{"dirs": ["JIT/Directed", "JIT/Regression"], "tree": true, "standalone": true}],
+    "tests": [
+      {"dirs": ["JIT/interpreter"], "tree": true},
+      {"dirs": ["JIT/Directed", "JIT/Regression"], "tree": true, "standalone": true}
+    ],
     "after": "RESULT: all"
   },
   "interp-main-release": {
@@ -105,7 +98,10 @@
     "release": "clr+libs",
     "configuration": "Checked",
     "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [{"dirs": ["JIT/interpreter"], "tree": true}],
+    "tests": [
+      {"dirs": ["JIT/interpreter"], "tree": true},
+      {"dirs": ["JIT/Directed", "JIT/Regression"], "tree": true, "standalone": true}
+    ],
     "after": "RESULT: all"
   },
   "interp-main-native": {
@@ -114,16 +110,6 @@
     "base": "605560c42073f6a0c538b6b9fa5058c03258b86e",
     "release": "clr.runtime+clr.jit+clr.interpjit",
     "arguments": "/p:FeatureInterpreter=true",
-    "after": "RESULT: all"
-  },
-  "interp-main-jit-tests": {
-    "directory": "interp-main",
-    "source": "https://github.com/ximicpp/runtime.git",
-    "base": "605560c42073f6a0c538b6b9fa5058c03258b86e",
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [{"dirs": ["JIT/Directed", "JIT/Regression"], "tree": true, "standalone": true}],
     "after": "RESULT: all"
   },
   "lookahead": {
