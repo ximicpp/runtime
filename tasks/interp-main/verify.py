@@ -106,6 +106,12 @@ def name_has_script(dll):
 if not programs:
     failures.append("no tests")
     finish()
+if len(programs) > 100:
+    # These found wrong results before, so they have to be there. The first one needs its native library
+    for name in ("aliasing_retbuf", "GitHub_36614"):
+        count += 1
+        if not any(n.split(".")[-1] == name for n in programs):
+            failures.append(f"{name} was not built")
 
 # The tests of the interpreter also run as their projects say, the many others only run without the optimizer if they fail with it
 own_tests = lambda name: name == "Interpreter" or name.startswith("JIT.interpreter.")
