@@ -1,7 +1,7 @@
-From af49d68594e3a28205e1dbe95b29c6f361387d7c Mon Sep 17 00:00:00 2001
+From 23e194e79309f9ff8c7a4bf8d16c61cef512ad47 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] [clr-interp] Check 64-bit array indices and lengths
 
-ldelem and stelem of a value type element and newarr used only the low
+ldelem and stelem of a struct element and newarr used only the low
 32 bits of a native int index or length.
 ---
  src/coreclr/interpreter/compiler.cpp          | 16 +++++++
