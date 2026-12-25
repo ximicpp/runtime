@@ -1,4 +1,4 @@
-From 21cc72a7e607c4f3a8728c9cccad42f57341c9c2 Mon Sep 17 00:00:00 2001
+From f217151a9a654e187c2a36439c1d736009729bfd Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Don't keep pointers to collectible modules and load contexts
  in multi-core JIT
 
@@ -7,9 +7,9 @@ The recorder also wrote collectible assemblies to the profile, so playback stopp
 ---
  .../Loader/AssemblyLoadContext.CoreCLR.cs     |   4 +-
  src/coreclr/vm/multicorejitplayer.cpp         |  12 +
- .../McjCollectibleAssembly.cs                 | 242 ++++++++++++++++++
+ .../McjCollectibleAssembly.cs                 | 250 ++++++++++++++++++
  .../McjCollectibleAssembly.csproj             |  17 ++
- 4 files changed, 274 insertions(+), 1 deletion(-)
+ 4 files changed, 282 insertions(+), 1 deletion(-)
  create mode 100644 src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.cs
  create mode 100644 src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.csproj
 
@@ -60,10 +60,10 @@ index 7c7a2cc8447..ab47d47e4ed 100644
      {
 diff --git a/src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.cs b/src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.cs
 new file mode 100644
-index 00000000000..f718f9dfaf5
+index 00000000000..36193e0c5cc
 --- /dev/null
 +++ b/src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.cs
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,250 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -187,6 +187,7 @@ index 00000000000..f718f9dfaf5
 +        bool isStartedByCollectible = scenario.StartsWith("context");
 +        using ManualResetEventSlim resolving = new();
 +        using ManualResetEventSlim unloaded = new();
++        using ManualResetEventSlim loaded = new();
 +        AssemblyLoadContext.Default.Resolving += (context, name) =>
 +        {
 +            if (name.Name == FirstLibName)
@@ -196,7 +197,13 @@ index 00000000000..f718f9dfaf5
 +                unloaded.Wait();
 +            }
 +
-+            return name.Name is FirstLibName or LibName ? context.LoadFromAssemblyPath(GetPath(prefix, name.Name)) : null;
++            Assembly assembly = name.Name is FirstLibName or LibName ? context.LoadFromAssemblyPath(GetPath(prefix, name.Name)) : null;
++            if (name.Name == LibName)
++            {
++                loaded.Set();
++            }
++
++            return assembly;
 +        };
 +
 +        // Compile the code used for the measurement
@@ -224,6 +231,7 @@ index 00000000000..f718f9dfaf5
 +
 +            passed &= !collectible.IsAlive;
 +            unloaded.Set();
++            passed &= loaded.Wait(TimeSpan.FromSeconds(20));
 +            WaitForPlayback();
 +        }
 +        else
@@ -297,7 +305,7 @@ index 00000000000..f718f9dfaf5
 +    {
 +        long last = -1;
 +        int unchanged = 0;
-+        for (int i = 0; i < 120 && unchanged < 4; i++)
++        for (int i = 0; i < 60 && unchanged < 4; i++)
 +        {
 +            Thread.Sleep(500);
 +            long current = JitInfo.GetCompiledMethodCount() - JitInfo.GetCompiledMethodCount(currentThread: true);
