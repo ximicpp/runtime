@@ -72,7 +72,7 @@ def build_tests():
         environment = {"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None
         kind = "tree" if tests.get("tree") else "dir"
         if UNIX:
-            run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests["dirs"]), env=environment)
+            run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests["dirs"]), *settings.get("test_arguments", []), env=environment)
             continue
         directories = [a for d in tests["dirs"] for a in (kind, d.replace("/", "\\"))]
         run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, env=environment)

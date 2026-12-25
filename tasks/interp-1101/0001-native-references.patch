@@ -1,0 +1,39 @@
+diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Background.csproj b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Background.csproj
+index 610bb4f..6022302 100644
+--- a/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Background.csproj
++++ b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Background.csproj
+@@ -23,7 +23,7 @@
+     <Compile Include="InterpreterOptimizer.cs" />
+     <ProjectReference Include="InterpreterOptimizerLib.csproj" />
+     <ProjectReference Include="InterpreterOptimizerExcludedLib.csproj" />
+-    <NativeProjectReference Include="../CMakeLists.txt" />
++    <CMakeProjectReference Include="../CMakeLists.txt" />
+     <ProjectReference Include="$(TestLibraryProjectPath)" />
+   </ItemGroup>
+ </Project>
+diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Synchronous.csproj b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Synchronous.csproj
+index 80da813..440c343 100644
+--- a/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Synchronous.csproj
++++ b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer_Synchronous.csproj
+@@ -24,7 +24,7 @@
+     <Compile Include="InterpreterOptimizer.cs" />
+     <ProjectReference Include="InterpreterOptimizerLib.csproj" />
+     <ProjectReference Include="InterpreterOptimizerExcludedLib.csproj" />
+-    <NativeProjectReference Include="../CMakeLists.txt" />
++    <CMakeProjectReference Include="../CMakeLists.txt" />
+     <ProjectReference Include="$(TestLibraryProjectPath)" />
+   </ItemGroup>
+ </Project>
+diff --git a/src/tests/JIT/interpreter/TailCallToPInvoke/TailCallToPInvoke.ilproj b/src/tests/JIT/interpreter/TailCallToPInvoke/TailCallToPInvoke.ilproj
+index d7b5365..5de7081 100644
+--- a/src/tests/JIT/interpreter/TailCallToPInvoke/TailCallToPInvoke.ilproj
++++ b/src/tests/JIT/interpreter/TailCallToPInvoke/TailCallToPInvoke.ilproj
+@@ -9,7 +9,7 @@
+   </PropertyGroup>
+   <ItemGroup>
+     <Compile Include="TailCallToPInvoke.il" />
+-    <NativeProjectReference Include="../CMakeLists.txt" />
++    <CMakeProjectReference Include="../CMakeLists.txt" />
+     <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="TailCallToPInvoke:*" />
+   </ItemGroup>
+ </Project>
