@@ -1515,6 +1515,21 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
     return targetIp;
 }
 
+// Runs everything that can trigger a GC on the first call of a method. The arguments of the async helper methods are
+// not reported to the GC until the callee runs, so this has to happen before they are read.
+static NOINLINE void PrepareAsyncHelperMethod(MethodDesc* targetMethod, InterpMethodContextFrame* pFrame, InterpreterFrame* pInterpreterFrame, const int32_t* ip)
+{
+    InterpByteCodeStart* targetIp;
+    if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
+    {
+        targetIp = PrepareInterpreterCode(targetMethod, pFrame, pInterpreterFrame, ip);
+    }
+    if (targetIp == NULL && targetMethod->GetCalliCookie() == NULL)
+    {
+        InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
+    }
+}
+
 void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFrame *pFrame, InterpThreadContext *pThreadContext, ExceptionClauseArgs *pExceptionClauseArgs)
 {
     CONTRACTL
@@ -4680,6 +4695,8 @@ do                                                                      \
                     }
                     if (pILTargetMethod != NULL)
                     {
+                        PrepareAsyncHelperMethod(pILTargetMethod, pFrame, pInterpreterFrame, ip);
+
                         returnOffset = ip[1];
                         callArgsOffset = pMethod->allocaSize;
 
@@ -4760,6 +4777,9 @@ do                                                                      \
                     if (pContinuationContext != NULL)
                     {
                         MethodDesc *captureSyncContextMethod = pAsyncSuspendData->captureSyncContextMethod;
+                        PrepareAsyncHelperMethod(captureSyncContextMethod, pFrame, pInterpreterFrame, ip);
+                        continuation = LOCAL_VAR(ip[2], CONTINUATIONREF);
+                        pContinuationContext = continuation->GetContinuationContextObjectStorageOrNull();
                         int32_t *flagsAddress = continuation->GetFlagsAddress();
 
                         returnOffset = ip[1];
@@ -4793,11 +4813,12 @@ do                                                                      \
                         INTOP_NEXT;
                     }
 
-                    OBJECTREF executionContext = LOCAL_VAR(ip[4], OBJECTREF);
-                    OBJECTREF syncContext = LOCAL_VAR(ip[4] + INTERP_STACK_SLOT_SIZE, OBJECTREF);
-
                     InterpAsyncSuspendData *pAsyncSuspendData = (InterpAsyncSuspendData*)pMethod->pDataItems[ip[5]];
                     MethodDesc *restoreContextsMethod = pAsyncSuspendData->restoreContextsOnSuspensionMethod;
+                    PrepareAsyncHelperMethod(restoreContextsMethod, pFrame, pInterpreterFrame, ip);
+
+                    OBJECTREF executionContext = LOCAL_VAR(ip[4], OBJECTREF);
+                    OBJECTREF syncContext = LOCAL_VAR(ip[4] + INTERP_STACK_SLOT_SIZE, OBJECTREF);
 
                     returnOffset = ip[1];
                     callArgsOffset = pMethod->allocaSize;
