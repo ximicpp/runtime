@@ -49,7 +49,7 @@ def check(phase):
     # A task can use the patches of one directory and the script of another
     verify = kit / "tasks" / settings.get("script", directory.name) / "verify.py"
     command = [sys.executable, "-u", str(verify), "--repo", str(repo), "--phase", phase, "--out", str(results),
-               "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout)]
+               "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout), *settings.get("verify", [])]
     # The scripts of the crossgen tests start R2RDump with this .NET, the one of the machine is too old
     dotnet = str(repo / ".dotnet" / ("dotnet" if LINUX else "dotnet.exe"))
     process = subprocess.Popen(command, cwd=repo, env={**os.environ, "__TestDotNetCmd": dotnet}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")

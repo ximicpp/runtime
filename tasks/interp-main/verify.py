@@ -2,7 +2,7 @@
 and tests, every test runs as compiled code, as interpreted code, and as interpreted code with the bytecode of the JIT.
 Only the tests that fail with the bytecode of the JIT and not with the other one count as failures."""
 import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile, time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
@@ -143,8 +143,19 @@ def one(item):
 table = len(lines)
 lines += ["| test | " + " | ".join(MODES) + " |", "|---" * (len(MODES) + 1) + "|"]
 both = 0
+# These found wrong results before
+FIRST = ("InterpreterOptimizer_Synchronous", "InterpreterOptimizer_Background", "aliasing_retbuf", "GitHub_36614", "Runtime_34587")
+
+
+def order(item):
+    last = item[0].split(".")[-1]
+    return FIRST.index(last) if last in FIRST else len(FIRST) + (not own_tests(item[0])), item[0]
+
+
 with ThreadPoolExecutor(3) as pool:
-    for name, found in pool.map(one, sorted(programs.items())):
+    for future in as_completed([pool.submit(one, item) for item in sorted(programs.items(), key=order)]):
+        name, found = future.result()
+        print("done", name, *(f"{mode} {found[mode][1]} {found[mode][3]}s" for mode in MODES if mode in found), flush=True)
         reference = found.get("old", (True,))[0]
         for mode in ("new", "new-background"):
             if mode in found:
@@ -162,8 +173,10 @@ with ThreadPoolExecutor(3) as pool:
             if not found["project"][0]:
                 print("FAIL", name, "project", *found["project"][1:4], flush=True)
                 failures.append(f"{name}/project")
-        if own_tests(name) or "old" in found:
+        if own_tests(name) or "old" in found or order((name, None))[0] < len(FIRST):
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
+        # For a job that is stopped
+        (out / "summary.md").write_text("\n".join([products.name, "", *lines, "", f"NOT FINISHED. Failures until now: {', '.join(failures) or 'none'}"]) + "\n", encoding="utf-8")
 lines += ["", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
 
 if any(map(own_tests, programs)):

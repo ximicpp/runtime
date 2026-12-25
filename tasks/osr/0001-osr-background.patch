@@ -1,5 +1,18 @@
+diff --git a/docs/design/features/OnStackReplacement.md b/docs/design/features/OnStackReplacement.md
+index d8b08f4a1edeaf6164e31430a525906c6681444b..ab68043eb606c406e500a330f03625b8a68efd88 100644
+--- a/docs/design/features/OnStackReplacement.md
++++ b/docs/design/features/OnStackReplacement.md
+@@ -352,7 +352,7 @@ profile.
+ 
+ #### 3.2.5 Trigger Implementation
+ 
+-In the current OSR implementation the transitions are synchronous; there is one local patchpoint counter per frame shared by all patchpoints; patchpoint IDs are IL offsets.
++In the current OSR implementation there is one local patchpoint counter per frame shared by all patchpoints; patchpoint IDs are IL offsets. When a patchpoint has been hit often enough, the runtime requests the OSR method from the tiering background worker, and the thread continues in the Tier0 method until it hits the patchpoint again after the OSR method is ready. OSR methods are created and transitioned to synchronously for partial compilation patchpoints, where the Tier0 method can't continue, and by default in checked runtime builds, so that tests reliably run OSR methods. `DOTNET_OSR_BackgroundCompilation` overrides the default.
+ 
+ ### 3.3 OSR Methods
+ 
 diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
-index 0b34bdeaa..8f157ab65 100644
+index 0b34bdeaa9129adc1bdb70451583211a7e29c2e8..8f157ab6523a5d6d147d39f13b3dc94729a8e412 100644
 --- a/src/coreclr/inc/clrconfigvalues.h
 +++ b/src/coreclr/inc/clrconfigvalues.h
 @@ -503,6 +503,13 @@ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_DeleteCallCountingStubsAfter, W("TC_DeleteC
@@ -17,7 +30,7 @@ index 0b34bdeaa..8f157ab65 100644
  RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_HitLimit, W("OSR_HitLimit"), 10, "Number of times a patchpoint must call back to trigger an OSR transition")
  CONFIG_DWORD_INFO(INTERNAL_OSR_LowId, W("OSR_LowId"), (DWORD)-1, "Low end of enabled patchpoint range (inclusive)");
 diff --git a/src/coreclr/vm/eeconfig.cpp b/src/coreclr/vm/eeconfig.cpp
-index 3efca5dbb..8d8e863b7 100644
+index 3efca5dbbae07859b933fc6916ab2f248650618c..8d8e863b7f05ca51eda0e7127448807f5f700797 100644
 --- a/src/coreclr/vm/eeconfig.cpp
 +++ b/src/coreclr/vm/eeconfig.cpp
 @@ -214,6 +214,7 @@ HRESULT EEConfig::Init()
@@ -37,7 +50,7 @@ index 3efca5dbb..8d8e863b7 100644
  
  #if defined(FEATURE_ON_STACK_REPLACEMENT) && defined(_DEBUG)
 diff --git a/src/coreclr/vm/eeconfig.h b/src/coreclr/vm/eeconfig.h
-index 2f056096e..2d3e94a7a 100644
+index 2f056096eb8b2e724e91a0610b87c4e28f664b22..2d3e94a7a1a8ad34b88615a6b77015c9ec2f3bf5 100644
 --- a/src/coreclr/vm/eeconfig.h
 +++ b/src/coreclr/vm/eeconfig.h
 @@ -119,6 +119,7 @@ public:
@@ -57,7 +70,7 @@ index 2f056096e..2d3e94a7a 100644
  
  #if defined(FEATURE_ON_STACK_REPLACEMENT) && defined(_DEBUG)
 diff --git a/src/coreclr/vm/jithelpers.cpp b/src/coreclr/vm/jithelpers.cpp
-index bd3e1c1f6..9b98cb80b 100644
+index bd3e1c1f66adbd476f45ee39d5ba11c6591e7b11..9b98cb80bcd37d47e2394b2271deae9830c21533 100644
 --- a/src/coreclr/vm/jithelpers.cpp
 +++ b/src/coreclr/vm/jithelpers.cpp
 @@ -1132,7 +1132,7 @@ FCIMPLEND
@@ -135,7 +148,7 @@ index bd3e1c1f6..9b98cb80b 100644
          }
  
 diff --git a/src/coreclr/vm/onstackreplacement.h b/src/coreclr/vm/onstackreplacement.h
-index 3a9b882ac..07ed6ba75 100644
+index 3a9b882ac897341fe5a6b4180f7e134085e69966..07ed6ba75ec0c431e7b03664958edf3002ff56d3 100644
 --- a/src/coreclr/vm/onstackreplacement.h
 +++ b/src/coreclr/vm/onstackreplacement.h
 @@ -53,6 +53,14 @@ struct PerPatchpointInfo
@@ -154,7 +167,7 @@ index 3a9b882ac..07ed6ba75 100644
  // per patchpoint info.
  //
 diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
-index 653acdbfa..be1c5bcbf 100644
+index 653acdbfa71f31b8f8bde69d9ef7db6d5f9de914..b8b81ac630ff9897bd6388f0f49887af544a5aec 100644
 --- a/src/coreclr/vm/tieredcompilation.cpp
 +++ b/src/coreclr/vm/tieredcompilation.cpp
 @@ -58,6 +58,9 @@ CrstStatic TieredCompilationManager::s_lock;
@@ -215,7 +228,7 @@ index 653acdbfa..be1c5bcbf 100644
              s_isBackgroundWorkerProcessingWork = false;
          }
  
-@@ -652,6 +673,127 @@ void TieredCompilationManager::AsyncCompleteCallCounting()
+@@ -652,6 +673,130 @@ void TieredCompilationManager::AsyncCompleteCallCounting()
      CreateBackgroundWorker(); // requires GC_TRIGGERS
  }
  
@@ -251,8 +264,11 @@ index 653acdbfa..be1c5bcbf 100644
 +    _ASSERTE(patchpointInfo != nullptr);
 +    _ASSERTE((patchpointInfo->m_flags & PerPatchpointInfo::patchpoint_triggered) != 0);
 +
-+    // The request refers to the tier 0 code and its patchpoint info, methods whose code may be unloaded are not tiered
-+    _ASSERTE(!ExecutionManager::GetCodeMethodDesc(patchpointAddress)->GetLoaderAllocator()->IsCollectible());
++    if (ExecutionManager::GetCodeMethodDesc(patchpointAddress)->GetLoaderAllocator()->IsCollectible())
++    {
++        // The request refers to the tier 0 code and its patchpoint info, which may be unloaded before it is processed
++        return false;
++    }
 +
 +    SListElem<OSRMethodRequest> *request =
 +        new (nothrow) SListElem<OSRMethodRequest>(OSRMethodRequest{ patchpointAddress, ilOffset, patchpointInfo });
@@ -343,7 +359,7 @@ index 653acdbfa..be1c5bcbf 100644
  //This method will process one or more methods from optimization queue
  // on a background thread. Each such method will be jitted with code
  // optimizations enabled and then installed as the active implementation
-@@ -689,6 +831,10 @@ bool TieredCompilationManager::DoBackgroundWork(
+@@ -689,6 +834,10 @@ bool TieredCompilationManager::DoBackgroundWork(
  
      do
      {
@@ -355,7 +371,7 @@ index 653acdbfa..be1c5bcbf 100644
          NativeCodeVersion nativeCodeVersionToOptimize;
          {
 diff --git a/src/coreclr/vm/tieredcompilation.h b/src/coreclr/vm/tieredcompilation.h
-index 6dfdbc80e..39977fecb 100644
+index 6dfdbc80eeebbe222cc0b9d1348ea712a326acaf..39977fecbf5323c46fb11056e5b673f63d5b221a 100644
 --- a/src/coreclr/vm/tieredcompilation.h
 +++ b/src/coreclr/vm/tieredcompilation.h
 @@ -66,6 +66,16 @@ private:
@@ -410,7 +426,7 @@ index 6dfdbc80e..39977fecb 100644
  
 diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.cs b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
 new file mode 100644
-index 000000000..c1fd60e28
+index 0000000000000000000000000000000000000000..c1fd60e282929b2f641ec74512a78d50a7f0c21a
 --- /dev/null
 +++ b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
 @@ -0,0 +1,88 @@
@@ -504,10 +520,10 @@ index 000000000..c1fd60e28
 +}
 diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.csproj b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
 new file mode 100644
-index 000000000..b03d11b64
+index 0000000000000000000000000000000000000000..5480a4ace618119a9efcd9e6eb6648c271e0b136
 --- /dev/null
 +++ b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,24 @@
 +<Project Sdk="Microsoft.NET.Sdk">
 +  <PropertyGroup>
 +    <!-- Needed for CLRTestEnvironmentVariable -->
@@ -515,6 +531,8 @@ index 000000000..b03d11b64
 +    <Optimize>True</Optimize>
 +    <!-- On-stack replacement is CoreCLR-VM specific -->
 +    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Interpreted code is not tiered -->
++    <InterpreterIncompatible>true</InterpreterIncompatible>
 +    <!-- Needs the JIT and threads -->
 +    <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
 +  </PropertyGroup>
@@ -522,6 +540,8 @@ index 000000000..b03d11b64
 +    <Compile Include="$(MSBuildProjectName).cs" />
 +
 +    <CLRTestEnvironmentVariable Include="DOTNET_TieredCompilation" Value="1" />
++    <!-- Methods are not tiered when all code is unoptimized -->
++    <CLRTestEnvironmentVariable Include="DOTNET_JITMinOpts" Value="0" />
 +    <CLRTestEnvironmentVariable Include="DOTNET_TC_QuickJitForLoops" Value="1" />
 +    <CLRTestEnvironmentVariable Include="DOTNET_TC_OnStackReplacement" Value="1" />
 +    <!-- Checked builds compile OSR methods synchronously by default -->

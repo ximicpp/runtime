@@ -1,3 +1,29 @@
+diff --git a/src/coreclr/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.CoreCLR.cs b/src/coreclr/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.CoreCLR.cs
+index fe2fcfea45f..285288e46b9 100644
+--- a/src/coreclr/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.CoreCLR.cs
++++ b/src/coreclr/System.Private.CoreLib/src/System/Runtime/Loader/AssemblyLoadContext.CoreCLR.cs
+@@ -197,7 +197,20 @@ public void SetProfileOptimizationRoot(string directoryPath)
+         public void StartProfileOptimization(string? profile)
+         {
+ #if FEATURE_MULTITHREADING
+-            StartProfile(profile, _nativeAssemblyLoadContext);
++            if (!IsCollectible)
++            {
++                StartProfile(profile, _nativeAssemblyLoadContext);
++                return;
++            }
++
++            // The lock prevents that the native load context is deleted. It isn't needed to stop a profile.
++            lock (_unloadLock)
++            {
++                if (_state == InternalState.Alive || string.IsNullOrEmpty(profile))
++                {
++                    StartProfile(profile, _nativeAssemblyLoadContext);
++                }
++            }
+ #endif
+         }
+ 
 diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
 index 28230397ed9..e4efead4e03 100644
 --- a/src/coreclr/vm/multicorejit.cpp
@@ -56,7 +82,7 @@ index 5c9bc1d1a6e..ab85d479909 100644
  
      static DWORD EncodeModuleHelper(void * pModuleContext,
 diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
-index 07a3a22ff7b..4045c30ed7e 100644
+index 07a3a22ff7b..0f8f3e3ba6c 100644
 --- a/src/coreclr/vm/multicorejitimpl.h
 +++ b/src/coreclr/vm/multicorejitimpl.h
 @@ -191,6 +191,11 @@ inline unsigned RoundUp(unsigned val)
@@ -85,7 +111,17 @@ index 07a3a22ff7b..4045c30ed7e 100644
      void SetLoadLevel(FileLoadLevel loadLevel)
      {
          LIMITED_METHOD_CONTRACT;
-@@ -282,6 +294,7 @@ private:
+@@ -268,7 +280,8 @@ class MulticoreJitProfilePlayer
+ friend class MulticoreJitRecorder;
+ 
+ private:
+-    AssemblyBinder                   * m_pBinder;
++    AssemblyBinder                   * m_pBinder;               // Only compared if it is collectible, it can be deleted during playback
++    bool                               m_isBinderCollectible;
+     LONG                               m_nMySession;
+     unsigned                           m_nStartTime;
+     BYTE                             * m_pFileBuffer;
+@@ -282,6 +295,7 @@ private:
      unsigned                           m_nMissingModule;
  
      int                                m_nLoadedModuleCount;
@@ -93,7 +129,16 @@ index 07a3a22ff7b..4045c30ed7e 100644
  
      unsigned                           m_headerModuleCount;
      unsigned                           m_moduleCount;
-@@ -320,7 +333,7 @@ public:
+@@ -308,7 +322,7 @@ private:
+ 
+     HRESULT ReadCheckFile(const WCHAR * pFileName);
+ 
+-    Assembly * LoadAssembly(SString & assemblyName);
++    Assembly * LoadAssembly(SString & assemblyName, AssemblyBinder * pBinder);
+ 
+ public:
+ 
+@@ -320,7 +334,7 @@ public:
  
      HRESULT OnModule(Module * pModule);
  
@@ -103,7 +148,7 @@ index 07a3a22ff7b..4045c30ed7e 100644
  
  
 diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
-index 7c7a2cc8447..60892abfaed 100644
+index 7c7a2cc8447..6616a2f7716 100644
 --- a/src/coreclr/vm/multicorejitplayer.cpp
 +++ b/src/coreclr/vm/multicorejitplayer.cpp
 @@ -174,6 +174,7 @@ public:
@@ -122,7 +167,16 @@ index 7c7a2cc8447..60892abfaed 100644
      }
  
      bool MeetLevel(FileLoadLevel level) const
-@@ -378,6 +380,7 @@ MulticoreJitProfilePlayer::MulticoreJitProfilePlayer(AssemblyBinder * pBinder, L
+@@ -371,6 +373,8 @@ MulticoreJitProfilePlayer::MulticoreJitProfilePlayer(AssemblyBinder * pBinder, L
+     LIMITED_METHOD_CONTRACT;
+ 
+     m_pBinder            = pBinder;
++    // This is NULL for load contexts that can't be unloaded
++    m_isBinderCollectible = pBinder != NULL && pBinder->GetLoaderAllocator() != NULL;
+     m_nMySession         = nSession;
+     m_moduleCount        = 0;
+     m_headerModuleCount  = 0;
+@@ -378,6 +382,7 @@ MulticoreJitProfilePlayer::MulticoreJitProfilePlayer(AssemblyBinder * pBinder, L
      m_nBlockingCount     = 0;
      m_nMissingModule     = 0;
      m_nLoadedModuleCount = 0;
@@ -130,7 +184,7 @@ index 7c7a2cc8447..60892abfaed 100644
  
      m_pThread            = NULL;
      m_pFileBuffer        = NULL;
-@@ -473,6 +476,24 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+@@ -473,6 +478,24 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
  
  
  
@@ -155,7 +209,7 @@ index 7c7a2cc8447..60892abfaed 100644
  // static
  Module * MulticoreJitManager::DecodeModuleFromIndex(void * pModuleContext, DWORD ix)
  {
-@@ -579,7 +600,13 @@ bool MulticoreJitProfilePlayer::CompileMethodDesc(Module * pModule, MethodDesc *
+@@ -579,7 +602,13 @@ bool MulticoreJitProfilePlayer::CompileMethodDesc(Module * pModule, MethodDesc *
  
          // PrepareCode calls back to MulticoreJitCodeStorage::StoreMethodCode under MethodDesc lock
          MulticoreJitPrepareCodeConfig config(pMD);
@@ -170,7 +224,7 @@ index 7c7a2cc8447..60892abfaed 100644
  
          return true;
      }
-@@ -634,10 +661,12 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+@@ -634,10 +663,12 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
  
      bool gotVersion = false;
  
@@ -185,7 +239,7 @@ index 7c7a2cc8447..60892abfaed 100644
          {
              m_nLoadedModuleCount ++;
              return hr;
-@@ -771,38 +800,36 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+@@ -771,38 +802,38 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
              MulticoreJitPlayerModuleEnumerator moduleEnumerator(this);
              moduleEnumerator.EnumerateLoadedModules(pAppDomain);
  
@@ -200,7 +254,9 @@ index 7c7a2cc8447..60892abfaed 100644
 -                Assembly * pAssembly = LoadAssembly(assemblyName);
 -
 -                if (pAssembly)
-+                if (mod.m_pRecord->GetLoadContextFlag() != MODULE_FLAG_OTHER_CONTEXT)
++                // Don't load into a collectible load context. It can be unloaded during playback, and its methods are not played back.
++                unsigned short contextFlag = mod.m_pRecord->GetLoadContextFlag();
++                if (contextFlag == MODULE_FLAG_DEFAULT_CONTEXT || (contextFlag == 0 && !m_isBinderCollectible))
                  {
 -                    // If we successfully loaded the assembly, enumerate the modules in the assembly
 -                    // and update all modules status.
@@ -211,7 +267,7 @@ index 7c7a2cc8447..60892abfaed 100644
  
 -                    if (mod.m_pModule == NULL)
 +                    // Load the assembly.
-+                    Assembly * pAssembly = LoadAssembly(assemblyName);
++                    Assembly * pAssembly = LoadAssembly(assemblyName, contextFlag == MODULE_FLAG_DEFAULT_CONTEXT ? NULL : m_pBinder);
 +
 +                    if (pAssembly)
                      {
@@ -242,12 +298,26 @@ index 7c7a2cc8447..60892abfaed 100644
          {
              m_nBlockingCount++;
          }
-@@ -833,13 +860,20 @@ Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
-     // Set the binding context to the assembly load context.
-     if (m_pBinder != NULL)
+@@ -817,7 +848,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+     return hr;
+ }
+ 
+-Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
++Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName, AssemblyBinder * pBinder)
+ {
+     STANDARD_VM_CONTRACT;
+ 
+@@ -830,16 +861,23 @@ Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
+         return NULL;
+     }
+ 
+-    // Set the binding context to the assembly load context.
+-    if (m_pBinder != NULL)
++    // Set the binding context to the assembly load context. The default one is used if there is none.
++    if (pBinder != NULL)
      {
 -        spec.SetBinder(m_pBinder);
-+        spec.SetExplicitBinder(m_pBinder);
++        spec.SetExplicitBinder(pBinder);
      }
  
 -    // Bind and load the assembly.
@@ -268,7 +338,7 @@ index 7c7a2cc8447..60892abfaed 100644
  }
  
  HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned moduleIndex, unsigned token)
-@@ -857,13 +891,11 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
+@@ -857,13 +895,11 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
      }
      else
      {
@@ -284,7 +354,7 @@ index 7c7a2cc8447..60892abfaed 100644
              // Similar to Module::FindMethod + Module::FindMethodThrowing,
              // except it calls GetMethodDescFromMemberDefOrRefOrSpec with strictMetadataChecks=FALSE to allow generic instantiation
              MethodDesc * pMethod = NULL;
-@@ -911,13 +943,11 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
+@@ -911,13 +947,11 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
      }
      else
      {
@@ -300,7 +370,7 @@ index 7c7a2cc8447..60892abfaed 100644
              SigTypeContext typeContext;   // empty type context
              ZapSig::Context zapSigContext(pModule, (void *)this, ZapSig::MulticoreJitTokens);
              MethodDesc * pMethod = NULL;
-@@ -1437,7 +1467,7 @@ HRESULT MulticoreJitProfilePlayer::ProcessProfile(const WCHAR * pFileName)
+@@ -1437,7 +1471,7 @@ HRESULT MulticoreJitProfilePlayer::ProcessProfile(const WCHAR * pFileName)
      return hr;
  }
  
@@ -309,7 +379,7 @@ index 7c7a2cc8447..60892abfaed 100644
  {
      STANDARD_VM_CONTRACT;
  
-@@ -1447,6 +1477,19 @@ Module * MulticoreJitProfilePlayer::GetModuleFromIndex(DWORD ix) const
+@@ -1447,6 +1481,19 @@ Module * MulticoreJitProfilePlayer::GetModuleFromIndex(DWORD ix) const
      }
  
      PlayerModuleInfo & mod = m_pModules[ix];
@@ -331,10 +401,10 @@ index 7c7a2cc8447..60892abfaed 100644
          return mod.m_pModule;
 diff --git a/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs
 new file mode 100644
-index 00000000000..6f5a9b57bfa
+index 00000000000..640a250421d
 --- /dev/null
 +++ b/src/tests/baseservices/TieredCompilation/McjMissingAssembly.cs
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,347 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -362,7 +432,12 @@ index 00000000000..6f5a9b57bfa
 +    {
 +        if (args.Length != 0)
 +        {
-+            return RunScenario(args[0], args[1], args[2], args[3]);
++            return args[0].Split('-')[0] switch
++            {
++                "collectible" => RunCollectibleScenario(args[0], args[1], args[2], args[3]),
++                "unloaded" => RunUnloadedScenario(args[1]),
++                _ => RunScenario(args[0], args[1], args[2], args[3])
++            };
 +        }
 +
 +        string profile = $"McjMissingAssembly.{Environment.ProcessId}.mcj";
@@ -387,6 +462,15 @@ index 00000000000..6f5a9b57bfa
 +                passed &= RunProcess(context + "-play-own", profile, lib, dependency);
 +                passed &= RunProcess(context + "-play-both", profile, lib, dependency);
 +            }
++
++            // The load context of the profile is unloaded during playback
++            File.Delete(profile);
++            passed &= RunProcess("collectible-record", profile, lib, dependency);
++            passed &= File.Exists(profile);
++            passed &= RunProcess("collectible-play", profile, lib, dependency);
++
++            // The load context of the profile is unloaded already
++            passed &= RunProcess("unloaded-play", profile, lib, dependency);
 +
 +            return passed ? Pass : 1;
 +        }
@@ -488,6 +572,91 @@ index 00000000000..6f5a9b57bfa
 +        passed &= (appMethods == 0) == play;
 +        return passed ? Pass : 1;
 +    }
++
++    // The profile has a copy of the library in the default load context and one in a collectible load context. The player can't find the
++    // first one, and the collectible load context is gone when the player gets to the second one.
++    private static int RunCollectibleScenario(string scenario, string profile, string lib, string dependency)
++    {
++        bool play = scenario.EndsWith("-play");
++        string path = Path.GetFullPath(lib);
++        using ManualResetEventSlim resolving = new();
++        using ManualResetEventSlim unloaded = new();
++        AppDomain.CurrentDomain.AssemblyResolve += (_, args) =>
++        {
++            string name = new AssemblyName(args.Name).Name;
++            if (play && name == LibName)
++            {
++                resolving.Set();
++                unloaded.Wait();
++            }
++
++            return !play && name == DependencyName
++                ? AssemblyLoadContext.GetLoadContext(args.RequestingAssembly).LoadFromAssemblyPath(Path.GetFullPath(dependency))
++                : null;
++        };
++
++        // Compile the code used for the measurement
++        CountCompiledMethods(static () => 0, out _);
++
++        WeakReference context = StartCollectibleProfile(profile);
++        bool passed = true;
++        if (play)
++        {
++            passed = resolving.Wait(TimeSpan.FromSeconds(50));
++            Unload(context);
++            for (int i = 0; i < 100 && context.IsAlive; i++)
++            {
++                GC.Collect();
++                GC.WaitForPendingFinalizers();
++                Thread.Sleep(10);
++            }
++
++            passed &= !context.IsAlive;
++            unloaded.Set();
++            WaitForPlayback();
++        }
++        else
++        {
++            passed = LoadLib(AssemblyLoadContext.Default, path)() == 5 && LoadLib((AssemblyLoadContext)context.Target, path)() == 5;
++        }
++
++        long appMethods = CountCompiledMethods(AppMethod, out int appResult);
++
++        // Stop, this also writes the recorded profile
++        AssemblyLoadContext.Default.StartProfileOptimization(null);
++
++        Console.WriteLine($"{scenario}: libraries as expected: {passed}, the main thread compiled {appMethods} methods of the app");
++        return passed && appResult == 1 && (appMethods == 0) == play ? Pass : 1;
++    }
++
++    // Starting a profile for a load context that is unloaded already does nothing
++    private static int RunUnloadedScenario(string profile)
++    {
++        AssemblyLoadContext context = new("unloaded", isCollectible: true);
++        context.SetProfileOptimizationRoot(Environment.CurrentDirectory);
++        context.Unload();
++        for (int i = 0; i < 10; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++
++        context.StartProfileOptimization(profile);
++        context.StartProfileOptimization(null);
++        return Pass;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static WeakReference StartCollectibleProfile(string profile)
++    {
++        AssemblyLoadContext context = new("collectible", isCollectible: true);
++        context.SetProfileOptimizationRoot(Environment.CurrentDirectory);
++        context.StartProfileOptimization(profile);
++        return new WeakReference(context, trackResurrection: true);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Unload(WeakReference context) => ((AssemblyLoadContext)context.Target).Unload();
 +
 +    // The dependency:
 +    // public struct DependencyStruct { }

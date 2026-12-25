@@ -71,6 +71,7 @@ jobs:
       - name: Build with the fix
         run: python run.py build-after %TASK%
       - name: Check with the fix
+        timeout-minutes: 80
         run: python run.py check-after %TASK%
       - name: Result
         if: always()
