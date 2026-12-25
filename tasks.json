@@ -187,6 +187,7 @@
     ],
     "after": "RESULT: all"
   },
+  "lookahead-apps": {"base": "6187f102561d44f43e3e5aec855c8add871d4c2a", "release": "clr", "after": "RESULT: all"},
   "lookahead-time": {
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
     "release": "clr",
