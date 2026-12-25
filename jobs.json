@@ -1,3 +1,8 @@
 [
-  {"task": "lookahead-apps", "arch": "x64", "os": "windows-2022"}
+  {"task": "mcj-own-contexts-2", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "mcj-in-memory-2", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "interp-1101-own", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "interp-1101-regression", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "interp-1101-methodical", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "interp-1101-rest", "arch": "x64", "os": "ubuntu-24.04"}
 ]
