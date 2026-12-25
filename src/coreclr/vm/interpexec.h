@@ -7,7 +7,18 @@
 #include <interpretershared.h>
 #include "interpframeallocator.h"
 
-#define INTERP_STACK_SIZE 1024*1024
+// Every thread that runs interpreted code reserves a stack of this size and commits it in steps.
+// Optimized bytecode has larger frames than unoptimized bytecode, because inlined methods bring their locals along,
+// so recursion needs more than 1 MB to get as deep as before.
+#ifdef HOST_64BIT
+#define INTERP_STACK_SIZE (8 * 1024 * 1024)
+#else
+#define INTERP_STACK_SIZE (1024 * 1024)
+#endif
+#define INTERP_STACK_COMMIT_SIZE (1024 * 1024)
+// The arguments of a call are written before the frame of the target is compared with pStackEnd.
+// This much committed memory follows pStackEnd for them.
+#define INTERP_STACK_SLACK_SIZE (64 * 1024)
 #define INTERP_STACK_FRAGMENT_SIZE 4096
 
 struct StackVal
@@ -51,6 +62,7 @@ struct InterpMethodContextFrame
 struct InterpThreadContext
 {
     PTR_INT8 pStackStart;
+    // Frames have to end here. GrowStack moves it up to pStackMaxEnd.
     PTR_INT8 pStackEnd;
 
     // This stack pointer is the highest stack memory that can be used by the current frame. This does not
@@ -60,6 +72,18 @@ struct InterpThreadContext
     PTR_INT8 pStackPointer;
 
     FrameDataAllocator frameDataAllocator;
+
+    PTR_INT8 pStackMaxEnd;
+
+    // Commits more memory, so that a frame can end at pFrameEnd. Returns false if the stack can't grow that far.
+    bool GrowStack(int8_t *pFrameEnd);
+
+    // Has to succeed before anything is written to a frame that ends at pFrameEnd
+    bool EnsureStack(int8_t *pFrameEnd)
+    {
+        WRAPPER_NO_CONTRACT;
+        return (pFrameEnd <= pStackEnd) || GrowStack(pFrameEnd);
+    }
 
 #ifdef DEBUGGING_SUPPORTED
     // Breakpoint bypass state. When the debugger wants the interpreter to skip

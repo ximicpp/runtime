@@ -1433,7 +1433,7 @@ FCIMPL0(FC_BOOL_RET, ReflectionInvocation::TryEnsureSufficientExecutionStack)
 #else // !HOST_64BIT
         const UINT_PTR MinExecutionStackSize = 64 * 1024;
 #endif // HOST_64BIT
-        if (pInterpThreadContext->pStackPointer >= pInterpThreadContext->pStackEnd - MinExecutionStackSize)
+        if (pInterpThreadContext->pStackPointer >= pInterpThreadContext->pStackMaxEnd - MinExecutionStackSize)
         {
             FC_RETURN_BOOL(FALSE);
         }
