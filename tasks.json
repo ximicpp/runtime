@@ -54,6 +54,11 @@
     "before": "RESULT: the deadlock is reproduced",
     "after": "RESULT: all 19 checks pass"
   },
+  "crossgen-pgo": {
+    "tests": [{"dirs": ["JIT/opt/OSR"]}],
+    "before": "RESULT: the problem is reproduced, all 5 checks as expected",
+    "after": "RESULT: all 6 checks pass"
+  },
   "pgo-files": {
     "tests": [{"dirs": ["JIT/PGO/TextProfile"]}],
     "before": "RESULT: both problems are reproduced, all 7 checks as expected",

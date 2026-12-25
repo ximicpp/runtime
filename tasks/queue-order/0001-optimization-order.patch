@@ -81,7 +81,7 @@ index ab0c5186f4f..65a3a1d48de 100644
  {
      LIMITED_METHOD_CONTRACT;
 diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
-index 653acdbfa71..dcb2468f373 100644
+index 653acdbfa71..6c544b115c4 100644
 --- a/src/coreclr/vm/tieredcompilation.cpp
 +++ b/src/coreclr/vm/tieredcompilation.cpp
 @@ -64,6 +64,7 @@ bool TieredCompilationManager::s_isBackgroundWorkerProcessingWork = false;
@@ -116,7 +116,7 @@ index 653acdbfa71..dcb2468f373 100644
              {
                  // We definitely don't want to use unoptimized instrumentation tier for hot R2R:
                  // 1) It will produce a lot of new compilations for small methods which were inlined in R2R
-@@ -309,7 +319,7 @@ void TieredCompilationManager::AsyncPromoteToTier1(
+@@ -309,9 +319,22 @@ void TieredCompilationManager::AsyncPromoteToTier1(
      {
          LockHolder tieredCompilationLockHolder;
  
@@ -124,8 +124,23 @@ index 653acdbfa71..dcb2468f373 100644
 +        m_methodsToOptimize[(int)priority].InsertTail(pMethodListItem);
          ++m_countOfMethodsToOptimize;
  
++        if (priority == OptimizationPriority::Precompiled && nextTier == NativeCodeVersion::OptimizationTier1Instrumented)
++        {
++            // After a ReJIT, an older version of the method may still be waiting. Then only the new one can be moved.
++            if (m_precompiledMethodsToInstrument.LookupPtr(pMethodDesc) != NULL)
++            {
++                m_precompiledMethodsToInstrument.Remove(pMethodDesc);
++            }
++
++            // If this runs out of memory, the method just can't be moved to the front of the queue
++            m_precompiledMethodsToInstrument.AddNoThrow(
++                KeyValuePair<MethodDesc *, SListElem<NativeCodeVersion> *>(pMethodDesc, pMethodListItem));
++        }
++
          LOG((LF_TIEREDCOMPILATION, LL_INFO10000, "TieredCompilationManager::AsyncPromoteToTier1 Method=0x%pM (%s::%s), code version id=0x%x queued\n",
-@@ -874,15 +884,61 @@ void TieredCompilationManager::OptimizeMethod(NativeCodeVersion nativeCodeVersio
+             pMethodDesc, pMethodDesc->m_pszDebugClassName, pMethodDesc->m_pszDebugMethodName,
+             t1NativeCodeVersion.GetVersionId()));
+@@ -874,15 +897,55 @@ void TieredCompilationManager::OptimizeMethod(NativeCodeVersion nativeCodeVersio
      STANDARD_VM_CONTRACT;
  
      _ASSERTE(nativeCodeVersion.GetMethodDesc()->IsEligibleForTieredCompilation());
@@ -135,8 +150,8 @@ index 653acdbfa71..dcb2468f373 100644
 +    if (CompileCodeVersion(nativeCodeVersion, &callees))
      {
          ActivateCodeVersion(nativeCodeVersion);
-     }
-+    PrioritizeCallees(callees);
++        PrioritizeCallees(callees);
++    }
 +}
 +
 +// Moves precompiled methods that are waiting to be instrumented to the front of the queue. They are called by a method that was
@@ -150,33 +165,27 @@ index 653acdbfa71..dcb2468f373 100644
 +        return;
 +    }
 +
-+    CodeVersionManager *codeVersionManager = GetAppDomain()->GetCodeVersionManager();
-+    CodeVersionManager::LockHolder codeVersioningLockHolder;
++    LockHolder tieredCompilationLockHolder;
 +    for (MethodDescSet::Iterator it = callees.Begin(), itEnd = callees.End(); it != itEnd; ++it)
 +    {
 +        MethodDesc *callee = *it;
-+        NativeCodeVersionCollection codeVersions = codeVersionManager->GetActiveILCodeVersion(callee).GetNativeCodeVersions(callee);
-+        for (NativeCodeVersionIterator itCode = codeVersions.Begin(), itCodeEnd = codeVersions.End(); itCode != itCodeEnd; itCode++)
++        SListElem<NativeCodeVersion> *oldItem;
++        if (!m_precompiledMethodsToInstrument.Lookup(callee, &oldItem))
 +        {
-+            if (itCode->GetOptimizationTier() != NativeCodeVersion::OptimizationTier1Instrumented)
-+            {
-+                continue;
-+            }
-+
-+            if (itCode->GetNativeCode() == (PCODE)NULL)
-+            {
-+                // Finding the method in its queue would be slow. Queue it a second time instead, see GetNextMethodToOptimize.
-+                SListElem<NativeCodeVersion> *methodListItem = new (nothrow) SListElem<NativeCodeVersion>(*itCode);
-+                if (methodListItem != nullptr)
-+                {
-+                    LockHolder tieredCompilationLockHolder;
-+                    m_methodsToOptimize[(int)OptimizationPriority::Instrumented].InsertHead(methodListItem);
-+                    ++m_countOfMethodsToOptimize;
-+                }
-+            }
-+            break;
++            continue;
 +        }
-+    }
++
++        SListElem<NativeCodeVersion> *newItem = new (nothrow) SListElem<NativeCodeVersion>(oldItem->GetValue());
++        if (newItem == nullptr)
++        {
++            return;
++        }
++
++        // Unlinking an item from the middle of its queue would be slow. Clear it instead, GetNextMethodToOptimize skips it.
++        oldItem->GetValue() = NativeCodeVersion();
++        m_precompiledMethodsToInstrument.Remove(callee);
++        m_methodsToOptimize[(int)OptimizationPriority::Instrumented].InsertHead(newItem);
+     }
  }
  
  // Compiles new optimized code for a method.
@@ -189,7 +198,7 @@ index 653acdbfa71..dcb2468f373 100644
  {
      STANDARD_VM_CONTRACT;
  
-@@ -897,6 +953,13 @@ BOOL TieredCompilationManager::CompileCodeVersion(NativeCodeVersion nativeCodeVe
+@@ -897,6 +960,13 @@ BOOL TieredCompilationManager::CompileCodeVersion(NativeCodeVersion nativeCodeVe
          // in COOP mode since the code already ran.
          _ASSERTE(!pMethod->HasUnmanagedCallersOnlyAttribute());
          config->SetCallerGCMode(CallerGCMode::Coop);
@@ -203,7 +212,7 @@ index 653acdbfa71..dcb2468f373 100644
          pCode = pMethod->PrepareCode(config);
          LOG((LF_TIEREDCOMPILATION, LL_INFO10000, "TieredCompilationManager::CompileCodeVersion Method=0x%pM (%s::%s), code version id=0x%x, code ptr=0x%p\n",
              pMethod, pMethod->m_pszDebugClassName, pMethod->m_pszDebugMethodName,
-@@ -975,15 +1038,43 @@ NativeCodeVersion TieredCompilationManager::GetNextMethodToOptimize()
+@@ -975,15 +1045,49 @@ NativeCodeVersion TieredCompilationManager::GetNextMethodToOptimize()
  
      _ASSERTE(IsLockOwnedByCurrentThread());
  
@@ -225,18 +234,21 @@ index 653acdbfa71..dcb2468f373 100644
 +
 +        SListElem<NativeCodeVersion>* pElem = m_methodsToOptimize[priority].RemoveHead();
          NativeCodeVersion nativeCodeVersion = pElem->GetValue();
-         delete pElem;
--        _ASSERTE(m_countOfMethodsToOptimize != 0);
-         --m_countOfMethodsToOptimize;
-+
-+        if (nativeCodeVersion.GetNativeCode() != (PCODE)NULL)
++        if (nativeCodeVersion.IsNull())
 +        {
-+            // PrioritizeCallees queued the method a second time, and it was already compiled
++            // PrioritizeCallees moved the method
++            delete pElem;
 +            continue;
 +        }
 +
 +        if (priority == (int)OptimizationPriority::Precompiled)
 +        {
++            // The entry may belong to another version of the method, which was queued later
++            SListElem<NativeCodeVersion>* pMovableElem;
++            if (m_precompiledMethodsToInstrument.Lookup(nativeCodeVersion.GetMethodDesc(), &pMovableElem) && pMovableElem == pElem)
++            {
++                m_precompiledMethodsToInstrument.Remove(nativeCodeVersion.GetMethodDesc());
++            }
 +            m_countOfMethodsOptimizedBeforePrecompiledMethod = 0;
 +        }
 +        else if (m_countOfMethodsOptimizedBeforePrecompiledMethod < MaxMethodsOptimizedBeforePrecompiledMethod)
@@ -244,6 +256,9 @@ index 653acdbfa71..dcb2468f373 100644
 +            ++m_countOfMethodsOptimizedBeforePrecompiledMethod;
 +        }
 +
+         delete pElem;
+-        _ASSERTE(m_countOfMethodsToOptimize != 0);
+         --m_countOfMethodsToOptimize;
          return nativeCodeVersion;
      }
 +
@@ -251,7 +266,7 @@ index 653acdbfa71..dcb2468f373 100644
  }
  
 diff --git a/src/coreclr/vm/tieredcompilation.h b/src/coreclr/vm/tieredcompilation.h
-index 6dfdbc80eee..1c8cb271093 100644
+index 6dfdbc80eee..71be1b05658 100644
 --- a/src/coreclr/vm/tieredcompilation.h
 +++ b/src/coreclr/vm/tieredcompilation.h
 @@ -75,7 +75,8 @@ private:
@@ -264,7 +279,7 @@ index 6dfdbc80eee..1c8cb271093 100644
      void ActivateCodeVersion(NativeCodeVersion nativeCodeVersion);
  public:
      HRESULT DeoptimizeMethod(Module* pModule, mdMethodDef methodDef);
-@@ -125,8 +126,24 @@ private:
+@@ -125,8 +126,28 @@ private:
  private:
      typedef SListTail<SListElem<NativeCodeVersion>> OptimizationQueue;
  
@@ -285,6 +300,10 @@ index 6dfdbc80eee..1c8cb271093 100644
 +    static const UINT32 MaxMethodsOptimizedBeforePrecompiledMethod = 8;
 +
 +    OptimizationQueue m_methodsToOptimize[(int)OptimizationPriority::Count];
++
++    // The items of precompiled methods that are waiting to be instrumented. PrioritizeCallees can move these methods.
++    MapSHashWithRemove<MethodDesc *, SListElem<NativeCodeVersion> *> m_precompiledMethodsToInstrument;
++
      UINT32 m_countOfMethodsToOptimize;
 +    UINT32 m_countOfMethodsOptimizedBeforePrecompiledMethod;
      UINT32 m_countOfNewMethodsCalledDuringDelay;
@@ -427,10 +446,10 @@ index 00000000000..47d9f600dbb
 +}
 diff --git a/src/tests/baseservices/TieredCompilation/OptimizationOrder.csproj b/src/tests/baseservices/TieredCompilation/OptimizationOrder.csproj
 new file mode 100644
-index 00000000000..792a69e0b18
+index 00000000000..28732b01629
 --- /dev/null
 +++ b/src/tests/baseservices/TieredCompilation/OptimizationOrder.csproj
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,29 @@
 +<Project Sdk="Microsoft.NET.Sdk">
 +  <PropertyGroup>
 +    <!-- Needed for CLRTestEnvironmentVariable -->
@@ -438,6 +457,8 @@ index 00000000000..792a69e0b18
 +    <Optimize>true</Optimize>
 +    <!-- Tiered compilation is CoreCLR-VM specific -->
 +    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- The other methods would be instrumented before the hot method is called often enough -->
++    <GCStressIncompatible>true</GCStressIncompatible>
 +    <!-- Interpreted code is not tiered -->
 +    <InterpreterIncompatible>true</InterpreterIncompatible>
 +    <!-- Needs the JIT and threads -->
@@ -458,3 +479,6 @@ index 00000000000..792a69e0b18
 +    <Compile Include="OptimizationOrder.cs" />
 +  </ItemGroup>
 +</Project>
+-- 
+2.54.0 (Apple Git-157)
+

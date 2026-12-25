@@ -1,0 +1,313 @@
+diff --git a/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/EmbeddedPgoDataTests.cs b/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/EmbeddedPgoDataTests.cs
+new file mode 100644
+index 00000000000..23c6e6a053c
+--- /dev/null
++++ b/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/EmbeddedPgoDataTests.cs
+@@ -0,0 +1,170 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++extern alias crossgen2;
++
++using System;
++using System.IO;
++using System.Linq;
++
++using crossgen2::ILCompiler;
++using CompilerPgo = crossgen2::Internal.Pgo;
++
++using ILCompiler.ReadyToRun.Tests.TestCasesRunner;
++using ReadyToRunReader = ILCompiler.Reflection.ReadyToRun.ReadyToRunReader;
++
++using Internal.TypeSystem;
++
++using Microsoft.CodeAnalysis;
++
++using Xunit;
++using Xunit.Abstractions;
++
++namespace ILCompiler.ReadyToRun.Tests;
++
++public class EmbeddedPgoDataTests
++{
++    private readonly ITestOutputHelper _output;
++
++    public EmbeddedPgoDataTests(ITestOutputHelper output)
++    {
++        _output = output;
++    }
++
++    /// <summary>
++    /// The profile has data for a generic method from another module that cannot be compiled into this module, because the
++    /// type in the catch clause can only be resolved from the other module.
++    /// </summary>
++    [Theory]
++    [InlineData("App")]
++    [InlineData("Other")]
++    public void GenericMethodFromOtherModuleThatIsNotCompiled(string typeArgumentModule)
++    {
++        const string Library = """
++            public static class Generic
++            {
++                public static T Protected<T>(T value)
++                {
++                    try { return Checked(value); }
++                    catch (System.IndexOutOfRangeException) { return value; }
++                }
++                private static T Checked<T>(T value) => value;
++            }
++            """;
++        const string Item = """
++            public struct Item { public int Value; }
++            """;
++
++        InTemporaryDirectory(directory =>
++        {
++            R2RTestCaseCompiler compiler = new([TestPaths.SystemPrivateCoreLibPath]);
++            string library = compiler.CompileAssembly("Library", [Library], Path.Combine(directory, "Library.dll"));
++            string app = compiler.CompileAssembly("App", [Item], Path.Combine(directory, "App.dll"));
++            string other = compiler.CompileAssembly("Other", [Item], Path.Combine(directory, "Other.dll"));
++
++            ReadyToRunCompilerContext context = WasmTestHelpers.CreateContext(library, app, other);
++            MethodDesc method = FindType(context, "Library", "Generic"u8).GetMethod("Protected"u8, null)
++                .MakeInstantiatedMethod(FindType(context, typeArgumentModule, "Item"u8));
++
++            Assert.Equal(0, CountEmbeddedMethods(context, method, $"Library;{typeArgumentModule}", directory, app, library, other));
++        });
++    }
++
++    /// <summary>
++    /// The profile has data for a generic method of this module whose type argument comes from another module. crossgen2 creates
++    /// a token for the type if it tries to compile the method. It doesn't try that for methods with AggressiveOptimization, so
++    /// the type can only be encoded if this module already references it.
++    /// </summary>
++    [Theory]
++    [InlineData(false, false)]
++    [InlineData(true, false)]
++    [InlineData(true, true)]
++    public void TypeArgumentFromOtherModule(bool isReferenced, bool isSharedInstantiation)
++    {
++        string source = """
++            public static class Generic
++            {
++                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
++                public static void NotCompiled<T>() { }
++            }
++            """;
++        if (isReferenced)
++            source += "public class User { public System.Collections.Generic.KeyValuePair<string, Item> Field; }";
++
++        InTemporaryDirectory(directory =>
++        {
++            R2RTestCaseCompiler compiler = new([TestPaths.SystemPrivateCoreLibPath]);
++            string other = compiler.CompileAssembly("Other", ["public struct Item { public int Value; }"], Path.Combine(directory, "Other.dll"));
++            string app = compiler.CompileAssembly("App", [source], Path.Combine(directory, "App.dll"), additionalReferences: [other]);
++
++            ReadyToRunCompilerContext context = WasmTestHelpers.CreateContext(app, other);
++            TypeDesc typeArgument = FindType(context, "Other", "Item"u8);
++            if (isSharedInstantiation)
++            {
++                typeArgument = context.SystemModule.GetType("System.Collections.Generic"u8, "KeyValuePair`2"u8)
++                    .MakeInstantiatedType(context.CanonType, typeArgument);
++            }
++            MethodDesc method = FindType(context, "App", "Generic"u8).GetMethod("NotCompiled"u8, null).MakeInstantiatedMethod(typeArgument);
++
++            Assert.Equal(isReferenced ? 1 : 0, CountEmbeddedMethods(context, method, "App;Other", directory, app, other));
++        });
++    }
++
++    private static MetadataType FindType(ReadyToRunCompilerContext context, string module, ReadOnlySpan<byte> name)
++        => context.GetModuleForSimpleName(module).GetType(""u8, name);
++
++    /// <summary>
++    /// Compiles <paramref name="app"/> with a profile that has data for one method. Returns the number of methods that the
++    /// image has embedded profile data for.
++    /// </summary>
++    private int CountEmbeddedMethods(ReadyToRunCompilerContext context, MethodDesc method, string assemblyNames, string directory,
++        string app, params string[] references)
++    {
++        string profile = Path.Combine(directory, "profile.mibc");
++        WasmArgumentLayoutTests.WriteProfile(context, method,
++            [new() { InstrumentationKind = CompilerPgo.PgoInstrumentationKind.BasicBlockIntCount, Count = 1, DataLong = 100 }],
++            profile, assemblyNames);
++
++        string output = Path.Combine(directory, "output.dll");
++        R2RCompilationResult result = new R2RDriver(_output).Compile(
++        [
++            app,
++            .. references.SelectMany(reference => new[] { "--reference", reference }),
++            "--reference", Path.Combine(TestPaths.LibrariesDir, "*.dll"),
++            "--targetos", TestPaths.TargetOS,
++            "--targetarch", TestPaths.TargetArchitecture,
++            "--optimize",
++            "--mibc", profile,
++            "--embed-pgo-data",
++            "--opt-cross-module:*",
++            "--non-local-generics-module:*",
++            // Otherwise methods with AggressiveOptimization are compiled for targets without a JIT
++            "--target-allows-runtime-code-generation:true",
++            "--out", output,
++        ]);
++        Assert.True(result.Success, result.StandardOutput + result.StandardError);
++
++        SimpleAssemblyResolver resolver = new(Directory.EnumerateFiles(TestPaths.LibrariesDir, "*.dll").Concat(references).Append(app));
++        return new ReadyToRunReader(resolver, output).AllPgoInfos.Count();
++    }
++
++    private static void InTemporaryDirectory(Action<string> test)
++    {
++        string directory = Directory.CreateTempSubdirectory().FullName;
++        try
++        {
++            test(directory);
++        }
++        finally
++        {
++            // The type system never releases the files that it maps, so on Windows they can't be deleted while this process runs
++            try
++            {
++                Directory.Delete(directory, recursive: true);
++            }
++            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
++            {
++            }
++        }
++    }
++}
+diff --git a/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/WasmArgumentLayoutTests.cs b/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/WasmArgumentLayoutTests.cs
+index dcad611a9b1..dae2e0716cb 100644
+--- a/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/WasmArgumentLayoutTests.cs
++++ b/src/coreclr/tools/aot/ILCompiler.ReadyToRun.Tests/WasmArgumentLayoutTests.cs
+@@ -573,7 +573,7 @@ private string CompileCountProfile(string input, ReadyToRunCompilerContext conte
+         List<CompilerPgo.PgoSchemaElem> schema, string directory, params string[] instrumentationOptions)
+     {
+         string profile = Path.Combine(directory, "profile.mibc");
+-        WriteProfile(context, method, schema, profile);
++        WriteProfile(context, method, schema, profile, method.Module.Assembly.GetName().Name);
+         string listingPath = Path.Combine(directory, "profile.jit.txt");
+         string methodName = method.Name.ToString();
+         R2RCompilationResult result = new R2RDriver(_output).Compile(
+@@ -598,11 +598,12 @@ private string CompileCountProfile(string input, ReadyToRunCompilerContext conte
+         return File.ReadAllText(listingPath);
+     }
+ 
+-    private static void WriteProfile(ReadyToRunCompilerContext context, EcmaMethod method,
+-        List<CompilerPgo.PgoSchemaElem> schema, string profile)
++    /// <param name="assemblyNames">The assemblies the method depends on, separated by semicolons, the defining assembly first.</param>
++    internal static void WriteProfile(ReadyToRunCompilerContext context, MethodDesc method,
++        List<CompilerPgo.PgoSchemaElem> schema, string profile, string assemblyNames)
+     {
+-        string assemblyName = method.Module.Assembly.GetName().Name;
+         TypeSystemMetadataEmitter metadata = new(new AssemblyNameInfo("profile.mibc"), context);
++        metadata.InjectSystemPrivateCanon();
+         metadata.AllowUseOfAddGlobalMethod();
+         InstructionEncoder group = new(new BlobBuilder());
+         group.OpCode(ILOpCode.Ldtoken);
+@@ -611,9 +612,9 @@ private static void WriteProfile(ReadyToRunCompilerContext context, EcmaMethod m
+         CompilerPgo.PgoProcessor.EncodePgoData<object, object>(schema,
+             new ProfileEmitter(metadata, group), emitAllElementsUnconditionally: true);
+         group.OpCode(ILOpCode.Pop);
+-        MethodDefinitionHandle groupHandle = metadata.AddGlobalMethod($"Assemblies_{assemblyName}", group, 8);
++        MethodDefinitionHandle groupHandle = metadata.AddGlobalMethod($"Assemblies_{assemblyNames}", group, 8);
+         InstructionEncoder dictionary = new(new BlobBuilder());
+-        dictionary.LoadString(metadata.GetUserStringHandle($"{assemblyName};"));
++        dictionary.LoadString(metadata.GetUserStringHandle($"{assemblyNames};"));
+         dictionary.OpCode(ILOpCode.Ldtoken);
+         dictionary.Token(groupHandle);
+         dictionary.OpCode(ILOpCode.Pop);
+diff --git a/src/coreclr/tools/aot/ILCompiler.ReadyToRun/Compiler/DependencyAnalysis/ReadyToRun/InstrumentationDataTableNode.cs b/src/coreclr/tools/aot/ILCompiler.ReadyToRun/Compiler/DependencyAnalysis/ReadyToRun/InstrumentationDataTableNode.cs
+index 38cddec72bd..a0adccbbcc1 100644
+--- a/src/coreclr/tools/aot/ILCompiler.ReadyToRun/Compiler/DependencyAnalysis/ReadyToRun/InstrumentationDataTableNode.cs
++++ b/src/coreclr/tools/aot/ILCompiler.ReadyToRun/Compiler/DependencyAnalysis/ReadyToRun/InstrumentationDataTableNode.cs
+@@ -18,6 +18,7 @@
+ using Internal.TypeSystem;
+ using Internal.TypeSystem.Ecma;
+ using ILCompiler.DependencyAnalysisFramework;
++using ILCompiler.ReadyToRun.TypeSystem;
+ 
+ namespace ILCompiler.DependencyAnalysis.ReadyToRun
+ {
+@@ -185,6 +186,42 @@ public override void AppendMangledName(NameMangler nameMangler, Utf8StringBuilde
+             sb.Append("__ReadyToRunInstrumentationDataTable"u8);
+         }
+ 
++        // With cross module compilation, the profile data also covers methods that are defined outside of the version bubble.
++        // Don't embed their data, the runtime looks for it only in the image of the module that defines the method.
++        private bool IsDefinedInVersionBubble(MethodDesc method)
++            => _factory.CompilationModuleGroup.VersionsWithMethodBody(method.GetPrimaryMethodDesc().GetTypicalMethodDefinition());
++
++        // With cross module compilation, type arguments can come from outside of the version bubble. There may be no tokens for
++        // these types, for example if the method was not compiled. All tokens exist only after the compilation, so this can only
++        // be used when the table is written.
++        private bool CanEncodeSignature(MethodDesc method)
++            => CanEncodeType(method.OwningType) && (method.IsGenericMethodDefinition || CanEncodeTypes(method.Instantiation));
++
++        private bool CanEncodeTypes(Instantiation types)
++        {
++            foreach (TypeDesc type in types)
++            {
++                if (!CanEncodeType(type))
++                    return false;
++            }
++            return true;
++        }
++
++        private bool CanEncodeType(TypeDesc type)
++        {
++            if (type.IsCanonicalDefinitionType(CanonicalFormKind.Any))
++                return true;
++
++            if (type.IsParameterizedType)
++                return CanEncodeType(type.GetParameterType());
++
++            if (type.HasInstantiation && !type.IsGenericDefinition)
++                return CanEncodeType(type.GetTypeDefinition()) && CanEncodeTypes(type.Instantiation);
++
++            return _factory.CompilationModuleGroup.VersionsWithTypeReference(type) ||
++                (type is EcmaType ecmaType && !_factory.SignatureContext.GetModuleTokenForType(ecmaType, throwIfNotFound: false).IsNull);
++        }
++
+         // Register some MDs that had synthesized PGO data created to be physically embedded by this node, and add
+         // the appropriate dependencies of the embedding to a dependency list.
+         public void EmbedSynthesizedPgoDataForMethods(IDependencySink dependencies, IEnumerable<MethodDesc> mds)
+@@ -192,6 +229,9 @@ public void EmbedSynthesizedPgoDataForMethods(IDependencySink dependencies, IEnu
+             PgoValueEmitter pgoEmitter = new PgoValueEmitter(_factory.CompilationModuleGroup, _symbolNodeFactory, false);
+             foreach (MethodDesc md in mds)
+             {
++                if (!IsDefinedInVersionBubble(md))
++                    continue;
++
+                 PgoSchemaElem[] schema = _profileDataManager[md].SchemaData;
+                 Debug.Assert(schema != null);
+ 
+@@ -217,7 +257,7 @@ protected override void ComputeNonRelocationBasedDependencies(DependencySink sin
+                 foreach (MethodDesc method in _profileDataManager.GetInputProfileDataMethodsForModule(inputModule))
+                 {
+                     PgoSchemaElem[] schema = _profileDataManager[method].SchemaData;
+-                    if (schema != null)
++                    if (schema != null && IsDefinedInVersionBubble(method))
+                     {
+                         PgoProcessor.EncodePgoData(schema, pgoEmitter, false);
+                     }
+@@ -251,7 +291,7 @@ public override ObjectData GetData(NodeFactory factory, bool relocsOnly = false)
+                 foreach (MethodDesc method in _profileDataManager.GetInputProfileDataMethodsForModule(inputModule))
+                 {
+                     PgoSchemaElem[] schema = _profileDataManager[method].SchemaData;
+-                    if (schema != null)
++                    if (schema != null && IsDefinedInVersionBubble(method))
+                     {
+                         methodsToInsert.Add(method);
+                     }
+@@ -265,6 +305,9 @@ public override ObjectData GetData(NodeFactory factory, bool relocsOnly = false)
+ 
+             foreach (MethodDesc method in methods)
+             {
++                if (!CanEncodeSignature(method))
++                    continue;
++
+                 pgoEmitter.Clear();
+                 PgoProcessor.EncodePgoData(CorInfoImpl.ConvertTypeHandleHistogramsToCompactTypeHistogramFormat(_profileDataManager[method].SchemaData, factory.CompilationModuleGroup), pgoEmitter, false);
+ 
+-- 
+2.54.0 (Apple Git-157)
+

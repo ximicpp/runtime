@@ -1,3 +1,5 @@
 [
-  {"task": "interp-main-first", "arch": "x64", "os": "windows-2022"}
+  {"task": "crossgen-pgo", "arch": "x64", "os": "windows-2022"},
+  {"task": "queue-order", "arch": "x64", "os": "windows-2022"},
+  {"task": "lookahead-why", "arch": "x64", "os": "ubuntu-24.04"}
 ]
