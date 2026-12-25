@@ -1,0 +1,176 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b6..bc8963fc686 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -3533,7 +3533,7 @@ SWITCH_OPCODE:
+ // somewhat expensive, we only do it for tailcalls which are relatively rare.
+ // TODO-Interpreter: It is plausible that we might want to do the NonVirtualEntry2MethodDesc check for non-tailcall calli as well
+ //                   or possibly a slight variant where we build a path for NonVitualEntry2MethodDesc which is lock-free but might fail
+-                    else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL)
++                    else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL && !targetMethod->IsPInvoke())
+                     {
+                         goto CALL_INTERP_METHOD;
+                     }
+diff --git a/src/tests/JIT/Directed/Directed_ro.csproj b/src/tests/JIT/Directed/Directed_ro.csproj
+index 0e78360366f..064fe45de94 100644
+--- a/src/tests/JIT/Directed/Directed_ro.csproj
++++ b/src/tests/JIT/Directed/Directed_ro.csproj
+@@ -25,6 +25,7 @@
+     <MergedWrapperProjectReference Include="IL\PInvokeTail\TailWinApi.ilproj" />
+     <MergedWrapperProjectReference Include="IL\rethrow\Rethrow1.ilproj" />
+     <MergedWrapperProjectReference Include="IL\rethrow\Rethrow2.ilproj" />
++    <MergedWrapperProjectReference Include="IL\TailCallToPInvoke\TailCallToPInvoke.ilproj" />
+     <MergedWrapperProjectReference Include="IL\Tailcall\ExplicitTailCallNoSO.ilproj" />
+     <MergedWrapperProjectReference Include="IL\Tailcall\jitTailcall1.ilproj" />
+     <MergedWrapperProjectReference Include="IL\Tailcall\JitTailcall2.ilproj" />
+diff --git a/src/tests/JIT/Directed/IL/TailCallToPInvoke/CMakeLists.txt b/src/tests/JIT/Directed/IL/TailCallToPInvoke/CMakeLists.txt
+new file mode 100644
+index 00000000000..b5efc149c69
+--- /dev/null
++++ b/src/tests/JIT/Directed/IL/TailCallToPInvoke/CMakeLists.txt
+@@ -0,0 +1,6 @@
++project (TailCallToPInvokeNative)
++include_directories(${INC_PLATFORM_DIR})
++
++add_library (TailCallToPInvokeNative ${TEST_LIB_TYPE} TailCallToPInvokeNative.cpp)
++
++install (TARGETS TailCallToPInvokeNative DESTINATION bin)
+diff --git a/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvoke.il b/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvoke.il
+new file mode 100644
+index 00000000000..8883d2e8bbf
+--- /dev/null
++++ b/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvoke.il
+@@ -0,0 +1,94 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Tail calls to a native method that calls managed code. That fails if the thread is still in cooperative GC mode.
++
++.assembly extern System.Runtime { .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A ) }
++.assembly extern System.Runtime.InteropServices { .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A ) }
++.assembly extern xunit.core {}
++.assembly TailCallToPInvoke {}
++.module TailCallToPInvoke.dll
++
++// Not interpreted
++.class private abstract auto ansi sealed beforefieldinit Native extends [System.Runtime]System.Object
++{
++    .method public static pinvokeimpl("TailCallToPInvokeNative" cdecl) int32 callFunction(native int 'function', int32 x) cil managed preservesig {}
++}
++
++.class public auto ansi beforefieldinit TailCallToPInvoke extends [System.Runtime]System.Object
++{
++    .method private static int32 Double(int32 x) cil managed noinlining
++    {
++        .custom instance void [System.Runtime.InteropServices]System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute::.ctor() = ( 01 00 00 00 )
++        .maxstack 2
++        ldarg.0
++        ldc.i4.2
++        mul
++        ret
++    }
++
++    .method private static int32 Call(native int 'function', int32 x, native int target) cil managed noinlining
++    {
++        .maxstack 2
++        ldarg.0
++        ldarg.1
++        call int32 Native::callFunction(native int, int32)
++        ret
++    }
++
++    .method private static int32 TailCall(native int 'function', int32 x, native int target) cil managed noinlining
++    {
++        .maxstack 2
++        ldarg.0
++        ldarg.1
++        tail. call int32 Native::callFunction(native int, int32)
++        ret
++    }
++
++    .method private static int32 TailCalli(native int 'function', int32 x, native int target) cil managed noinlining
++    {
++        .maxstack 3
++        ldarg.0
++        ldarg.1
++        ldarg.2
++        tail. calli int32(native int, int32)
++        ret
++    }
++
++    .method public hidebysig static int32 Main() cil managed
++    {
++        .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = (
++            01 00 00 00
++        )
++        .entrypoint
++        .maxstack 4
++        .locals init (int32 sum)
++        // The direct call comes first because it can change the target of the call stub that the method has
++        ldftn int32 TailCallToPInvoke::Double(int32)
++        ldc.i4.5
++        ldftn int32 Native::callFunction(native int, int32)
++        call int32 TailCallToPInvoke::Call(native int, int32, native int)
++        stloc.0
++        ldftn int32 TailCallToPInvoke::Double(int32)
++        ldc.i4.s 15
++        ldftn int32 Native::callFunction(native int, int32)
++        call int32 TailCallToPInvoke::TailCall(native int, int32, native int)
++        ldloc.0
++        add
++        stloc.0
++        ldftn int32 TailCallToPInvoke::Double(int32)
++        ldc.i4.s 30
++        ldftn int32 Native::callFunction(native int, int32)
++        call int32 TailCallToPInvoke::TailCalli(native int, int32, native int)
++        ldloc.0
++        add
++        ret
++    }
++
++    .method public hidebysig specialname rtspecialname instance void .ctor() cil managed
++    {
++        ldarg.0
++        call instance void [System.Runtime]System.Object::.ctor()
++        ret
++    }
++}
+diff --git a/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvoke.ilproj b/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvoke.ilproj
+new file mode 100644
+index 00000000000..02ddd605f6b
+--- /dev/null
++++ b/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvoke.ilproj
+@@ -0,0 +1,18 @@
++<Project Sdk="Microsoft.NET.Sdk.IL">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable and NativeProjectReference -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- https://github.com/dotnet/runtime/issues/123946 -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsWasmArch)' == 'true'">true</CLRTestTargetUnsupported>
++    <!-- The interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <Optimize>True</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="TailCallToPInvoke.il" />
++    <NativeProjectReference Include="CMakeLists.txt" />
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="TailCallToPInvoke:*" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvokeNative.cpp b/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvokeNative.cpp
+new file mode 100644
+index 00000000000..b59a1ef6247
+--- /dev/null
++++ b/src/tests/JIT/Directed/IL/TailCallToPInvoke/TailCallToPInvokeNative.cpp
+@@ -0,0 +1,9 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++#include <platformdefines.h>
++
++extern "C" DLL_EXPORT int callFunction(int (STDMETHODCALLTYPE *function)(int), int x)
++{
++    return function(x);
++}

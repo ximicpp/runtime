@@ -59,6 +59,18 @@
     "before": "RESULT: the problem is reproduced, all 5 checks as expected",
     "after": "RESULT: all 6 checks pass"
   },
+  "interp-pr-fixes": {
+    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
+    "tests": [{"dirs": ["JIT/Directed/IL/TailCallToPInvoke", "Regressions/coreclr/DynamicMethodReuse"], "standalone": true}],
+    "before": "RESULT: all 8 checks as expected",
+    "after": "RESULT: all 8 checks pass"
+  },
+  "interp-pr-release": {
+    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
+    "release": "clr.runtime",
+    "arguments": "/p:FeatureInterpreter=true",
+    "after": "RESULT: all 4 checks pass"
+  },
   "interp-own-tests": {
     "tests": [{"dirs": ["JIT/Regression_ro_2"]}],
     "before": "RESULT: the problems are reproduced",
