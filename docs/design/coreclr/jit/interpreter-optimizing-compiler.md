@@ -37,6 +37,7 @@ executable.
 | Optimizer (tier 1) | `jit/*interp.cpp`, `jit/targetinterp.h` | RyuJIT with `TARGET_INTERP`, built as `clrjit_universal_interp_<arch>`. |
 | Execution loop | `vm/interpexec.cpp`, `vm/interpexecjops.inl` | Existing. Has additional opcodes for the optimizer. |
 | Tiering | `vm/interptiering.cpp` | New. Decides which methods are compiled again. |
+| Lookahead | `vm/interplookahead.cpp` | New. Compiles methods before their first call. |
 
 ### Configuration
 
@@ -45,6 +46,8 @@ executable.
 | `DOTNET_InterpTieredCompilation` | 0 | 0: off. 1: compile hot methods again on a background thread. 2: compile them on the thread that runs them, for tests and for runtimes without threads. |
 | `DOTNET_InterpTieringThreshold` | 1000 (`3E8`) | How hot a method has to be. A call counts 32, a loop iteration counts 1. |
 | `DOTNET_InterpTieringExcludeAssemblies` | none | Simple names of assemblies, separated by semicolons or white space. Case does not matter. Their methods are not optimized. |
+| `DOTNET_InterpLookahead` | 0 | 0: off. Otherwise the maximum number of background threads that compile methods before their first call, see [Lookahead](#lookahead). It does not depend on the other settings. |
+| `DOTNET_InterpLookaheadMaxCost` | 24 (`18`) | How unlikely the call of such a method may be, at most 30 (`1E`). |
 | `DOTNET_InterpOptimizerName` | `clrjit_universal_interp_<arch>` | File name of the optimizer. It is loaded from the directory of the runtime. |
 
 As for all `DOTNET_` settings, numbers are hexadecimal.
@@ -123,6 +126,50 @@ There are two ways to the bytecode of a method: its entry point (an `Interpreter
   published its entry point. The lock is skipped when it would cause a deadlock between class constructors, so two threads can do
   the first compilation. The first entry point to be published wins, and the other thread then sets `m_interpreterCode` to the
   bytecode that this entry point has by now (`SetInterpreterCodeFromEntryPoint` in `prestub.cpp`).
+
+## Lookahead
+
+An interpreted method is compiled when it is called for the first time. Where an application calls many new methods at once, as
+during startup, this takes a large part of the time. `DOTNET_InterpLookahead` moves some of this work to background threads:
+
+1. While the interpreter's compiler compiles a method, `CInterpreterJitInfo` collects the methods that it calls directly, the class
+   constructors that can run, and the virtual methods of the types that it creates objects of.
+2. `CalleeList::ComputeCosts` reads the IL once and gives each of them a cost, which is low if the call is likely:
+
+   | Place of the call | Cost |
+   | --- | --- |
+   | Always runs | 1 |
+   | In a loop, or after an early return | 6 |
+   | Conditional, or the address of the method is taken | 14 |
+   | In a catch handler or filter, or right before a `throw` | not compiled ahead |
+
+   A virtual method of a created object costs 13 more than the call of the constructor. Callees that are not always called also cost
+   1 for each 128 bytes of their IL.
+3. If the application called the method, these callees are queued. A background thread compiles them, and then their callees. The costs
+   are added along the chain of calls, the lowest sum comes first, and methods above `DOTNET_InterpLookaheadMaxCost` are left out.
+4. The first call of a method still goes through `MethodDesc::DoPrestub`, which finds the bytecode. It then queues the callees whose
+   cost is lower now.
+
+The effect on a method is that of `RuntimeHelpers.PrepareMethod`. The application must not be able to notice the difference in any
+other way, so the background threads run no managed code:
+
+- They load no assemblies. Loading can raise events and run module initializers, and the binder remembers failures.
+- They don't wait for a type that another thread loads, because that thread can wait for managed code.
+- They run no class constructors.
+- Their stack can be smaller than that of the main thread. They give up on structs larger than 16 KB, for which the interpreter's
+  compiler needs much stack space, and on chains of base classes or nested structs that are too long for the type loader.
+
+If a compilation can't go on for one of these reasons, or if there is an error, it ends with `E_ABORT` and the application compiles the
+method when it calls it. No exception object is created. The type loader retries when it sees this error, so other threads are not
+affected.
+
+Methods in modules with Edit and Continue enabled, methods with IL that the runtime generates, and methods with ReadyToRun code are not
+compiled ahead. Methods in collectible assemblies are not even queued, because the queue doesn't keep the assembly alive. A generic
+method can call itself with a new type each time, so callees with type arguments that are nested more than four levels deep are left
+out. With a profiler, the lookahead is off. A thread exits when it has had nothing to
+do for four seconds.
+
+Not every method that is compiled ahead is called later, so the total work and the memory for bytecode increase.
 
 ## Memory and lifetime
 

@@ -13,6 +13,10 @@
 #include "wasm/callhelpers.hpp"
 #endif
 
+#ifdef FEATURE_INTERPRETER
+#include "interplookahead.h"
+#endif
+
 #define NUMBER_RETURNVALUE_SLOTS (ENREGISTERED_RETURNTYPE_MAXSIZE / sizeof(ARG_SLOT))
 
 #if !defined(DACCESS_COMPILE)
@@ -73,6 +77,10 @@ public:
         }
         CONTRACTL_END;
 
+#ifdef FEATURE_INTERPRETER
+        InterpreterLookahead::AbortIfWorker(); // these threads run no managed code
+#endif
+
         // Sanity check - UnmanagedCallersOnly methods must be in CoreLib.
         // See below load level override.
         _ASSERTE(_pMD->GetModule()->IsSystem());
@@ -119,6 +127,10 @@ public:
             MODE_COOPERATIVE;
         }
         CONTRACTL_END;
+
+#ifdef FEATURE_INTERPRETER
+        InterpreterLookahead::AbortIfWorker(); // these threads run no managed code
+#endif
 
         // Sanity check - UnmanagedCallersOnly methods must be in CoreLib.
         // See below load level override.

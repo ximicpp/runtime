@@ -6569,6 +6569,15 @@ VOID DECLSPEC_NORETURN UnwindAndContinueRethrowHelperAfterCatch(Frame* pEntryFra
     STATIC_CONTRACT_GC_TRIGGERS;
     STATIC_CONTRACT_MODE_ANY;
 
+#ifdef FEATURE_INTERPRETER
+    if (InterpreterLookahead::IsWorker())
+    {
+        // Creating the exception object can run managed code, and the application must not notice the exception
+        Exception::Delete(pException);
+        InterpreterLookahead::AbortIfWorker();
+    }
+#endif // FEATURE_INTERPRETER
+
     GCX_COOP_REGION_BEGIN();
 
     LOG((LF_EH, LL_INFO1000, "UNWIND_AND_CONTINUE caught and will rethrow\n"));

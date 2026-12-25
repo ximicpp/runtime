@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Needed for CLRTestEnvironmentVariable -->
+    <RequiresProcessIsolation>true</RequiresProcessIsolation>
+    <!-- Precompiled methods are not interpreted -->
+    <CrossGenTest>false</CrossGenTest>
+    <!-- Interpreter is CoreCLR-VM specific -->
+    <NativeAotIncompatible>true</NativeAotIncompatible>
+    <Optimize>true</Optimize>
+    <DebugType>Full</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="InterpreterLookahead*:*" />
+    <CLRTestEnvironmentVariable Include="DOTNET_InterpLookahead" Value="2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="InterpreterLookahead.cs" />
+    <ProjectReference Include="InterpreterLookaheadLib.csproj" />
+    <ProjectReference Include="InterpreterLookaheadPlugin.csproj" />
+    <ProjectReference Include="$(TestLibraryProjectPath)" />
+  </ItemGroup>
+</Project>

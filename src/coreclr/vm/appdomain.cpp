@@ -2191,6 +2191,10 @@ void AppDomain::LoadAssembly(Assembly *pAssembly,
 
 #ifndef DACCESS_COMPILE
 
+#ifdef FEATURE_INTERPRETER
+    InterpreterLookahead::AbortIfWorker(); // this can run a module initializer
+#endif
+
     if (pAssembly->IsLoading())
     {
         GCX_PREEMP();
@@ -2234,6 +2238,17 @@ Assembly *AppDomain::LoadAssembly(AssemblySpec* pSpec,
         PRECONDITION(CheckPointer(pPEAssembly));
     }
     CONTRACTL_END;
+
+#ifdef FEATURE_INTERPRETER
+    if (InterpreterLookahead::IsWorker())
+    {
+        Assembly* pAssembly = FindAssembly(pPEAssembly, FindAssemblyOptions_IncludeFailedToLoad);
+        if ((pAssembly == NULL) || (pAssembly->GetLoadLevel() < targetLevel))
+        {
+            InterpreterLookahead::AbortIfWorker(); // loading runs managed code, and errors are cached
+        }
+    }
+#endif
 
     if (pSpec == nullptr)
     {
@@ -2996,6 +3011,13 @@ PEAssembly * AppDomain::BindAssemblySpec(
     PRECONDITION(this==::GetAppDomain());
 
     GCX_PREEMP();
+
+#ifdef FEATURE_INTERPRETER
+    if (InterpreterLookahead::IsWorker() && !IsCached(pSpec))
+    {
+        InterpreterLookahead::AbortIfWorker(); // binding can run managed code, and errors are cached
+    }
+#endif
 
     BOOL fForceReThrow = FALSE;
 

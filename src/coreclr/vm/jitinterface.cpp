@@ -11480,6 +11480,56 @@ CorInfoInline CInterpreterJitInfo::canInline(CORINFO_METHOD_HANDLE hCaller, CORI
     return CEEInfo::canInline(hCaller, hCallee);
 }
 
+void CInterpreterJitInfo::getCallInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_RESOLVED_TOKEN* pConstrainedResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* pResult)
+{
+    CONTRACTL {
+        THROWS;
+        GC_TRIGGERS;
+        MODE_PREEMPTIVE;
+    } CONTRACTL_END;
+
+    CEEInfo::getCallInfo(pResolvedToken, pConstrainedResolvedToken, callerHandle, flags, pResult);
+
+    if ((m_pCallees != NULL) && (pResult->kind == CORINFO_CALL) && (pResult->hMethod != NULL))
+    {
+        JIT_TO_EE_TRANSITION();
+        m_pCallees->Add(GetMethod(pResult->hMethod), pResolvedToken->token);
+        EE_TO_JIT_TRANSITION();
+    }
+}
+
+unsigned CInterpreterJitInfo::getClassSize(CORINFO_CLASS_HANDLE clsHnd)
+{
+    STANDARD_VM_CONTRACT;
+
+    unsigned size = CEEInfo::getClassSize(clsHnd);
+    if (size > InterpreterLookahead::MaxStructSize)
+    {
+        JIT_TO_EE_TRANSITION();
+        InterpreterLookahead::AbortIfWorker();
+        EE_TO_JIT_TRANSITION();
+    }
+    return size;
+}
+
+void CInterpreterJitInfo::getFieldInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_ACCESS_FLAGS flags, CORINFO_FIELD_INFO* pResult)
+{
+    CONTRACTL {
+        THROWS;
+        GC_TRIGGERS;
+        MODE_PREEMPTIVE;
+    } CONTRACTL_END;
+
+    CEEInfo::getFieldInfo(pResolvedToken, callerHandle, flags, pResult);
+
+    if ((m_pCallees != NULL) && ((pResult->fieldFlags & CORINFO_FLG_FIELD_STATIC) != 0))
+    {
+        JIT_TO_EE_TRANSITION();
+        m_pCallees->AddClassConstructor(((FieldDesc*)pResolvedToken->hField)->GetEnclosingMethodTable(), pResolvedToken->token);
+        EE_TO_JIT_TRANSITION();
+    }
+}
+
 LPVOID CInterpreterJitInfo::GetCookieForInterpreterCalliSig(CORINFO_SIG_INFO* szMetaSig)
 {
     InterpreterCalliCookie result = NULL;
@@ -13677,7 +13727,21 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
         {
             interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
         }
-        ret = UnsafeJitFunctionWorker(interpreterMgr, &interpreterJitInfo, nativeCodeVersion, pSizeOfCode);
+        if (InterpreterLookahead::IsEnabled() && !isForInterpreterTier1)
+        {
+            InterpreterLookahead::CalleeList callees;
+            interpreterJitInfo.SetCalleeList(&callees);
+            ret = UnsafeJitFunctionWorker(interpreterMgr, &interpreterJitInfo, nativeCodeVersion, pSizeOfCode);
+            interpreterJitInfo.SetCalleeList(NULL);
+            if (ret)
+            {
+                InterpreterLookahead::OnCompiled(ftn, callees, &interpreterJitInfo, interpreterJitInfo.getMethodInfoInternal());
+            }
+        }
+        else
+        {
+            ret = UnsafeJitFunctionWorker(interpreterMgr, &interpreterJitInfo, nativeCodeVersion, pSizeOfCode);
+        }
 
         // If successful, record data.
         if (ret)

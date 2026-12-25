@@ -799,6 +799,9 @@ namespace
             && pHeader->Code[0] == 0xFE
             && pHeader->Code[1] == 0x24)
         {
+#ifdef FEATURE_INTERPRETER
+            InterpreterLookahead::AbortIfWorker(); // the application doesn't have to call this method
+#endif
             EEPOLICY_HANDLE_FATAL_ERROR_WITH_MESSAGE(COR_E_EXECUTIONENGINE,
                 W("A method body required at runtime was stripped from the ReadyToRun image."));
         }
@@ -1008,7 +1011,7 @@ PCODE MethodDesc::JitCompileCodeLockedEventWrapper(PrepareCodeConfig* pConfig, J
 
 #ifdef FEATURE_INTERPRETER
 // Direct calls use the same bytecode as calls through the entry point
-static void SetInterpreterCodeFromEntryPoint(MethodDesc* pMD, PCODE entryPoint)
+void MethodDesc::SetInterpreterCodeFromEntryPoint(PCODE entryPoint)
 {
     STANDARD_VM_CONTRACT;
 
@@ -1023,14 +1026,14 @@ static void SetInterpreterCodeFromEntryPoint(MethodDesc* pMD, PCODE entryPoint)
     };
 
     InterpByteCodeStart* interpreterCode = getInterpreterCode();
-    pMD->SetInterpreterCode(interpreterCode);
+    SetInterpreterCode(interpreterCode);
 
     // InterpreterTieringManager can have replaced the bytecode of the entry point in the meantime
     minipal_memory_barrier();
     InterpByteCodeStart* latestCode = getInterpreterCode();
     if (latestCode != interpreterCode)
     {
-        pMD->ReplaceInterpreterCode(interpreterCode, latestCode);
+        ReplaceInterpreterCode(interpreterCode, latestCode);
     }
 }
 #endif // FEATURE_INTERPRETER
@@ -1134,9 +1137,11 @@ PCODE MethodDesc::JitCompileCodeLocked(PrepareCodeConfig* pConfig, COR_ILMETHOD_
     // matching SetNativeCodeInterlocked done after
     // JITCachedFunctionSearchStarted)
 #ifdef FEATURE_INTERPRETER
-    if (*pIsInterpreterCode && !pConfig->IsForInterpreterTier1()) // UnsafeJitFunction has replaced the bytecode otherwise
+    if (*pIsInterpreterCode &&
+        !pConfig->IsForInterpreterTier1() &&  // UnsafeJitFunction has replaced the bytecode otherwise
+        !InterpreterLookahead::IsWorker())    // the first call does it, see InterpreterLookahead::PublishCode
     {
-        SetInterpreterCodeFromEntryPoint(pConfig->GetMethodDesc(), pCode);
+        pConfig->GetMethodDesc()->SetInterpreterCodeFromEntryPoint(pCode);
     }
 #endif // FEATURE_INTERPRETER
 
@@ -1152,7 +1157,7 @@ PCODE MethodDesc::JitCompileCodeLocked(PrepareCodeConfig* pConfig, COR_ILMETHOD_
 #ifdef FEATURE_INTERPRETER
         if (*pIsInterpreterCode)
         {
-            SetInterpreterCodeFromEntryPoint(pConfig->GetMethodDesc(), pOtherCode);
+            pConfig->GetMethodDesc()->SetInterpreterCodeFromEntryPoint(pOtherCode);
         }
 #endif // FEATURE_INTERPRETER
         return pOtherCode;
@@ -2565,6 +2570,13 @@ PCODE MethodDesc::DoPrestub(MethodTable *pDispatchingMT, CallerGCMode callerGCMo
     {
         pThread->HandleThreadAbort();
     }
+
+#ifdef FEATURE_INTERPRETER
+    if (InterpreterLookahead::IsEnabled())
+    {
+        InterpreterLookahead::OnFirstCall(this);
+    }
+#endif // FEATURE_INTERPRETER
 
     /**************************   BACKPATCHING   *************************/
 #ifdef FEATURE_CODE_VERSIONING

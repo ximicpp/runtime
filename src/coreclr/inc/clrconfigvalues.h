@@ -301,6 +301,9 @@ RETAIL_CONFIG_STRING_INFO(EXTERNAL_Interpreter, W("Interpreter"), "Enables Inter
 RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpMode, W("InterpMode"), 0, "Enables Interpreter for a subset of all methods depending on the specified mode.")
 RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpTieredCompilation, W("InterpTieredCompilation"), 0, "1: compile interpreted methods that run often again with an optimizing compiler, on a background thread; 2: on the thread that runs them, for testing.")
 RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpTieringExcludeAssemblies, W("InterpTieringExcludeAssemblies"), "Do not use the optimizing compiler of InterpTieredCompilation for this semicolon-delimited list of assemblies.")
+RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpLookahead, W("InterpLookahead"), 0, "Maximum number of background threads that compile the callees of interpreted methods before they are called. 0: off.")
+RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpLookaheadMaxCost, W("InterpLookaheadMaxCost"), 24, "How unlikely the call of a method may be for InterpLookahead to compile it. A call that always runs costs 1, a conditional call 14.")
+RETAIL_CONFIG_DWORD_INFO(EXTERNAL_InterpLookaheadLog, W("InterpLookaheadLog"), 0, "Print the number of methods that InterpLookahead has compiled to stderr at exit.")
 RETAIL_CONFIG_STRING_INFO(EXTERNAL_InterpOptimizerName, W("InterpOptimizerName"), "Optimizing compiler to use for InterpTieredCompilation")
 #endif // FEATURE_INTERPRETER
 
