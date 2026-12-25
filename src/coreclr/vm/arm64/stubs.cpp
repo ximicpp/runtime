@@ -1108,8 +1108,8 @@ PCODE DynamicHelpers::CreateReturn(LoaderAllocator * pAllocator)
 
     BEGIN_DYNAMIC_HELPER_EMIT(4);
 
-    // br lr
-    *(DWORD*)p = 0xd61f03c0;
+    // ret lr
+    *(DWORD*)p = 0xd65f03c0;
     p += 4;
     END_DYNAMIC_HELPER_EMIT();
 }
@@ -1124,8 +1124,8 @@ PCODE DynamicHelpers::CreateReturnConst(LoaderAllocator * pAllocator, TADDR arg)
     *(DWORD*)p = 0x58000040;
     p += 4;
 
-    // br lr
-    *(DWORD*)p = 0xd61f03c0;
+    // ret lr
+    *(DWORD*)p = 0xd65f03c0;
     p += 4;
 
     // label:
@@ -1154,8 +1154,8 @@ PCODE DynamicHelpers::CreateReturnIndirConst(LoaderAllocator * pAllocator, TADDR
     *(DWORD*)p = 0x91000000 | (offset << 10);
     p += 4;
 
-    // br lr
-    *(DWORD*)p = 0xd61f03c0;
+    // ret lr
+    *(DWORD*)p = 0xd65f03c0;
     p += 4;
 
     // label:
