@@ -51,6 +51,7 @@ base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgE
 INTERPRET = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
 OLD = INTERPRET
 KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment",
+         ("arrres_il_r", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed",
          ("lifetime1", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed"}
 # The optimizer compiles every method, before its first call or in the background after it
 # A test of the optimizer expects that this assembly is excluded
