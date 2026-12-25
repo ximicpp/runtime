@@ -1,6 +1,7 @@
 """Checks a build of the interpreter that can get its bytecode from the JIT. A Release build is only checked for its files. With a Checked build
 and tests, every test runs as compiled code, as interpreted code, and as interpreted code with the bytecode of the JIT.
 Only the tests that fail with the bytecode of the JIT and not with the other one count as failures."""
+from collections import Counter
 import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -8,6 +9,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--timeout", type=int, default=300)
+p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -94,9 +96,10 @@ for dll in tests.rglob("Interpreter.dll"):
 
 
 def variables(dll):
-    """The variables that the project of a test sets, from its script"""
+    """The variables that the project of a test sets, from its script. Its other lines that set variables are indented, they only apply to
+    special runs, as DOTNET_Interpreter for RunInterpreter"""
     text = dll.with_suffix(".cmd" if WINDOWS else ".sh").read_text(errors="replace") if name_has_script(dll) else ""
-    return {k: v.strip().strip("'\"") for k, v in re.findall(r"^\s*(?:set|export) \"?(DOTNET_\w+)=([^\"\r\n]*)", text, re.M | re.I) if "%" not in v and "$" not in v}
+    return {k: v.strip().strip("'\"") for k, v in re.findall(r"^(?:set|export) (DOTNET_\w+)=([^\"\r\n]*)", text, re.M) if "%" not in v and "$" not in v}
 
 
 def name_has_script(dll):
@@ -135,14 +138,17 @@ def one(item):
     own = variables(dll) if few else {}
     if own:
         # As the test runs in the repo. This is how the tests of the optimizer select their methods
-        ok, shown, first, seconds, text = run(name, dll, "project", own)
+        ok, shown, first, seconds, text = run(name, dll, "project", {**own, "DOTNET_JitDisasmSummary": "1"})
+        tiers = Counter(re.findall(r"JIT compiled InterpreterOptimizer\S*:.*? \[([^,\]]+)", text))
+        notes.append(f"- {name} as in its project, with {own}. Its methods that a JIT compiled: {dict(tiers)}")
+        print(notes[-1], flush=True)
         found["project"] = (ok, shown, first, seconds)
     return name, found
 
 
 table = len(lines)
 lines += ["| test | " + " | ".join(MODES) + " |", "|---" * (len(MODES) + 1) + "|"]
-both = 0
+both, notes = 0, []
 # These found wrong results before
 FIRST = ("InterpreterOptimizer_Synchronous", "InterpreterOptimizer_Background", "aliasing_retbuf", "GitHub_36614", "Runtime_34587")
 
@@ -177,9 +183,9 @@ with ThreadPoolExecutor(3) as pool:
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
         # For a job that is stopped
         (out / "summary.md").write_text("\n".join([products.name, "", *lines, "", f"NOT FINISHED. Failures until now: {', '.join(failures) or 'none'}"]) + "\n", encoding="utf-8")
-lines += ["", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
+lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
 
-if any(map(own_tests, programs)):
+if any(map(own_tests, programs)) and not a.skip_il:
     # All IL tests below src/tests/JIT, because the optimizer has to accept IL that no C# compiler writes
     ilasm = next((f for f in products.rglob("ilasm.exe" if WINDOWS else "ilasm") if f.is_file()), None)
     text = "ilasm is not in the output of the build"
