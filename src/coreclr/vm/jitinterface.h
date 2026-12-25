@@ -1032,6 +1032,8 @@ public:
 
     CORINFO_VIRTUAL void getCallInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_RESOLVED_TOKEN* pConstrainedResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* pResult) CORINFO_OVERRIDE_FINAL;
 
+    CORINFO_VIRTUAL uint32_t getMethodAttribs(CORINFO_METHOD_HANDLE ftn) CORINFO_OVERRIDE_FINAL;
+
     CORINFO_VIRTUAL unsigned getClassSize(CORINFO_CLASS_HANDLE clsHnd) CORINFO_OVERRIDE_FINAL;
 
     CORINFO_VIRTUAL void getFieldInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_ACCESS_FLAGS flags, CORINFO_FIELD_INFO* pResult) CORINFO_OVERRIDE_FINAL;
@@ -1045,6 +1047,8 @@ public:
     }
 
 private:
+    uint32_t GetCompiledAttrib(CORINFO_METHOD_HANDLE ftn);
+
     InterpreterLookahead::CalleeList* m_pCallees = NULL;
 #endif // !DACCESS_COMPILE
 };
