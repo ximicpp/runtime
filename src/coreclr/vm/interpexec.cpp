@@ -210,8 +210,15 @@ static NOINLINE MethodDesc* EntryPointToMethodDescSlow(PCODE entryPoint, uint16_
         return NULL;
 
     MethodDesc* pMD = NonVirtualEntry2MethodDesc(entryPoint);
-    if (pMD != NULL)
-        g_InterpDispatchCache.Insert((size_t)entryPoint, g_pObjectClass, pMD, hash);
+    if (pMD == NULL)
+        return NULL;
+
+    // INTOP_CALL_PINVOKE makes the native function the target of the method's call stub, so the stub can't be used
+    // for calls that need a GC transition.
+    if (pMD->IsPInvoke())
+        return NULL;
+
+    g_InterpDispatchCache.Insert((size_t)entryPoint, g_pObjectClass, pMD, hash);
     return pMD;
 }
 #endif // !FEATURE_PORTABLE_ENTRYPOINTS

@@ -190,6 +190,7 @@ class InterpCodeGen
     void    EmitJTrue(GenTree* node);
     void    EmitSwitch(GenTree* node);
     void    EmitReturn(GenTree* node);
+    bool    IsMarshaledPInvoke(CORINFO_METHOD_HANDLE method);
     void    EmitCall(GenTreeCall* call, int32_t dst);
     bool    TryEmitHelper(GenTreeCall* call, int32_t dst);
     void    EmitArg(int32_t dst, CallArg& arg);

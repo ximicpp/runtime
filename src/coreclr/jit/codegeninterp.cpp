@@ -2001,6 +2001,22 @@ bool InterpCodeGen::TryEmitHelper(GenTreeCall* call, int32_t dst)
     return true;
 }
 
+//------------------------------------------------------------------------
+// IsMarshaledPInvoke: Whether a P/Invoke method is called through its IL stub. Otherwise, INTOP_CALL_PINVOKE calls
+// the native function directly.
+//
+bool InterpCodeGen::IsMarshaledPInvoke(CORINFO_METHOD_HANDLE method)
+{
+    Compiler* comp = m_compiler;
+    if (comp->opts.compNoPInvokeInlineCB && ((comp->info.compFlags & CORINFO_FLG_PINVOKE) == 0))
+    {
+        return true; // a profiler wants to see the transitions
+    }
+    CORINFO_SIG_INFO sig;
+    comp->info.compCompHnd->getMethodSig(method, &sig);
+    return comp->info.compCompHnd->pInvokeMarshalingRequired(method, &sig);
+}
+
 void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
 {
     if (call->IsTailCall())
@@ -2123,6 +2139,20 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
     else if (call->IsVirtual())
     {
         Bailout("stub call");
+    }
+    else if (call->IsPInvoke() && !IsMarshaledPInvoke(call->gtCallMethHnd))
+    {
+        // As in the interpreter's compiler, because the call stub of the method remembers the native target
+        CORINFO_CONST_LOOKUP lookup;
+        m_compiler->info.compCompHnd->getAddressOfPInvokeTarget(call->gtCallMethHnd, &lookup);
+        if (lookup.accessType == IAT_PPVALUE)
+        {
+            Bailout("indirect pinvoke target");
+        }
+        // PInvokeCallFlags in interpretershared.h: Indirect, SuppressGCTransition
+        int32_t flags =
+            ((lookup.accessType == IAT_PVALUE) ? (1 << 0) : 0) | (call->IsSuppressGCTransition() ? (1 << 1) : 0);
+        Emit(INTOP_CALL_PINVOKE, dst, m_callArgs, DataItem(call->gtCallMethHnd), DataItem(lookup.addr), flags);
     }
     else
     {
