@@ -2139,7 +2139,9 @@ extern "C" PCODE STDCALL PreStubWorker(TransitionBlock* pTransitionBlock, Method
 #ifdef FEATURE_INTERPRETER
 static InterpThreadContext* GetInterpThreadContext()
 {
-    return GetThread()->GetOrCreateInterpThreadContext();
+    Thread* pThread = GetThread();
+    InterpThreadContext* pThreadContext = pThread->GetInterpThreadContext();
+    return (pThreadContext != NULL) ? pThreadContext : pThread->GetOrCreateInterpThreadContext();
 }
 
 #ifdef DEBUGGING_SUPPORTED
@@ -2152,7 +2154,6 @@ NOINLINE // MSVC does not inline functions with exception handlers, and warns ab
 FORCEINLINE
 #endif
 static void* ExecuteInterpretedMethodBody(
-    Thread* thread,
     TransitionBlock* pTransitionBlock,
     TADDR byteCodeAddr,
     void* retBuff,
@@ -2171,7 +2172,7 @@ static void* ExecuteInterpretedMethodBody(
         {
         }
     }
-    frames(thread, pTransitionBlock);
+    frames(threadContext->pThread, pTransitionBlock);
 
     frames.interpMethodContextFrame.startIp = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
     frames.interpMethodContextFrame.pStack = sp;
@@ -2201,7 +2202,7 @@ static void* ExecuteInterpretedMethodBody(
     #error Unsupported architecture
 #endif
 
-    frames.interpreterFrame.Pop(thread);
+    frames.interpreterFrame.Pop(threadContext->pThread);
 
     return frames.interpMethodContextFrame.pRetVal;
 }
@@ -2258,7 +2259,7 @@ NOINLINE static void* ExecuteInterpretedMethodFromUnmanaged(
         }
 #endif // DEBUGGING_SUPPORTED
 
-        retVal = ExecuteInterpretedMethodBody(thread, pTransitionBlock, (TADDR)pInterpreterCode, retBuff, threadContext, sp);
+        retVal = ExecuteInterpretedMethodBody(pTransitionBlock, (TADDR)pInterpreterCode, retBuff, threadContext, sp);
         GCX_COOP_REGION_END();
     }
 
@@ -2272,18 +2273,14 @@ NOINLINE static void* ExecuteInterpretedMethodFromUnmanaged(
     return retVal;
 }
 
-extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff)
+extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff, InterpThreadContext* threadContext)
 {
     // Argument registers are in the TransitionBlock
     // The stack arguments are right after the pTransitionBlock
-
-    // Compiled code calls small interpreted methods in loops, so look up the thread only once here
-    Thread* thread = GetThread();
-    InterpThreadContext *threadContext = thread->GetInterpThreadContext();
-    if (threadContext == nullptr)
-    {
-        threadContext = thread->GetOrCreateInterpThreadContext();
-    }
+#if defined(TARGET_RISCV64) || defined(TARGET_LOONGARCH64) || defined(TARGET_ARM)
+    threadContext = GetInterpThreadContext(); // InterpreterStub doesn't pass it
+#endif
+    _ASSERTE(threadContext == GetInterpThreadContext());
     int8_t *sp = threadContext->pStackPointer;
 
     InterpByteCodeStart* pInterpreterCode = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
@@ -2293,7 +2290,7 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
             pTransitionBlock, pInterpreterCode, retBuff, threadContext, sp);
     }
 
-    return ExecuteInterpretedMethodBody(thread, pTransitionBlock, byteCodeAddr, retBuff, threadContext, sp);
+    return ExecuteInterpretedMethodBody(pTransitionBlock, byteCodeAddr, retBuff, threadContext, sp);
 }
 
 void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSize, void* retBuff, PCODE callerIp)
@@ -2304,11 +2301,12 @@ void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSi
     // error, so assert here at the actual point of misuse.
     _ASSERTE(targetIp != (TADDR)NULL);
 
+    InterpThreadContext *threadContext = GetInterpThreadContext();
+
     // Copy arguments to the stack
     if (argSize > 0)
     {
         _ASSERTE(args != NULL);
-        InterpThreadContext *threadContext = GetInterpThreadContext();
         int8_t* sp = threadContext->pStackPointer;
         memcpy(sp, args, argSize);
     }
@@ -2322,7 +2320,7 @@ void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSi
     // be incorrect.
     block.m_StackPointer = 0;
 #endif
-    (void)ExecuteInterpretedMethod(&block, (TADDR)targetIp, retBuff);
+    (void)ExecuteInterpretedMethod(&block, (TADDR)targetIp, retBuff, threadContext);
 }
 
 #ifdef FEATURE_PORTABLE_ENTRYPOINTS
@@ -2426,16 +2424,17 @@ void ExecuteInterpretedMethodWithArgs_PortableEntryPoint_Complex(PCODE portableE
 
     _ASSERTE((PCODE)targetIp == (PCODE)PortableEntryPoint::GetInterpreterData(pTargetMethod->GetPortableEntryPoint()));
 
+    InterpThreadContext *threadContext = GetInterpThreadContext();
+
     // Copy arguments to the stack
     if (argsSize > 0)
     {
         _ASSERTE(args != NULL);
-        InterpThreadContext *threadContext = GetInterpThreadContext();
         int8_t* sp = threadContext->pStackPointer;
         memcpy(sp, args, argsSize);
     }
 
-    (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff);
+    (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff, threadContext);
     return;
 }
 
@@ -2453,16 +2452,17 @@ void ExecuteInterpretedMethodWithArgs_PortableEntryPoint(PCODE portableEntrypoin
         targetIp = (PCODE)PortableEntryPoint::GetInterpreterData(portableEntrypoint);
         int8_t* args = (int8_t*)(block + 1);
 
+        InterpThreadContext *threadContext = GetInterpThreadContext();
+
         // Copy arguments to the stack
         if (argsSize > 0)
         {
             _ASSERTE(args != NULL);
-            InterpThreadContext *threadContext = GetInterpThreadContext();
             int8_t* sp = threadContext->pStackPointer;
             memcpy(sp, args, argsSize);
         }
 
-        (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff);
+        (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff, threadContext);
         return;
     }
 }
