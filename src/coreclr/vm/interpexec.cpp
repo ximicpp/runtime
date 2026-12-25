@@ -5027,6 +5027,10 @@ RESUME_AFTER_CATCH:
         pInterpreterFrame->SetIsFaulting(false);
         pInterpreterFrame->SetIsPreparingCall(false);
 
+        // A tail call that threw before it was dispatched (e.g. on a null 'this') leaves the flag set, and the
+        // handlers that jump to the shared call path rely on it being clear.
+        frameNeedsTailcallUpdate = false;
+
         // If the thread is being aborted, the abort has to be raised again now that the catch handler is done, like
         // EECodeManager::ResumeAfterCatch does for compiled code.
 
