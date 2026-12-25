@@ -87,12 +87,15 @@ void *FrameDataAllocator::Alloc(InterpMethodContextFrame *pFrame, size_t size)
 
     if (pFirst == nullptr)
     {
-        pFirst = new (nothrow) FrameDataFragment(size);
-        if (pFirst == nullptr || pFirst->pFrameStart == nullptr)
+        // Publish the fragment only once its memory is allocated. The allocator has to stay usable after
+        // a failure, which the caller turns into an OutOfMemoryException.
+        FrameDataFragment *pNewFrag = new (nothrow) FrameDataFragment(size);
+        if (pNewFrag == nullptr || pNewFrag->pFrameStart == nullptr)
         {
+            delete pNewFrag;
             return nullptr;
         }
-        pCurrent = pFirst;
+        pFirst = pCurrent = pNewFrag;
     }
 
     if (!infosLen || pInfos[infosLen - 1].pFrame != pFrame)
@@ -121,6 +124,7 @@ void *FrameDataAllocator::Alloc(InterpMethodContextFrame *pFrame, size_t size)
             FrameDataFragment *pNewFrag = new (nothrow) FrameDataFragment(size);
             if (pNewFrag == nullptr || pNewFrag->pFrameStart == nullptr)
             {
+                delete pNewFrag;
                 return nullptr;
             }
 
