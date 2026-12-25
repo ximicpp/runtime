@@ -7,7 +7,7 @@
 #include <interpretershared.h>
 #include "interpframeallocator.h"
 
-// Every thread that runs interpreted code reserves a stack of this size and commits it in steps.
+// Every thread that runs interpreted code reserves a stack of this size.
 // Optimized bytecode has larger frames than unoptimized bytecode, because inlined methods bring their locals along,
 // so recursion needs more than 1 MB to get as deep as before.
 #ifdef HOST_64BIT
@@ -15,9 +15,15 @@
 #else
 #define INTERP_STACK_SIZE (1024 * 1024)
 #endif
+#ifdef HOST_WINDOWS
+// Committed memory counts towards the commit limit of the system even if it's never touched, so commit it in steps
 #define INTERP_STACK_COMMIT_SIZE (1024 * 1024)
+#else
+#define INTERP_STACK_COMMIT_SIZE INTERP_STACK_SIZE
+#endif
 // The arguments of a call are written before the frame of the target is compared with pStackEnd.
-// This much committed memory follows pStackEnd for them.
+// This much committed memory follows pStackEnd for them. A compiled caller that passes a larger struct by value
+// can still write past the committed memory.
 #define INTERP_STACK_SLACK_SIZE (64 * 1024)
 #define INTERP_STACK_FRAGMENT_SIZE 4096
 
