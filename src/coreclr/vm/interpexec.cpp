@@ -797,7 +797,7 @@ typedef void (*HELPER_FTN_V_PP)(void*, void*);
 
 #endif // FEATURE_PORTABLE_ENTRYPOINTS
 
-InterpThreadContext::InterpThreadContext()
+InterpThreadContext::InterpThreadContext(Thread *pThread)
 {
     int8_t *pStack = (int8_t*)ClrVirtualAlloc(NULL, INTERP_STACK_SIZE, MEM_RESERVE, PAGE_NOACCESS);
     if (pStack == NULL)
@@ -812,6 +812,11 @@ InterpThreadContext::InterpThreadContext()
     pStackStart = pStackPointer = pStack;
     pStackEnd = pStack + INTERP_STACK_COMMIT_SIZE - INTERP_STACK_SLACK_SIZE;
     pStackMaxEnd = pStack + INTERP_STACK_SIZE - INTERP_STACK_SLACK_SIZE;
+
+    // Enough for the runtime's own calls and for printing the stack trace of a stack overflow, but less than what
+    // RuntimeHelpers.EnsureSufficientExecutionStack guarantees
+    nativeStackLimit = dac_cast<TADDR>(pThread->GetCachedStackLimit());
+    nativeStackReserve = min((size_t)(64 * 1024), (size_t)(dac_cast<TADDR>(pThread->GetCachedStackBase()) - nativeStackLimit) / 4);
 #ifdef DEBUGGING_SUPPORTED
     m_bypassAddress = NULL;
     m_bypassOpcode = 0;
@@ -3714,6 +3719,11 @@ SWITCH_OPCODE:
                                 if (!pChildFrame)
                                 {
                                     pChildFrame = (InterpMethodContextFrame*)alloca(sizeof(InterpMethodContextFrame));
+                                    if (pThreadContext->IsNativeStackExhausted(pChildFrame))
+                                    {
+                                        HandleInterpreterStackOverflow(pInterpreterFrame);
+                                        UNREACHABLE();
+                                    }
                                     // We make sure that a new frame can't be seen with invalid ip/next when a stack
                                     // overflow is triggered at a location outside of our control.
                                     pChildFrame->ip = NULL;
@@ -3833,6 +3843,11 @@ CALL_INTERP_METHOD:
                             if (!pChildFrame)
                             {
                                 pChildFrame = (InterpMethodContextFrame*)alloca(sizeof(InterpMethodContextFrame));
+                                if (pThreadContext->IsNativeStackExhausted(pChildFrame))
+                                {
+                                    HandleInterpreterStackOverflow(pInterpreterFrame);
+                                    UNREACHABLE();
+                                }
                                 // We make sure that a new frame can't be seen with invalid ip/next when a stack
                                 // overflow is triggered at a location outside of our control.
                                 pChildFrame->ip = NULL;
@@ -4683,6 +4698,11 @@ do                                                                      \
                         if (!pChildFrame)
                         {
                             pChildFrame = (InterpMethodContextFrame*)alloca(sizeof(InterpMethodContextFrame));
+                            if (pThreadContext->IsNativeStackExhausted(pChildFrame))
+                            {
+                                HandleInterpreterStackOverflow(pInterpreterFrame);
+                                UNREACHABLE();
+                            }
                             // We make sure that a new frame can't be seen with invalid ip/next when a stack
                             // overflow is triggered at a location outside of our control.
                             pChildFrame->ip = NULL;
