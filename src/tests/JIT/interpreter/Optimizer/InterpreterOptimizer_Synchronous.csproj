@@ -24,7 +24,7 @@
     <Compile Include="InterpreterOptimizer.cs" />
     <ProjectReference Include="InterpreterOptimizerLib.csproj" />
     <ProjectReference Include="InterpreterOptimizerExcludedLib.csproj" />
-    <NativeProjectReference Include="../CMakeLists.txt" />
+    <CMakeProjectReference Include="../CMakeLists.txt" />
     <ProjectReference Include="$(TestLibraryProjectPath)" />
   </ItemGroup>
 </Project>
