@@ -246,6 +246,11 @@
     "verify": ["--scale", "0.7"],
     "after": "RESULT: all"
   },
+  "tiering-fixes": {
+    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
+    "release": "clr",
+    "after": "RESULT: all"
+  },
   "lookahead-why": {
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
     "release": "clr",
