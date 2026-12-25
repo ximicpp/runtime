@@ -1,4 +1,7 @@
 [
-  {"task": "interp-jit", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-jit-checked", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-main-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-main-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-main-checked", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-main-release", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-main-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]

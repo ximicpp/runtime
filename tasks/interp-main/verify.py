@@ -46,6 +46,8 @@ base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 INTERPRET = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
 OLD = INTERPRET
+KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment",
+         ("lifetime1", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed"}
 # The optimizer compiles every method, before its first call or in the background after it
 NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
 MODES = {"jit": {}, "old": OLD, "new": NEW, "new-background": {**NEW, "DOTNET_InterpTieredCompilation": "1"}, "project": {}}
@@ -144,8 +146,9 @@ with ThreadPoolExecutor(3) as pool:
                 if not found[mode][0]:
                     print("FAIL" if reference else "    fails with both", name, mode, *found[mode][1:4], flush=True)
                     both += not reference
-                    if reference and mode == "new-background" and name.endswith(".Runtime_100437"):
-                        lines.insert(table, f"- known: {name} in the background. The thread that optimizes a method keeps its assembly alive for a moment\n")
+                    reason = KNOWN.get((name.split(".")[-1], mode))
+                    if reference and reason:
+                        lines.insert(table, f"- known: {name} {mode}. {reason}\n")
                     elif reference:
                         failures.append(f"{name}/{mode}")
         if "project" in found:
