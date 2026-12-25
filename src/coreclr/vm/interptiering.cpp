@@ -122,6 +122,9 @@ bool InterpreterTieringManager::OnMethodHot(InterpMethod* pMethod)
     }
     CONTRACTL_END;
 
+    // The method can get hot between a native call and Marshal.GetLastSystemError
+    PreserveLastErrorHolder preserveLastError;
+
     pMethod->tierCounter = INT32_MAX;
     if (InterlockedExchange((LONG*)&pMethod->isTierCountReported, 1) != 0)
     {
