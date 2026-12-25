@@ -41,10 +41,10 @@ index 7c7a2cc8447..aa6b0e5bcad 100644
      {
 diff --git a/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
 new file mode 100644
-index 00000000000..ab810599b62
+index 00000000000..00e4cbfd6e0
 --- /dev/null
 +++ b/src/tests/baseservices/TieredCompilation/McjInMemoryAssembly.cs
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,204 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -152,7 +152,7 @@ index 00000000000..ab810599b62
 +
 +        if (play)
 +        {
-+            WaitForPlayback();
++            WaitForPlayback(() => !resolve || Volatile.Read(ref resolved) != null);
 +        }
 +
 +        if (resolve)
@@ -235,19 +235,16 @@ index 00000000000..ab810599b62
 +        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
 +    }
 +
-+    // Waits until the other threads have not compiled anything for a while
-+    private static void WaitForPlayback()
++    // Waits until the other threads have not compiled anything for two seconds, and until the player has loaded the library if it has to
++    private static void WaitForPlayback(Func<bool> isReady)
 +    {
 +        long last = -1;
-+        for (int i = 0; i < 60; i++)
++        int unchanged = 0;
++        for (int i = 0; i < 120 && unchanged < 4; i++)
 +        {
 +            Thread.Sleep(500);
 +            long current = JitInfo.GetCompiledMethodCount() - JitInfo.GetCompiledMethodCount(currentThread: true);
-+            if (current != 0 && current == last)
-+            {
-+                return;
-+            }
-+
++            unchanged = current != 0 && current == last && isReady() ? unchanged + 1 : 0;
 +            last = current;
 +        }
 +    }
