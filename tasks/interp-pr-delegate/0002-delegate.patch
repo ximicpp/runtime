@@ -1,0 +1,164 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index e24ae93359a..fc53b622be3 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -429,7 +429,20 @@ MethodDesc* GetTargetPInvokeMethodDesc(PCODE target)
+     return pResult;
+ }
+ 
+-static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE target)
++// The object that keeps a dynamic method or a method of a collectible assembly alive, or NULL if the method is never freed.
++// A caller has to protect it while it prepares the call: the delegate that is called may be gone already, and the method is
++// not on the stack yet.
++static OBJECTREF GetKeepAliveObject(MethodDesc *pMD)
++{
++    WRAPPER_NO_CONTRACT;
++    if (pMD->IsLCGMethod())
++    {
++        return pMD->AsDynamicMethodDesc()->GetLCGMethodResolver()->GetManagedResolver();
++    }
++    return (OBJECTREF)pMD->GetLoaderAllocator()->GetExposedObject();
++}
++
++static CallStubHeader *CreateCallStubForMethod(MethodDesc *pMD, PCODE target)
+ {
+     CONTRACTL
+     {
+@@ -446,6 +459,31 @@ static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE
+     return pResult;
+ }
+ 
++static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE target)
++{
++    CONTRACTL
++    {
++        THROWS;
++        MODE_ANY;
++        PRECONDITION(CheckPointer(pMD));
++    }
++    CONTRACTL_END
++
++    if (!GetThread()->PreemptiveGCDisabled())
++    {
++        // A P/Invoke method. Its caller keeps it alive.
++        _ASSERTE(!pMD->IsLCGMethod());
++        return CreateCallStubForMethod(pMD, target);
++    }
++
++    CallStubHeader *pResult;
++    OBJECTREF keepAlive = GetKeepAliveObject(pMD);
++    GCPROTECT_BEGIN(keepAlive);
++    pResult = CreateCallStubForMethod(pMD, target);
++    GCPROTECT_END();
++    return pResult;
++}
++
+ void InvokeManagedMethod(MethodDesc *pMD, int8_t *pArgs, int8_t *pRet, PCODE target, Object** pContinuationRet)
+ {
+     CONTRACTL
+@@ -1520,6 +1558,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+     }
+ #endif // FEATURE_PORTABLE_ENTRYPOINTS
+ 
++    OBJECTREF keepAlive = GetKeepAliveObject(targetMethod);
++    GCPROTECT_BEGIN(keepAlive);
+     {
+         GCX_PREEMP_REGION_BEGIN();
+         if (targetMethod->ShouldCallPrestub())
+@@ -1531,6 +1571,7 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+         }
+         GCX_PREEMP_REGION_END();
+     }
++    GCPROTECT_END();
+     InterpByteCodeStart* targetIp = targetMethod->GetInterpreterCode();
+ 
+     if (targetIp == NULL)
+diff --git a/src/tests/Regressions/coreclr/DynamicMethodReuse/DynamicMethodReuse.cs b/src/tests/Regressions/coreclr/DynamicMethodReuse/DynamicMethodReuse.cs
+index b5187adc73c..e9139085c02 100644
+--- a/src/tests/Regressions/coreclr/DynamicMethodReuse/DynamicMethodReuse.cs
++++ b/src/tests/Regressions/coreclr/DynamicMethodReuse/DynamicMethodReuse.cs
+@@ -2,8 +2,10 @@
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+ using System;
++using System.Reflection;
+ using System.Reflection.Emit;
+ using System.Runtime.CompilerServices;
++using System.Threading;
+ using Xunit;
+ 
+ // The runtime reuses the internal data of a collected dynamic method for the next one, which can have another signature.
+@@ -28,6 +30,34 @@ public static void DifferentSignatures()
+         }
+     }
+ 
++    // Nothing uses the delegate after the call has started, but the method must stay alive while it is compiled.
++    [ConditionalFact(typeof(TestLibrary.PlatformDetection), nameof(TestLibrary.PlatformDetection.IsMultithreadingSupported))]
++    public static void CollectionDuringFirstCall() => CallDuringCollections(CallInt, 2000);
++
++    // The same for a method of a collectible assembly.
++    [ConditionalFact(typeof(TestLibrary.PlatformDetection), nameof(TestLibrary.PlatformDetection.IsMultithreadingSupported))]
++    public static void UnloadDuringFirstCall() => CallDuringCollections(CallCollectible, 500);
++
++    private static void CallDuringCollections(IntFunction call, int count)
++    {
++        bool stop = false;
++        var thread = new Thread(() =>
++        {
++            while (!Volatile.Read(ref stop))
++            {
++                Collect();
++            }
++        });
++        thread.IsBackground = true;
++        thread.Start();
++        for (int i = 0; i < count; i++)
++        {
++            Assert.Equal(i + 7, call(i));
++        }
++        Volatile.Write(ref stop, true);
++        thread.Join();
++    }
++
+     private static void Collect()
+     {
+         for (int i = 0; i < 2; i++)
+@@ -40,15 +70,35 @@ private static void Collect()
+     // The delegates have a target, so that they call the dynamic method without a shuffle thunk.
+ 
+     [MethodImpl(MethodImplOptions.NoInlining)]
+-    private static int CallInt(int a)
++    private static int CallInt(int a) => CreateAdd()(a);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static IntFunction CreateAdd()
+     {
+         var method = new DynamicMethod("Add", typeof(int), new[] { typeof(object), typeof(int) }, typeof(DynamicMethodReuse).Module);
+-        ILGenerator il = method.GetILGenerator();
++        EmitAdd(method.GetILGenerator());
++        return (IntFunction)method.CreateDelegate(typeof(IntFunction), "target");
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int CallCollectible(int a) => CreateCollectibleAdd()(a);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static IntFunction CreateCollectibleAdd()
++    {
++        AssemblyBuilder assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Collectible"), AssemblyBuilderAccess.RunAndCollect);
++        TypeBuilder type = assembly.DefineDynamicModule("Collectible").DefineType("Adder", TypeAttributes.Public);
++        MethodBuilder method = type.DefineMethod("Add", MethodAttributes.Public | MethodAttributes.Static, typeof(int), new[] { typeof(object), typeof(int) });
++        EmitAdd(method.GetILGenerator());
++        return type.CreateType().GetMethod("Add").CreateDelegate<IntFunction>("target");
++    }
++
++    private static void EmitAdd(ILGenerator il)
++    {
+         il.Emit(OpCodes.Ldarg_1);
+         il.Emit(OpCodes.Ldc_I4_7);
+         il.Emit(OpCodes.Add);
+         il.Emit(OpCodes.Ret);
+-        return ((IntFunction)method.CreateDelegate(typeof(IntFunction), "target"))(a);
+     }
+ 
+     [MethodImpl(MethodImplOptions.NoInlining)]

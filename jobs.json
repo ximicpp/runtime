@@ -1,4 +1,3 @@
 [
-  {"task": "interp-main-first", "arch": "x64", "os": "windows-2022"},
-  {"task": "lookahead-why", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-pr-delegate", "arch": "x64", "os": "windows-2022"}
 ]

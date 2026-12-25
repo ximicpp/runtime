@@ -118,7 +118,11 @@ if step == "source":
     run("git", "fetch", "-q", "--depth", "1", settings.get("source", "https://github.com/dotnet/runtime.git"), base)
     run("git", "checkout", "-q", "FETCH_HEAD")
     patches = sorted(directory.glob("*.patch"))
-    if patches:
+    # "first" is the number of patches that both builds contain
+    first = settings.get("first", 0)
+    for patches in (patches[:first], patches[first:]) if patches else ():
+        if not patches:
+            continue
         run("git", "apply", "--index", *patches)
         run("git", "-c", "user.name=check", "-c", "user.email=check@localhost", "commit", "-q", "-m", "patched")
     run("git", "show", "--stat", "--format=")
@@ -129,7 +133,7 @@ elif step == "build-after" and "release" in settings:
     single_build()
 elif step == "build-before":
     # The new tests stay, only the runtime goes back
-    run("git", "checkout", base, "--", "src/coreclr")
+    run("git", "checkout", "HEAD~1" if settings.get("first") else base, "--", "src/coreclr")
     build("clr+libs")
     build_tests()
     copy_runtime()

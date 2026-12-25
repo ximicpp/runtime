@@ -65,6 +65,14 @@
     "before": "RESULT: all 8 checks as expected",
     "after": "RESULT: all 8 checks pass"
   },
+  "interp-pr-delegate": {
+    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
+    "first": 1,
+    "tests": [{"dirs": ["Regressions/coreclr/DynamicMethodReuse", "Interop/PInvoke", "Interop/SuppressGCTransition", "Interop/UnmanagedCallersOnly", "Interop/UnmanagedCallersOnlyBasic", "Interop/DllImportAttribute"],
+               "tree": true, "standalone": true}],
+    "before": "RESULT: all",
+    "after": "RESULT: all"
+  },
   "interp-pr-release": {
     "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
     "release": "clr.runtime",
