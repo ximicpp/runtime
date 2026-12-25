@@ -9502,6 +9502,16 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
             inlineResult->NoteFatal(InlineObservation::CALLEE_HAS_EH);
             return;
         }
+
+#ifdef TARGET_INTERP
+        // The caller would not get optimized bytecode. The runtime does not remember this observation, so that the JIT
+        // can still inline the callee.
+        if (eeHasExceptionFilter(fncHandle, inlineCandidateInfo->methInfo.EHcount))
+        {
+            inlineResult->NoteFatal(InlineObservation::CALLEE_IS_NOINLINE);
+            return;
+        }
+#endif // TARGET_INTERP
     }
 
     // The old value should be null OR this call should be a guarded devirtualization candidate.

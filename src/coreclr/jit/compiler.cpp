@@ -6734,6 +6734,13 @@ int Compiler::compCompileHelper(CORINFO_MODULE_HANDLE classPtr,
         return CORJIT_SKIPPED;
     }
 
+#ifdef TARGET_INTERP
+    if (!compIsForInlining() && eeHasExceptionFilter(info.compMethodHnd, methodInfo->EHcount))
+    {
+        return CORJIT_SKIPPED;
+    }
+#endif // TARGET_INTERP
+
 #ifdef DEBUG
 
     if (verbose)

@@ -1903,6 +1903,89 @@ public unsafe class InterpreterOptimizer
     }
 
     // ------------------------------------------------------------------------------------------------------------
+    // Methods with an exception filter keep the bytecode of the interpreter's compiler, and are not inlined
+
+    [MethodImpl(NoInlining)]
+    private static void ThrowNumber(int number) => throw new InvalidOperationException(number.ToString());
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int StoreInFinally(int value)
+    {
+        try
+        {
+            s_calls += value;
+        }
+        finally
+        {
+            s_calls += value * 10;
+        }
+        return value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CallStoreInFinally(int value) => StoreInFinally(value) + 1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CatchWithFilter(int number)
+    {
+        try
+        {
+            ThrowNumber(number);
+        }
+        catch (InvalidOperationException) when (number > 0)
+        {
+            return number;
+        }
+        return -1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CallCatchWithFilter(int number) => CatchWithFilter(number) + 1;
+
+    [MethodImpl(NoInlining)]
+    private static int FilterInlinesCalls(int number)
+    {
+        int result = number * 3;
+        try
+        {
+            ThrowNumber(number);
+        }
+        catch (InvalidOperationException) when (CallCatchWithFilter(number) == 0)
+        {
+            return -1;
+        }
+        catch (InvalidOperationException) when (CallCatchWithFilter(number) + CallStoreInFinally(number) == number * 2 + 2)
+        {
+            result += CallStoreInFinally(number + 1);
+        }
+        return result;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static int CallsMethodWithFilter(int count)
+    {
+        int result = 0;
+        for (int i = 1; i <= count; i++)
+        {
+            result += CallCatchWithFilter(i);
+        }
+        return result;
+    }
+
+    [Fact]
+    public static void ExceptionFilters()
+    {
+        for (int i = 1; i <= WarmUp; i++)
+        {
+            s_calls = 0;
+            Assert.Equal(i * 4 + 2, FilterInlinesCalls(i));
+            Assert.Equal((i * 2 + 1) * 11, s_calls);
+        }
+        Assert.Equal(9, CallsMethodWithFilter(3));
+        Assert.Equal(20300, CallsMethodWithFilter(WarmUp));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
     // Calls with the prefix tail., which the C# compiler doesn't emit
 
     [Fact]
