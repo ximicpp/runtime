@@ -1,5 +1,5 @@
 [
   {"task": "sequential-base-class", "arch": "x64", "os": "windows-2022"},
-  {"task": "sequential-base-class", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "sequential-base-class", "arch": "arm64", "os": "ubuntu-24.04-arm" },
   {"task": "sequential-base-class", "arch": "x86", "os": "windows-2022"}
 ]

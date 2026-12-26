@@ -1,6 +1,6 @@
 """Checks where crossgen2 places the fields of classes that derive from classes with sequential layout.
 1. readytorun/fieldlayout with its generated script, which compiles the test with the crossgen2 of Core_Root.
-2. chains.py makes 1,000 random class hierarchies per seed. Precompiled code writes the fields, reflection reads them.
+2. chains.py makes 1,000 random class hierarchies per seed. Precompiled code writes the fields, code that is compiled at run time reads them.
 3. The unit tests of the type system of crossgen2 (only with the fix, they contain the expected sizes for all architectures).
 Without the fix 1 and 2 must fail, with the fix everything must pass."""
 import argparse, glob, os, pathlib, re, shutil, subprocess, sys, tempfile

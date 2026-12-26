@@ -1,4 +1,4 @@
-"""gen.py SEED N OUT: random class chains with layout attributes; Set methods are precompiled, the check reads by reflection"""
+"""gen.py SEED N OUT: random class chains with layout attributes; Set methods are precompiled, the check reads with code that is compiled at run time"""
 import random,sys,os
 NE=os.environ.get('NE')   # no explicit layout under another class with layout
 s,n,o=int(sys.argv[1]),int(sys.argv[2]),sys.argv[3]; r=random.Random(s)
@@ -36,7 +36,9 @@ for i in range(n):
     vals=[]
     for q,t in sets: vals.append((C.get(t) or '('+t+')(%d+%d)')%(r.randint(1,60),r.randint(1,60)))
     print_('static class T%d { [MethodImpl(MethodImplOptions.NoInlining)] public static void Set(%s o) { %s }\n [MethodImpl(MethodImplOptions.NoInlining)] public static object[] Exp() => new object[] { %s };\n [MethodImpl(MethodImplOptions.NoInlining)] public static void Run() { var o = new %s(); Set(o); X.Check(%d, o, Exp()); } }\n'%(i,base,' '.join('o.f%d = %s;'%(q,v) for (q,t),v in zip(sets,vals)),', '.join(vals),base,i)); L.append(i)
-print_('''static class X { static int bad; public static void Check(int i, object o, object[] e) { string w = ""; for (int k = 0; k < e.Length; k++) { var f = o.GetType().GetField("f" + k, BindingFlags.Public | BindingFlags.Instance); if (!Equals(f.GetValue(o), e[k])) w += " f" + k + ":" + f.FieldType.Name; } if (w != "") { bad++; if (Environment.GetEnvironmentVariable("ALL") != null || bad <= 15) Console.WriteLine("WRONG " + i + w); } }
+print_('''static class X { static int bad; public static void Check(int i, object o, object[] e) { string w = ""; for (int k = 0; k < e.Length; k++) { var f = o.GetType().GetField("f" + k, BindingFlags.Public | BindingFlags.Instance); if (!Equals(Read(f, o), e[k])) w += " f" + k + ":" + f.FieldType.Name; } if (w != "") { bad++; if (Environment.GetEnvironmentVariable("ALL") != null || bad <= 15) Console.WriteLine("WRONG " + i + w); } }
+// Compiled at run time, so it uses the offsets of the runtime. FieldInfo.GetValue crashes on Arm64 for fields that are not aligned (Pack) and cross 16 bytes
+static object Read(FieldInfo f, object o) { var m = new System.Reflection.Emit.DynamicMethod("Read", typeof(object), new[] { typeof(object) }, typeof(X), true); var g = m.GetILGenerator(); g.Emit(System.Reflection.Emit.OpCodes.Ldarg_0); g.Emit(System.Reflection.Emit.OpCodes.Ldfld, f); if (f.FieldType.IsValueType) g.Emit(System.Reflection.Emit.OpCodes.Box, f.FieldType); g.Emit(System.Reflection.Emit.OpCodes.Ret); return m.Invoke(null, new[] { o }); }
 static int Main() { int load = 0;\n''')
 for i in L: print_(' try { T%d.Run(); } catch (TypeLoadException e) { load++; if (Environment.GetEnvironmentVariable("ALL") != null) Console.WriteLine("LOAD %d"); }\n'%(i,i))
 print_(' Console.WriteLine(bad + " of %d wrong, " + load + " not loadable"); return bad == 0 ? 100 : 101; } }\n'%n)
