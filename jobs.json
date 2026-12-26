@@ -1,6 +1,3 @@
 [
-  {"task": "pr-gate", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "pr-gate", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "pr-gate", "arch": "x64", "os": "windows-2022"},
-  {"task": "pr-gate", "arch": "arm64", "os": "windows-11-arm"}
+  {"task": "interp-loop-official", "arch": "x64", "os": "windows-2022"}
 ]

@@ -22,7 +22,7 @@ C=dict(opt=OPT,tier=T,tiergc={**T,**S},i1=I1,i3=I3,i1gc={**I1,**S},i3gc={**I3,**
 progs=[(f,'1') for f in pick(files('ilfz/*.dll'),8)]+[(f,) for f in pick(files('fz/*.dll'),6)]+[(f,'11','3') for f in pick(files('fz44/*.dll'),6)+pick(files('fz45/*.dll'),6)]
 own=[(X+'/own/bin/Run.dll',f+'.dll') for f in 'CollectAfterCatch CollectInFilter ThrowNullFromCompiledCode Runtime_137662 Runtime_137664 Runtime_137666 InlineIntoFilter CollectibleAssemblies SteadyNewMethods'.split()]+[(X+f'/own/bin/{f}.dll',) for f in 'Interpreter BasicTestWithMcj McjCollectibleAssembly McjInMemoryAssembly McjLoadContexts'.split()]
 eh=[(W+'/eh/Eh.dll','3'),(W+'/eh/Tl.dll',),(W+'/eh/Lk.dll',),(W+'/eh/Sib.dll',)]; cs=[(f,) for f in files('cases/?.dll')+files('cases/E?.dll')]; u=[(W+'/cases/u/U.dll',)+tuple(x.split()) for x in ('cyc','alc 40 200','alcmt 8','sync','async')]
-def nm(p): return os.path.basename(p[0])[:-4]+'-'.join(['']+[x for x in p[1:]][:2])
+def nm(p): return ('45_' if '/fz45/' in p[0].replace(os.sep,'/') else '')+os.path.basename(p[0])[:-4]+'-'.join(['']+[x for x in p[1:]][:2])
 for c in ('opt tier i1 i3' if Q else 'opt tier tiergc i1 i3 i1gc i3gc mcj').split():
     for p in progs+own+eh+(pick(cs,8))+u: add('rand',nm(p),p,C[c],c)
 # GC at every allocation or instruction
