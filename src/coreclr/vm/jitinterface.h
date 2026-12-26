@@ -1005,6 +1005,8 @@ public:
         return E_NOTIMPL;
     }
 
+    uint32_t getMethodAttribs(CORINFO_METHOD_HANDLE ftn) override final;
+
     virtual void getCallInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_RESOLVED_TOKEN* pConstrainedResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* pResult) override final;
 
     virtual unsigned getClassSize(CORINFO_CLASS_HANDLE clsHnd) override final;
@@ -1020,6 +1022,8 @@ public:
     }
 
 private:
+    uint32_t GetCompiledAttrib(CORINFO_METHOD_HANDLE ftn);
+
     InterpreterLookahead::CalleeList* m_pCallees = NULL;
 #endif // !DACCESS_COMPILE
 };

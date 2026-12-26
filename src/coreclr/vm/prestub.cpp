@@ -469,51 +469,88 @@ PCODE MethodDesc::GetPrecompiledCode(PrepareCodeConfig* pConfig, bool shouldTier
     return pCode;
 }
 
+#ifdef FEATURE_READYTORUN
+// Calls visit for the images that can contain code for a method, until it returns true
+template <typename Visit>
+static bool VisitR2RInfosForMethod(MethodDesc* pMD, Visit visit)
+{
+    STANDARD_VM_CONTRACT;
+
+    ReadyToRunInfo* pAlreadyExaminedInfos[2] = {NULL, NULL};
+    Module * pModule = pMD->GetModule();
+    if (pModule->IsReadyToRun())
+    {
+        pAlreadyExaminedInfos[0] = pModule->GetReadyToRunInfo();
+        if (visit(pAlreadyExaminedInfos[0]))
+            return true;
+    }
+
+    //  Generics may be located in several places
+    if (pMD->HasClassOrMethodInstantiation())
+    {
+        // Generics have an alternative location that is looked up which is based on the first generic
+        // argument that the crossgen2 compiler will consider as requiring the cross module compilation logic to kick in.
+        pAlreadyExaminedInfos[1] = ReadyToRunInfo::ComputeAlternateGenericLocationForR2RCode(pMD);
+
+        if (pAlreadyExaminedInfos[1] != NULL &&  pAlreadyExaminedInfos[1] != pAlreadyExaminedInfos[0])
+        {
+            if (visit(pAlreadyExaminedInfos[1]))
+                return true;
+        }
+
+        // R2R also supports a concept of R2R code that has code for "Unrelated" generics embedded within it
+        // A linked list of these are formed as those modules are loaded, and this restricted set of modules
+        // is examined for all generic method lookups
+        ReadyToRunInfo* pUnrelatedInfo = ReadyToRunInfo::GetUnrelatedR2RModules();
+        for (; pUnrelatedInfo != NULL; pUnrelatedInfo = pUnrelatedInfo->GetNextUnrelatedR2RModule())
+        {
+            if (pUnrelatedInfo == pAlreadyExaminedInfos[0]) continue;
+            if (pUnrelatedInfo == pAlreadyExaminedInfos[1]) continue;
+
+            if (visit(pUnrelatedInfo))
+                return true;
+        }
+    }
+
+    return false;
+}
+#endif // FEATURE_READYTORUN
+
 PCODE MethodDesc::GetPrecompiledR2RCode(PrepareCodeConfig* pConfig)
 {
     STANDARD_VM_CONTRACT;
 
     PCODE pCode = (PCODE)NULL;
 #ifdef FEATURE_READYTORUN
-    ReadyToRunInfo* pAlreadyExaminedInfos[2] = {NULL, NULL};
-    Module * pModule = GetModule();
-    if (pModule->IsReadyToRun())
-    {
-        pAlreadyExaminedInfos[0] = pModule->GetReadyToRunInfo();
-        pCode = pAlreadyExaminedInfos[0]->GetEntryPoint(this, pConfig, TRUE /* fFixups */);
-    }
-
-    //  Generics may be located in several places
-    if (pCode == (PCODE)NULL && HasClassOrMethodInstantiation())
-    {
-        // Generics have an alternative location that is looked up which is based on the first generic
-        // argument that the crossgen2 compiler will consider as requiring the cross module compilation logic to kick in.
-        pAlreadyExaminedInfos[1] = ReadyToRunInfo::ComputeAlternateGenericLocationForR2RCode(this);
-
-        if (pAlreadyExaminedInfos[1] != NULL &&  pAlreadyExaminedInfos[1] != pAlreadyExaminedInfos[0])
-        {
-            pCode = pAlreadyExaminedInfos[1]->GetEntryPoint(this, pConfig, TRUE /* fFixups */);
-        }
-
-        if (pCode == (PCODE)NULL)
-        {
-            // R2R also supports a concept of R2R code that has code for "Unrelated" generics embedded within it
-            // A linked list of these are formed as those modules are loaded, and this restricted set of modules
-            // is examined for all generic method lookups
-            ReadyToRunInfo* pUnrelatedInfo = ReadyToRunInfo::GetUnrelatedR2RModules();
-            for (;pUnrelatedInfo != NULL && pCode == (PCODE)NULL; pUnrelatedInfo = pUnrelatedInfo->GetNextUnrelatedR2RModule())
-            {
-                if (pUnrelatedInfo == pAlreadyExaminedInfos[0]) continue;
-                if (pUnrelatedInfo == pAlreadyExaminedInfos[1]) continue;
-
-                pCode = pUnrelatedInfo->GetEntryPoint(this, pConfig, TRUE /* fFixups */);
-            }
-        }
-    }
+    VisitR2RInfosForMethod(this, [this, pConfig, &pCode](ReadyToRunInfo* pInfo) {
+        pCode = pInfo->GetEntryPoint(this, pConfig, TRUE /* fFixups */);
+        return pCode != (PCODE)NULL;
+    });
 #endif
 
     return pCode;
 }
+
+#ifdef FEATURE_INTERPRETER
+// Returns whether interpreted code runs machine code when it calls this method. This is a guess if the method has not
+// been called yet, because precompiled code is not checked before it's needed.
+bool MethodDesc::IsExpectedToRunMachineCode()
+{
+    STANDARD_VM_CONTRACT;
+
+    PTR_InterpByteCodeStart pInterpreterCode;
+    if (IsInterpreterCodeInitialized(pInterpreterCode))
+    {
+        return pInterpreterCode == NULL;
+    }
+
+#ifdef FEATURE_READYTORUN
+    return IsIL() && VisitR2RInfosForMethod(this, [this](ReadyToRunInfo* pInfo) { return pInfo->HasEntryPoint(this); });
+#else
+    return false;
+#endif // FEATURE_READYTORUN
+}
+#endif // FEATURE_INTERPRETER
 
 #ifdef FEATURE_PORTABLE_ENTRYPOINTS
 bool MethodDesc::TryPublishR2RCodeForUnmanagedCallersOnly()
@@ -2039,18 +2076,23 @@ extern "C" PCODE STDCALL PreStubWorker(TransitionBlock* pTransitionBlock, Method
 #ifdef FEATURE_INTERPRETER
 static InterpThreadContext* GetInterpThreadContext()
 {
-    return GetThread()->GetOrCreateInterpThreadContext();
+    Thread* pThread = GetThread();
+    InterpThreadContext* pThreadContext = pThread->GetInterpThreadContext();
+    return (pThreadContext != NULL) ? pThreadContext : pThread->GetOrCreateInterpThreadContext();
 }
 
 #ifdef DEBUGGING_SUPPORTED
 void DebuggerTraceCall(void* returnAddr, void* thunkDataMaybe);
 #endif
 
-extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff)
+extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff, InterpThreadContext* threadContext)
 {
     // Argument registers are in the TransitionBlock
     // The stack arguments are right after the pTransitionBlock
-    InterpThreadContext *threadContext = GetInterpThreadContext();
+#if defined(TARGET_RISCV64) || defined(TARGET_LOONGARCH64) || defined(TARGET_ARM)
+    threadContext = GetInterpThreadContext(); // InterpreterStub doesn't pass it
+#endif
+    _ASSERTE(threadContext == GetInterpThreadContext());
     int8_t *sp = threadContext->pStackPointer;
 
     InterpByteCodeStart* pInterpreterCode = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
@@ -2109,12 +2151,12 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
             InterpMethodContextFrame interpMethodContextFrame = {0};
             InterpreterFrame interpreterFrame;
 
-            Frames(TransitionBlock* pTransitionBlock)
-            : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
+            Frames(Thread* thread, TransitionBlock* pTransitionBlock)
+            : interpreterFrame(thread, pTransitionBlock, &interpMethodContextFrame)
             {
             }
         }
-        frames(pTransitionBlock);
+        frames(threadContext->pThread, pTransitionBlock);
 
         frames.interpMethodContextFrame.startIp = dac_cast<PTR_InterpByteCodeStart>(byteCodeAddr);
         frames.interpMethodContextFrame.pStack = sp;
@@ -2144,7 +2186,7 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
         #error Unsupported architecture
 #endif
 
-        frames.interpreterFrame.Pop();
+        frames.interpreterFrame.Pop(threadContext->pThread);
 
         retVal = frames.interpMethodContextFrame.pRetVal;
     }
@@ -2167,11 +2209,12 @@ void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSi
     // error, so assert here at the actual point of misuse.
     _ASSERTE(targetIp != (TADDR)NULL);
 
+    InterpThreadContext *threadContext = GetInterpThreadContext();
+
     // Copy arguments to the stack
     if (argSize > 0)
     {
         _ASSERTE(args != NULL);
-        InterpThreadContext *threadContext = GetInterpThreadContext();
         int8_t* sp = threadContext->pStackPointer;
         memcpy(sp, args, argSize);
     }
@@ -2185,7 +2228,7 @@ void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSi
     // be incorrect.
     block.m_StackPointer = 0;
 #endif
-    (void)ExecuteInterpretedMethod(&block, (TADDR)targetIp, retBuff);
+    (void)ExecuteInterpretedMethod(&block, (TADDR)targetIp, retBuff, threadContext);
 }
 
 #ifdef FEATURE_PORTABLE_ENTRYPOINTS
@@ -2273,16 +2316,17 @@ void ExecuteInterpretedMethodWithArgs_PortableEntryPoint_Complex(PCODE portableE
 
     _ASSERTE((PCODE)targetIp == (PCODE)PortableEntryPoint::GetInterpreterData(portableEntrypoint));
 
+    InterpThreadContext *threadContext = GetInterpThreadContext();
+
     // Copy arguments to the stack
     if (argsSize > 0)
     {
         _ASSERTE(args != NULL);
-        InterpThreadContext *threadContext = GetInterpThreadContext();
         int8_t* sp = threadContext->pStackPointer;
         memcpy(sp, args, argsSize);
     }
 
-    (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff);
+    (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff, threadContext);
     return;
 }
 
@@ -2300,16 +2344,17 @@ void ExecuteInterpretedMethodWithArgs_PortableEntryPoint(PCODE portableEntrypoin
         targetIp = (PCODE)PortableEntryPoint::GetInterpreterData(portableEntrypoint);
         int8_t* args = (int8_t*)(block + 1);
 
+        InterpThreadContext *threadContext = GetInterpThreadContext();
+
         // Copy arguments to the stack
         if (argsSize > 0)
         {
             _ASSERTE(args != NULL);
-            InterpThreadContext *threadContext = GetInterpThreadContext();
             int8_t* sp = threadContext->pStackPointer;
             memcpy(sp, args, argsSize);
         }
 
-        (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff);
+        (void)ExecuteInterpretedMethod(block, (TADDR)targetIp, retBuff, threadContext);
         return;
     }
 }

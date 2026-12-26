@@ -43,6 +43,7 @@
 
 #include "perfmap.h"
 #include "interptiering.h"
+#include "interpexec.h"
 
 // Default number of jump stubs in a jump stub block
 #define DEFAULT_JUMPSTUBS_PER_BLOCK  32
@@ -3983,6 +3984,8 @@ BOOL InterpreterJitManager::LoadInterpreter()
         // Not every build contains it. No method has been compiled yet, so none has counters.
         InterpreterTieringManager::Disable();
     }
+
+    InterpInitialize();
 
     // Publish the interpreter.
     m_interpreter = newInterpreter;

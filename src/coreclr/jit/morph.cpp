@@ -3203,6 +3203,14 @@ GenTree* Compiler::fgMorphIndexAddr(GenTreeIndexAddr* indexAddr)
         addr = gtNewOperNode(GT_ADD, arrPtrType, arrRef, addr);
     }
 
+#ifdef TARGET_INTERP
+    if ((boundsCheck != nullptr) && addr->TypeIs(TYP_BYREF))
+    {
+        // CSE can take this address by itself, see gtMarkAddrMode. It must not move above the bounds check either.
+        addr->SetHasOrderingSideEffect();
+    }
+#endif // TARGET_INTERP
+
     // TODO-Throughput: bash the INDEX_ADDR to ARR_ADDR here instead of creating a new node.
     addr = new (this, GT_ARR_ADDR) GenTreeArrAddr(addr, elemTyp, elemStructType, elemOffs);
 
@@ -7324,6 +7332,15 @@ GenTree* Compiler::fgMorphSmpOp(GenTree* tree, bool* optAssertionPropDone)
                 else if (op2->TypeIs(TYP_FLOAT))
                 {
                     tree->AsOp()->gtOp2 = op2 = gtNewCastNode(TYP_DOUBLE, op2, false, TYP_DOUBLE);
+                }
+#ifdef TARGET_INTERP
+                const bool useHelper = false; // the interpreter has instructions for it
+#else
+                const bool useHelper = true;
+#endif
+                if (!useHelper)
+                {
+                    break;
                 }
                 goto USE_HELPER_FOR_ARITH;
             }

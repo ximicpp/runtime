@@ -929,6 +929,7 @@ HaveInterpThreadContext
         ldr x9, [x9, #OFFSETOF__InterpMethod__pCallStub]
         cbz x9, NoManagedThreadOrCallStub
         add x10, x9, #OFFSETOF__CallStubHeader__Routines
+        mov x20, x11 ; Keep the InterpThreadContext for ExecuteInterpretedMethod
         ldr x9, [x11, #OFFSETOF__InterpThreadContext__pStackPointer]
         ; x19 contains IR bytecode address
         ; Copy the arguments to the interpreter stack, invoke the InterpExecMethod and load the return value
@@ -947,6 +948,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
         EPILOG_RETURN
@@ -958,6 +960,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr x0, [x0]
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
@@ -970,6 +973,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr d0, [x0]
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
@@ -983,6 +987,7 @@ HaveInterpThreadContext
         mov x1, x19 ; the IR bytecode pointer
         ; Load the return buffer address
         mov x2, x8
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
         EPILOG_RETURN
@@ -995,6 +1000,7 @@ HaveInterpThreadContext
         ; Load the return buffer address from incoming x1 before clobbering x1
         mov x2, x1
         mov x1, x19 ; the IR bytecode pointer
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
         EPILOG_RETURN
@@ -1006,6 +1012,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr x1, [x0, #8]
         ldr x0, [x0]
@@ -1019,6 +1026,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldp d0, d1, [x0]
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
@@ -1031,6 +1039,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldp d0, d1, [x0]
         ldr d2, [x0, #16]
@@ -1044,6 +1053,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldp d0, d1, [x0]
         ldp d2, d3, [x0, #16]
@@ -1057,6 +1067,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr s0, [x0]
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
@@ -1069,6 +1080,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldp s0, s1, [x0]
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
@@ -1081,6 +1093,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldp s0, s1, [x0]
         ldr s2, [x0, #8]
@@ -1094,6 +1107,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldp s0, s1, [x0]
         ldp s2, s3, [x0, #8]
@@ -1107,6 +1121,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr d0, [x0]
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
@@ -1119,6 +1134,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr d0, [x0], #8
         ldr d1, [x0]
@@ -1132,6 +1148,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr d0, [x0], #8
         ldr d1, [x0], #8
@@ -1146,6 +1163,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr d0, [x0], #8
         ldr d1, [x0], #8
@@ -1161,6 +1179,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr q0, [x0]
         EPILOG_RESTORE_REG_PAIR fp, lr, #16!
@@ -1173,6 +1192,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr q0, [x0], #16
         ldr q1, [x0]
@@ -1186,6 +1206,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr q0, [x0], #16
         ldr q1, [x0], #16
@@ -1200,6 +1221,7 @@ HaveInterpThreadContext
         add x0, sp, #__PWTB_TransitionBlock + 16
         mov x1, x19 ; the IR bytecode pointer
         mov x2, xzr
+        mov x3, x20 ; InterpThreadContext*
         bl ExecuteInterpretedMethod
         ldr q0, [x0], #16
         ldr q1, [x0], #16

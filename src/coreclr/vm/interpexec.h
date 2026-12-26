@@ -84,6 +84,12 @@ struct InterpThreadContext
     // stack, and also needed for the GC to be able to scan the stack.
     PTR_INT8 pStackPointer;
 
+    // The thread that this context belongs to
+    PTR_Thread pThread;
+
+    // Where calls of methods that are not async leave the value of the register for a continuation
+    Object* unusedContinuation;
+
     FrameDataAllocator frameDataAllocator;
 
     PTR_INT8 pStackMaxEnd;
@@ -91,6 +97,17 @@ struct InterpThreadContext
     // Interpreted calls also take a little of the native stack, for InterpMethodContextFrame
     TADDR nativeStackLimit;
     size_t nativeStackReserve;
+
+    // Set by a handler that returned to InterpExecMethod for another InterpMethodContextFrame, see interpexechandlers.h
+    struct InterruptedHandler
+    {
+        void* pHandler;
+        const int32_t* ip;
+        InterpMethodContextFrame* pFrame;
+        uint64_t words1;
+        uint64_t words2;
+    };
+    InterruptedHandler interruptedHandler;
 
     // Commits more memory, so that a frame can end at pFrameEnd. Returns false if the stack can't grow that far.
     bool GrowStack(int8_t *pFrameEnd);
@@ -157,6 +174,19 @@ struct ExceptionClauseArgs
     // The exception object passed to the filter or catch clause
     OBJECTREF throwable;
 };
+
+// Has to run before bytecode is published
+void InterpInitialize();
+
+// The value that the slot of an opcode has in published bytecode, see InterpGetOpcode
+int32_t InterpEncodeOpcode(InterpOpcode opcode);
+
+// Encodes the opcodes of bytecode that is about to be published
+void InterpEncodeOpcodes(InterpByteCodeStart* pCode);
+
+// Undoes the combination of instructions in published bytecode, so that every instruction can have a breakpoint. Other
+// threads can run the method meanwhile. Has to be called before the method has a breakpoint, and not on two threads at once.
+void InterpSeparateInstructions(InterpByteCodeStart* pCode);
 
 void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFrame *pFrame, InterpThreadContext *pThreadContext, ExceptionClauseArgs *pExceptionClauseArgs = NULL);
 EXTERN_C FCDECL2(ContinuationObject*, AsyncHelpers_ResumeInterpreterContinuation, ContinuationObject* cont, uint8_t* resultStorage);

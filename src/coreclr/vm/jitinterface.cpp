@@ -62,6 +62,7 @@
 #include "tailcallhelp.h"
 #include "patchpointinfo.h"
 #include "interptiering.h"
+#include "interpexec.h"
 
 #if defined(FEATURE_INTERPRETER) && defined(FEATURE_PORTABLE_ENTRYPOINTS)
 void ExecuteInterpretedMethodWithArgs_PortableEntryPoint(PCODE portableEntrypoint, TransitionBlock* block, size_t argsSize, int8_t* retBuff);
@@ -6663,13 +6664,6 @@ DWORD CEEInfo::getMethodAttribsInternal (CORINFO_METHOD_HANDLE ftn)
         result |= CORINFO_FLG_DELEGATE_INVOKE;
     }
 
-#ifdef FEATURE_INTERPRETER
-    if (pMD->IsInterpreterCodePoisoned())
-    {
-        result |= CORINFO_FLG_COMPILED;
-    }
-#endif // FEATURE_INTERPRETER
-
 #ifdef FEATURE_TIERED_COMPILATION
     if (!g_pConfig->TieredCompilation_QuickJitForLoops())
     {
@@ -11855,6 +11849,32 @@ CorInfoInline CInterpreterJitInfo::canInline(CORINFO_METHOD_HANDLE hCaller, CORI
     return CEEInfo::canInline(hCaller, hCallee);
 }
 
+// Returns CORINFO_FLG_COMPILED for a method that has machine code. Only the optimizer needs this.
+uint32_t CInterpreterJitInfo::GetCompiledAttrib(CORINFO_METHOD_HANDLE ftn)
+{
+    STANDARD_VM_CONTRACT;
+
+    uint32_t result = 0;
+
+    JIT_TO_EE_TRANSITION();
+
+    if ((ftn != NULL) && m_jitFlags.IsSet(CORJIT_FLAGS::CORJIT_FLAG_TIER1) && GetMethod(ftn)->IsExpectedToRunMachineCode())
+    {
+        result = CORINFO_FLG_COMPILED;
+    }
+
+    EE_TO_JIT_TRANSITION();
+
+    return result;
+}
+
+uint32_t CInterpreterJitInfo::getMethodAttribs(CORINFO_METHOD_HANDLE ftn)
+{
+    STANDARD_VM_CONTRACT;
+
+    return CEEInfo::getMethodAttribs(ftn) | GetCompiledAttrib(ftn);
+}
+
 void CInterpreterJitInfo::getCallInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CORINFO_RESOLVED_TOKEN* pConstrainedResolvedToken, CORINFO_METHOD_HANDLE callerHandle, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* pResult)
 {
     CONTRACTL {
@@ -11864,6 +11884,7 @@ void CInterpreterJitInfo::getCallInfo(CORINFO_RESOLVED_TOKEN* pResolvedToken, CO
     } CONTRACTL_END;
 
     CEEInfo::getCallInfo(pResolvedToken, pConstrainedResolvedToken, callerHandle, flags, pResult);
+    pResult->methodFlags |= GetCompiledAttrib(pResult->hMethod);
 
     if ((m_pCallees != NULL) && (pResult->kind == CORINFO_CALL) && (pResult->hMethod != NULL))
     {
@@ -11986,6 +12007,12 @@ void CInterpreterJitInfo::allocMem(AllocMemArgs *pArgs)
             codeSize, 0, totalSize.Value(), 0, GetClrInstanceId());
     }
 
+    // InterpExecMethod loads 16 bytes at a time, also for the last instruction
+    totalSize += S_SIZE_T(3 * sizeof(int32_t));
+    if (totalSize.IsOverflow())
+    {
+        COMPlusThrowHR(CORJIT_OUTOFMEM);
+    }
     m_jitManager->AllocCode<InterpreterCodeHeader>(m_pMethodBeingCompiled, totalSize.Value(), 0, codeAlign, &m_CodeHeader, &m_CodeHeaderRW,
         &m_codeWriteBufferSize, &m_pCodeHeap, &m_pRealCodeHeader, 0);
 
@@ -12081,6 +12108,7 @@ void CInterpreterJitInfo::WriteCode(EECodeGenManager * jitMgr)
         GC_TRIGGERS;
     } CONTRACTL_END;
 
+    InterpEncodeOpcodes((InterpByteCodeStart*)((InterpreterCodeHeader*)m_CodeHeader)->GetCodeStartAddress());
     WriteCodeBytes();
     // Now that the code header was written to the final location, publish the code via the nibble map
     NibbleMapSet<InterpreterCodeHeader>();
@@ -14095,7 +14123,13 @@ PCODE UnsafeJitFunction(PrepareCodeConfig* config,
         {
             interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER0);
         }
-        if (InterpreterLookahead::IsEnabled() && !isForInterpreterTier1)
+        // The stub of a multicast delegate has a loop, and stubs are compiled only once
+        const bool isMulticastStub = ftn->IsILStub() && ftn->AsDynamicMethodDesc()->IsMulticastStub();
+        if (isMulticastStub && (InterpreterTieringManager::GetMode() != InterpreterTieringManager::Mode::Disabled))
+        {
+            interpreterJitInfo.getJitFlagsInternal()->Set(CORJIT_FLAGS::CORJIT_FLAG_TIER1);
+        }
+        if (InterpreterLookahead::IsEnabled() && !isForInterpreterTier1 && !isMulticastStub)
         {
             InterpreterLookahead::CalleeList callees;
             interpreterJitInfo.SetCalleeList(&callees);

@@ -1191,13 +1191,7 @@ void ValidateEmittedSequenceTermination(InterpInst *lastIns)
         return;
 
     if (InterpOpIsUncondBranch(lastIns->opcode) ||
-        (lastIns->opcode == INTOP_RET) ||
-        (lastIns->opcode == INTOP_RET_I1) ||
-        (lastIns->opcode == INTOP_RET_U1) ||
-        (lastIns->opcode == INTOP_RET_I2) ||
-        (lastIns->opcode == INTOP_RET_U2) ||
-        (lastIns->opcode == INTOP_RET_VOID) ||
-        (lastIns->opcode == INTOP_RET_VT) ||
+        InterpOpIsReturn(lastIns->opcode) ||
         (lastIns->opcode == INTOP_THROW) ||
         (lastIns->opcode == INTOP_THROW_PNSE) ||
         (lastIns->opcode == INTOP_CALL_TAIL) ||
@@ -2290,6 +2284,31 @@ InterpCompiler::~InterpCompiler()
     m_compHnd->freeArray(m_pILToNativeMap);
 }
 
+void InterpCompiler::FixLocallocRet()
+{
+    assert(m_hasLocalloc);
+
+    for (InterpBasicBlock *bb = m_pEntryBB; bb != NULL; bb = bb->pNextBB)
+    {
+        for (InterpInst *ins = bb->pFirstIns; ins != NULL; ins = ins->pNext)
+        {
+            // Small integer returns always take the cleanup path in the execution loop.
+            switch (ins->opcode)
+            {
+                case INTOP_RET:
+                    ins->opcode = INTOP_RET_LOCALLOC;
+                    break;
+                case INTOP_RET_VOID:
+                    ins->opcode = INTOP_RET_VOID_LOCALLOC;
+                    break;
+                case INTOP_RET_VT:
+                    ins->opcode = INTOP_RET_VT_LOCALLOC;
+                    break;
+            }
+        }
+    }
+}
+
 bool InterpCompiler::CompileMethod()
 {
 #ifdef DEBUG
@@ -2337,6 +2356,9 @@ bool InterpCompiler::CompileMethod()
         INTERP_DUMP("Retrying compilation due to %s\n", m_pRetryData->GetReasonString());
         return false;
     }
+
+    if (m_hasLocalloc)
+        FixLocallocRet();
 
 #ifdef DEBUG
     if (IsInterpDumpActive())
@@ -7389,8 +7411,41 @@ public:
         &peepLdvirtftnDelegateCtor,
         NULL };
 
-    bool FindAndApplyPeep(InterpCompiler* compiler)
+    // Whether an instruction with this opcode can start a peep. This is checked for each instruction, and most can't.
+    static bool CanStartPeep(OPCODE opcode)
     {
+        switch (opcode)
+        {
+            case CEE_BOX:
+            case CEE_CONV_R_UN:
+            case CEE_DUP:
+            case CEE_LDFTN:
+            case CEE_LDTOKEN:
+            case CEE_STLOC:
+            case CEE_STLOC_0:
+            case CEE_STLOC_1:
+            case CEE_STLOC_2:
+            case CEE_STLOC_3:
+            case CEE_STLOC_S:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool FindAndApplyPeep(InterpCompiler* compiler, OPCODE opcode)
+    {
+        if (!CanStartPeep(opcode))
+        {
+#ifdef DEBUG
+            for (int i = 0; Peeps[i] != NULL; i++)
+            {
+                assert(Peeps[i]->pattern[0].opcode != opcode);
+            }
+#endif // DEBUG
+            return false;
+        }
+
         return compiler->FindAndApplyPeep(Peeps);
     }
 } ILOpcodePeeps;
@@ -9187,9 +9242,9 @@ retry_emit:
 
         // Check for IL opcode peephole optimizations
 
-        if (ILOpcodePeeps.FindAndApplyPeep(this))
+        const uint8_t* peepIp = m_ip;
+        if (ILOpcodePeeps.FindAndApplyPeep(this, CEEDecodeOpcode(&peepIp)))
             continue;
-
 
         // Empty stack at the beginning of the IL instruction implies IL stack being empty too
         m_isFirstInstForEmptyILStack = (m_pStackPointer - m_pStackBase) == 0;
@@ -11141,6 +11196,7 @@ retry_emit:
                             // Localloc inside a funclet is not allowed
                             BADCODE("CEE_LOCALLOC inside funclet");
                         }
+                        m_hasLocalloc = true;
 #if TARGET_64BIT
                         // Length is natural unsigned int
                         if (m_pStackPointer[-1].GetStackType() == StackTypeI4)

@@ -1087,6 +1087,7 @@ void Compiler::fgFindJumpTargets(const BYTE* codeAddr, IL_OFFSET codeSize, Fixed
                 if (isInlining)
                 {
                     noway_assert(codeAddr < codeEndp - sz);
+                    impInlineInfo->hasCalls = true;
                 }
 
                 if (!makeInlineObservations)
@@ -1107,33 +1108,18 @@ void Compiler::fgFindJumpTargets(const BYTE* codeAddr, IL_OFFSET codeSize, Fixed
 
                 if (isIntrinsic)
                 {
-                    ni = lookupNamedIntrinsic(methodHnd);
-
 #ifdef TARGET_INTERP
                     // Interpreted code calls these members, see impMarkInlineCandidateHelper. The machine code of the
-                    // inlinee contains the instructions instead, so one call of the inlinee is cheaper. The flag is only
-                    // set for methods that interpreted code has called. If a caller of the inlinee was inlined and has the
-                    // flag, the inlinee usually has machine code, too.
-                    if (isInlining && impDependsOnHardware(ni))
+                    // inlinee contains the instructions instead, so one call of the inlinee is cheaper.
+                    if (isInlining && ((impInlineInfo->inlineCandidateInfo->methAttr & CORINFO_FLG_COMPILED) != 0) &&
+                        impDependsOnHardware(lookupNamedIntrinsic(methodHnd)))
                     {
-                        bool compiled = (impInlineInfo->inlineCandidateInfo->methAttr & CORINFO_FLG_COMPILED) != 0;
-
-                        InlineContext* caller = impInlineInfo->inlineCandidateInfo->inlinersContext;
-                        while (!compiled && !caller->IsRoot())
-                        {
-                            const uint32_t attribs = info.compCompHnd->getMethodAttribs(caller->GetCallee());
-
-                            compiled = (attribs & CORINFO_FLG_COMPILED) != 0;
-                            caller   = caller->GetParent();
-                        }
-
-                        if (compiled)
-                        {
-                            compInlineResult->NoteFatal(InlineObservation::CALLSITE_USES_HARDWARE_INTRINSICS);
-                            return;
-                        }
+                        compInlineResult->NoteFatal(InlineObservation::CALLSITE_USES_HARDWARE_INTRINSICS);
+                        return;
                     }
 #endif // TARGET_INTERP
+
+                    ni = lookupNamedIntrinsic(methodHnd);
 
                     bool foldableIntrinsic = false;
 
@@ -2497,6 +2483,17 @@ void Compiler::fgFindJumpTargets(const BYTE* codeAddr, IL_OFFSET codeSize, Fixed
                     // The inline is still viable.
                     assert(compInlineResult->IsCandidate());
                 }
+
+#ifdef TARGET_INTERP
+                // A large struct whose address is taken gets its own place in the frame of the caller, and everything
+                // that the callee calls then runs on top of the larger frame. Next to the calls that the callee makes,
+                // the call that inlining saves matters little.
+                if (impInlineInfo->hasCalls && impInlineInfo->HasLargeAddressTakenStruct(this))
+                {
+                    compInlineResult->NoteFatal(InlineObservation::CALLSITE_LARGE_STRUCT_AND_CALLS);
+                    return;
+                }
+#endif // TARGET_INTERP
             }
             else
             {

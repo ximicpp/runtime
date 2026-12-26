@@ -49,7 +49,22 @@ const char* InterpOpName(int op);
 
 extern OPCODE_FORMAT const g_CEEOpArgs[];
 const char* CEEOpName(OPCODE op);
-OPCODE CEEDecodeOpcode(const uint8_t **ip);
+
+// Also updates ip to skip over prefix, if any
+static inline OPCODE CEEDecodeOpcode(const uint8_t **pIp)
+{
+    const uint8_t *ip = *pIp;
+    if (*ip == 0xFE)
+    {
+        // Double byte encoding, offset
+        ip++;
+        *pIp = ip;
+        return (OPCODE)(*ip + CEE_ARGLIST);
+    }
+
+    return (OPCODE)*ip;
+}
+
 int CEEOpcodeSize(const uint8_t *ip, const uint8_t *codeEnd);
 
 #ifdef TARGET_64BIT
@@ -89,7 +104,7 @@ static inline bool InterpOpIsCondBranch(int32_t opcode)
 // Check if opcode is a return instruction
 static inline bool InterpOpIsReturn(int32_t opcode)
 {
-    return opcode >= INTOP_RET && opcode <= INTOP_RET_VOID;
+    return (opcode >= INTOP_RET && opcode <= INTOP_RET_VT_LOCALLOC) || (opcode == INTOP_J_RET_4);
 }
 
 // Check if opcode is a direct call (target can be resolved statically from data items)

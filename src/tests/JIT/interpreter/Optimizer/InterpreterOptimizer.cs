@@ -1054,6 +1054,257 @@ public unsafe class InterpreterOptimizer
     }
 
     // ------------------------------------------------------------------------------------------------------------
+    // Remainder of floating-point numbers
+
+    [MethodImpl(NoInlining)]
+    private static string Remainders(float a, double b, int c, double[] results)
+    {
+        float f = (float)b;
+        results[0] = a % f;
+        results[1] = b % 2.5;
+        results[2] = a % b;
+        results[3] = b % a;
+        results[4] = a % c;
+        results[5] = 100f % a;
+        results[6] = a % 0f;
+        results[7] = -7.5f % 2f + a % 1f;
+        return InterpreterOptimizerInlinee.Inlinee();
+    }
+
+    [Fact]
+    public static void FloatingPointRemainders()
+    {
+        double[] results = new double[8];
+        string Check(float a, double b, int c, params double[] expected)
+        {
+            string caller = Remainders(a, b, c, results);
+            for (int i = 0; i < results.Length; i++)
+            {
+                // The bits, because of -0.0
+                Assert.Equal(BitConverter.DoubleToInt64Bits(expected[i]), BitConverter.DoubleToInt64Bits(double.IsNaN(results[i]) ? double.NaN : results[i]));
+            }
+            return caller;
+        }
+        string Run()
+        {
+            Check(-7.5f, 2, 4, -1.5, 2, -1.5, 2, -3.5, 2.5, double.NaN, -2);
+            Check(5.25f, -10.5, -3, 5.25, -0.5, 5.25, -0.0, 2.25, 0.25, double.NaN, -1.25);
+            Check(-4, 2, 2, -0.0, 2, -0.0, 2, -0.0, 0, double.NaN, -1.5);
+            Check(3, 0, 0, double.NaN, 0, double.NaN, 0, double.NaN, 1, double.NaN, -1.5);
+            Check(1.5f, double.PositiveInfinity, 1, 1.5, double.NaN, 1.5, double.NaN, 0.5, 1, double.NaN, -1);
+            return Check(float.NaN, double.NaN, 1, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN);
+        }
+
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Run();
+        }
+        if (HasOptimizer())
+        {
+            CheckOptimized(Run, "Remainders!");
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Fields of array elements: they share the address of the element
+
+    private struct Item
+    {
+        public int A;
+        public float B;
+        public string C;
+        public long D;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string UseItems(Item[] items, Span<Item> span, int[] numbers, int[] others, int start, int count)
+    {
+        long sum = 0;
+        for (int i = start; i < items.Length; i++)
+        {
+            items[i].A += numbers[i] * others[i];
+            sum += items[i].A * items[i].D;
+            if ((i & 1) == 0)
+            {
+                items[i].C = new string('x', i + 1);
+                GC.Collect(0);
+            }
+            items[i].B = items[i].C.Length + 0.5f;
+            sum += span[i + 1].A - span[i + 1].D;
+            others[i] = numbers[i] + 1;
+        }
+        // The index doesn't change and is only valid if the loop runs
+        for (int i = 0; i < count; i++)
+        {
+            items[start + count].D++;
+            sum += items[start + count].D + items[start + count].C.Length;
+        }
+        return $"{sum} {items[^1].A} {items[^1].B} {items[^1].C}";
+    }
+
+    [Fact]
+    public static void FieldsOfElements()
+    {
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Item[] items = new Item[4];
+            for (int k = 0; k < items.Length; k++)
+            {
+                items[k] = new Item { A = k, B = k, C = "c" + k, D = 10 * k };
+            }
+            Item[] copy = items.AsSpan().ToArray();
+            int[] others = { 1, 2, 3, 4 };
+            int[] numbers = { 5, 6, 7, 8 };
+            Assert.Equal("1689 35 2.5 c3", UseItems(items, new Item[5], numbers, others, 0, 2));
+            Assert.Equal("6 7 8 9", string.Join(' ', others));
+            Assert.Equal("5 13 23 35 xxx 22", $"{items[0].A} {items[1].A} {items[2].A} {items[3].A} {items[2].C} {items[2].D}");
+
+            Assert.Equal("0 3 3 c3", UseItems(copy, default, numbers, others, 4, 0));
+            Assert.Equal("0 3 3 c3", UseItems(copy, default, numbers, others, int.MaxValue, 0));
+            Assert.Throws<IndexOutOfRangeException>(() => { UseItems(copy, default, numbers, others, 4, 1); });
+            Assert.Throws<IndexOutOfRangeException>(() => { UseItems(copy, new Item[4], numbers, others, 3, 0); });
+            Assert.Throws<IndexOutOfRangeException>(() => { UseItems(copy, new Item[5], numbers, others, -1, 0); });
+            Assert.Throws<NullReferenceException>(() => { UseItems(null, new Item[5], numbers, others, 0, 0); });
+            Assert.Throws<NullReferenceException>(() => { UseItems(copy, new Item[5], numbers, null, 0, 0); });
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Methods that are too large for full optimization
+
+    private static void LargeMethodStep(ref int a, ref int b, int value)
+    {
+        if ((a & 1) != 0)
+        {
+            a += b + value;
+        }
+        else
+        {
+            b = a ^ value;
+            a >>= 1;
+        }
+    }
+
+    // static string Large(int[] state, int count) {
+    //     int a = state[0], b = state[1];
+    //     for (int i = 0; i < count; i++) switch (i * 7 % cases) { case 0: LargeMethodStep(ref a, ref b, 0); break; ... }
+    //     state[0] = a; state[1] = b;
+    //     return InterpreterOptimizerInlinee.Inlinee(); }
+    // with LargeMethodStep written out in each case.
+    private static Func<int[], int, string> CreateLargeMethod(int cases)
+    {
+        AssemblyBuilder assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("LargeMethod"), AssemblyBuilderAccess.Run);
+        // The name of the type matches DOTNET_Interpreter in the project files
+        TypeBuilder type = assembly.DefineDynamicModule("M").DefineType("InterpreterOptimizerLargeMethod", TypeAttributes.Public);
+        ILGenerator il = type.DefineMethod("Large", MethodAttributes.Public | MethodAttributes.Static, typeof(string), new[] { typeof(int[]), typeof(int) }).GetILGenerator();
+        LocalBuilder[] state = { il.DeclareLocal(typeof(int)), il.DeclareLocal(typeof(int)) };
+        LocalBuilder i = il.DeclareLocal(typeof(int));
+        Label start = il.DefineLabel();
+        Label next = il.DefineLabel();
+        Label end = il.DefineLabel();
+        Label[] targets = new Label[cases];
+        for (int k = 0; k < cases; k++)
+        {
+            targets[k] = il.DefineLabel();
+        }
+
+        for (int k = 0; k < 2; k++)
+        {
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldc_I4, k);
+            il.Emit(OpCodes.Ldelem_I4);
+            il.Emit(OpCodes.Stloc, state[k]);
+        }
+        il.MarkLabel(start);
+        il.Emit(OpCodes.Ldloc, i);
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Bge, end);
+        il.Emit(OpCodes.Ldloc, i);
+        il.Emit(OpCodes.Ldc_I4_7);
+        il.Emit(OpCodes.Mul);
+        il.Emit(OpCodes.Ldc_I4, cases);
+        il.Emit(OpCodes.Rem);
+        il.Emit(OpCodes.Switch, targets);
+        il.Emit(OpCodes.Br, next);
+        for (int k = 0; k < cases; k++)
+        {
+            Label isEven = il.DefineLabel();
+            il.MarkLabel(targets[k]);
+            il.Emit(OpCodes.Ldloc, state[0]);
+            il.Emit(OpCodes.Ldc_I4_1);
+            il.Emit(OpCodes.And);
+            il.Emit(OpCodes.Brfalse, isEven);
+            il.Emit(OpCodes.Ldloc, state[0]);
+            il.Emit(OpCodes.Ldloc, state[1]);
+            il.Emit(OpCodes.Ldc_I4, k);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Stloc, state[0]);
+            il.Emit(OpCodes.Br, next);
+            il.MarkLabel(isEven);
+            il.Emit(OpCodes.Ldloc, state[0]);
+            il.Emit(OpCodes.Ldc_I4, k);
+            il.Emit(OpCodes.Xor);
+            il.Emit(OpCodes.Stloc, state[1]);
+            il.Emit(OpCodes.Ldloc, state[0]);
+            il.Emit(OpCodes.Ldc_I4_1);
+            il.Emit(OpCodes.Shr);
+            il.Emit(OpCodes.Stloc, state[0]);
+            il.Emit(OpCodes.Br, next);
+        }
+        il.MarkLabel(next);
+        il.Emit(OpCodes.Ldloc, i);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Stloc, i);
+        il.Emit(OpCodes.Br, start);
+        il.MarkLabel(end);
+        for (int k = 0; k < 2; k++)
+        {
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldc_I4, k);
+            il.Emit(OpCodes.Ldloc, state[k]);
+            il.Emit(OpCodes.Stelem_I4);
+        }
+        il.Emit(OpCodes.Call, typeof(InterpreterOptimizerInlinee).GetMethod("Inlinee"));
+        il.Emit(OpCodes.Ret);
+        return type.CreateType().GetMethod("Large").CreateDelegate<Func<int[], int, string>>();
+    }
+
+    [Fact]
+    public static void LargeMethods()
+    {
+        // The first one is over the limits for full optimization, the second one is too large for any
+        foreach (int cases in new[] { 1500, 5000 })
+        {
+            Func<int[], int, string> large = CreateLargeMethod(cases);
+            int[] state = { 1, 2 };
+            int a = 1;
+            int b = 2;
+            string Run()
+            {
+                string caller = large(state, 100);
+                for (int i = 0; i < 100; i++)
+                {
+                    LargeMethodStep(ref a, ref b, i * 7 % cases);
+                }
+                Assert.Equal(a, state[0]);
+                Assert.Equal(b, state[1]);
+                return caller;
+            }
+
+            for (int i = 0; i < WarmUp; i++)
+            {
+                Run();
+            }
+            if (HasOptimizer() && (cases == 1500))
+            {
+                CheckOptimized(Run, "Large!");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
     // Memory order of volatile accesses
 
     private class Message
@@ -1142,6 +1393,36 @@ public unsafe class InterpreterOptimizer
             Assert.Equal(Compiled.SumOfCasts((float)d), SumOfCasts((float)d));
             Assert.Equal(Compiled.SumOfWideCasts(d), SumOfWideCasts(d));
             Assert.Equal(Compiled.SumOfAllCasts(300.7f, -200.5) * 3 + 100, CastsOfConstants(3));
+        }
+    }
+
+    [MethodImpl(NoInlining)] private static double Max(double x, double y) => Math.Max(x, y);
+    [MethodImpl(NoInlining)] private static double Min(double x, double y) => Math.Min(x, y);
+    [MethodImpl(NoInlining)] private static float Max(float x, float y) => Math.Max(x, y);
+    [MethodImpl(NoInlining)] private static float Min(float x, float y) => Math.Min(x, y);
+
+    private static void CheckMinAndMax(double x, double y, double min, double max)
+    {
+        if (double.IsNaN(x) || double.IsNaN(y))
+        {
+            Assert.True(double.IsNaN(min) && double.IsNaN(max));
+            return;
+        }
+        // Negative zero is less than zero
+        bool less = (x < y) || (x == y && double.IsNegative(x));
+        Assert.Equal(BitConverter.DoubleToInt64Bits(less ? x : y), BitConverter.DoubleToInt64Bits(min));
+        Assert.Equal(BitConverter.DoubleToInt64Bits(less ? y : x), BitConverter.DoubleToInt64Bits(max));
+    }
+
+    [Fact]
+    public static void MinAndMax()
+    {
+        double[] values = { 0.0, -0.0, 1.5, -1.5, double.NaN, double.PositiveInfinity, double.NegativeInfinity, double.Epsilon, 1e300 };
+        for (int i = 0; i < 4 * WarmUp; i++)
+        {
+            double x = values[i % values.Length], y = values[i / values.Length % values.Length];
+            CheckMinAndMax(x, y, Min(x, y), Max(x, y));
+            CheckMinAndMax((float)x, (float)y, Min((float)x, (float)y), Max((float)x, (float)y));
         }
     }
 
@@ -1604,6 +1885,274 @@ public unsafe class InterpreterOptimizer
         }
     }
 
+    private delegate EightLongs StructTarget(ref int calls, EightLongs value, object text);
+
+    [MethodImpl(NoInlining)]
+    private static int CallTargets(Func<int, string, int> targets, int number, string text) => targets(number, text);
+
+    [MethodImpl(NoInlining)]
+    private static long CallTargets(StructTarget targets, ref int calls, EightLongs value, object text) => targets(ref calls, value, text).A;
+
+    // The loop over the targets is an IL stub
+    [Fact]
+    public static void MulticastDelegates()
+    {
+        var called = new List<int>();
+        Func<int, string, int> targets = null;
+        StructTarget structTargets = null;
+        for (int j = 0; j < 5; j++)
+        {
+            int target = j;
+            targets += (number, text) =>
+            {
+                called.Add(target + text.Length);
+                if (number == target)
+                {
+                    GC.Collect(0);
+                }
+                return number >= 0 || target != 2 ? number * 10 + target : throw new InvalidOperationException();
+            };
+            structTargets += (ref int calls, EightLongs value, object text) =>
+            {
+                calls += ((string)text).Length;
+                value.A += target;
+                return value;
+            };
+        }
+        for (int i = 0; i < WarmUp; i++)
+        {
+            called.Clear();
+            Assert.Equal(i * 10 + 4, CallTargets(targets, i, new string('a', i % 3)));
+            Assert.Equal(new[] { i % 3, i % 3 + 1, i % 3 + 2, i % 3 + 3, i % 3 + 4 }, called.ToArray());
+
+            called.Clear();
+            Assert.Throws<InvalidOperationException>(() => CallTargets(targets, -1, ""));
+            Assert.Equal(new[] { 0, 1, 2 }, called.ToArray());
+
+            int calls = i;
+            Assert.Equal(i + 4, CallTargets(structTargets, ref calls, new EightLongs { A = i }, "ab"));
+            Assert.Equal(i + 10, calls);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Virtual calls on boxed structs
+
+    private interface IBoxed
+    {
+        int Next();
+        int Add(int number, long other);
+        string Describe(object prefix);
+        EightLongs Large(EightLongs value);
+        T Same<T>(T value, out Type type);
+        string Default() => "default " + Next();
+    }
+
+    private struct Boxed : IBoxed
+    {
+        private object _name;
+        private int _count;
+
+        public Boxed(string name) => _name = name;
+
+        // The object can move while its method runs
+        public int Next()
+        {
+            if (++_count % 16 == 0)
+            {
+                GC.Collect();
+            }
+            return _name.ToString().Length + _count;
+        }
+
+        public int Add(int number, long other) => _count += number + (int)other;
+        public string Describe(object prefix) => $"{prefix}{_name}{_count}";
+        public EightLongs Large(EightLongs value) => new EightLongs { A = value.A + _count, H = value.H };
+        public T Same<T>(T value, out Type type)
+        {
+            type = typeof(T);
+            _count++;
+            return value;
+        }
+        public override string ToString() => "Boxed " + _count;
+        public override int GetHashCode() => _count;
+        public override bool Equals(object other) => other is Boxed boxed && boxed._count == _count;
+    }
+
+    // Needs the exact type if T is a class
+    private struct Boxed<T> : IBoxed
+    {
+        private int _count;
+        private T _value;
+
+        public Boxed(T value) => _value = value;
+
+        public int Next()
+        {
+            if (++_count % 16 == 0)
+            {
+                GC.Collect();
+            }
+            return typeof(T).Name.Length + _count;
+        }
+
+        public int Add(int number, long other) => _count += number + (int)other + typeof(T).Name.Length;
+        public string Describe(object prefix) => $"{prefix}{typeof(T).Name}{_count}";
+        public EightLongs Large(EightLongs value) => new EightLongs { A = value.A + _count, H = value.H + typeof(T).Name.Length };
+        public TArg Same<TArg>(TArg value, out Type type)
+        {
+            type = typeof(Dictionary<T, TArg>);
+            _count++;
+            return value;
+        }
+        public override string ToString() => typeof(T[]).Name + _count;
+        public override int GetHashCode() => _count + typeof(T).Name.Length;
+        public override bool Equals(object other) => other is Boxed<T> boxed && boxed._count == _count;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string CallBoxed(IBoxed boxed, int number)
+    {
+        EightLongs large = boxed.Large(new EightLongs { A = number, H = 7 });
+        string result = $"{boxed.Next()} {boxed.Add(number, 2)} {boxed.Describe("-")} {large.A} {large.H} ";
+        result += $"{boxed.Same("s", out Type type1)} {type1} {boxed.Same(number, out Type type2)} {type2} {boxed.Default()} ";
+        object other = boxed;
+        return result + $"{other} {other.GetHashCode()} {other.Equals(boxed)} {other.Equals("")}";
+    }
+
+    [MethodImpl(NoInlining)]
+    private static int Enumerate<T>(IEnumerator<T> values)
+    {
+        int count = 0;
+        while (values.MoveNext())
+        {
+            count += values.Current.ToString().Length;
+        }
+        values.Dispose();
+        return count;
+    }
+
+    [Fact]
+    public static void VirtualCallsOnBoxedStructs()
+    {
+        var words = new List<string> { "a", "bc" };
+        var numbers = new List<int> { 1, 23, 456 };
+        for (int i = 0; i < WarmUp; i++)
+        {
+            string boxed = CallBoxed(new Boxed("name"), i);
+            int c = i + 3;
+            Assert.Equal($"5 {c} -name{c} {i} 7 s System.String {i} System.Int32 default {c + 7} Boxed {c + 3} {c + 3} True False", boxed);
+
+            string withClass = CallBoxed(new Boxed<string>("x"), i);
+            c = i + 9;
+            Assert.Equal($"7 {c} -String{c} {i} 13 s {typeof(Dictionary<string, string>)} {i} {typeof(Dictionary<string, int>)} default {c + 9} String[]{c + 3} {c + 9} True False", withClass);
+
+            string withStruct = CallBoxed(new Boxed<int>(1), i);
+            c = i + 8;
+            Assert.Equal($"6 {c} -Int32{c} {i} 12 s {typeof(Dictionary<int, string>)} {i} {typeof(Dictionary<int, int>)} default {c + 8} Int32[]{c + 3} {c + 8} True False", withStruct);
+
+            // The enumerators are structs, and their methods can be compiled code
+            Assert.Equal(3, Enumerate(((IEnumerable<string>)words).GetEnumerator()));
+            Assert.Equal(6, Enumerate(((IEnumerable<int>)numbers).GetEnumerator()));
+        }
+
+        // The struct in the object changes
+        IBoxed counter = new Boxed("");
+        IBoxed genericCounter = new Boxed<object>(null);
+        for (int i = 1; i <= WarmUp; i++)
+        {
+            Assert.Equal(i, counter.Next());
+            Assert.Equal(i + "Object".Length, genericCounter.Next());
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Array elements of all kinds
+
+    private struct OneFloat
+    {
+        public float X;
+    }
+
+    private struct OneReference
+    {
+        public string X;
+    }
+
+    private sealed class Source
+    {
+        public float F;
+        public int[] Array;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static long CopyElement<T>(T[] array, int from, long to) where T : IEquatable<T>
+    {
+        ref T element = ref array[to];
+        element = array[from];
+        array[from] = default;
+        T copy = array[to];
+        return copy.Equals(element) && (array.Length > to) ? array.Length : -1;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static string CopyElements(int[,] table, OneFloat[] floats, OneReference[] references, object[] objects, int i)
+    {
+        table[i, i + 1] = table[i + 1, i] + 1;
+        floats[i].X = floats[i + 1].X * 2;
+        references[i] = references[i + 1];
+        references[i + 1].X += "!";
+        objects[i] = references[i].X;
+        return $"{table[i, i + 1]} {floats[i].X} {references[i].X} {references[i + 1].X} {objects[i]}";
+    }
+
+    // The index is checked before the value is computed, except for primitive types
+    [MethodImpl(NoInlining)]
+    private static void StoreField(OneFloat[] array, int i, Source source) => array[i].X = source.F;
+
+    [MethodImpl(NoInlining)]
+    private static void StoreLength(OneFloat[] array, int i, Source source) => array[i].X = source.Array.Length;
+
+    [MethodImpl(NoInlining)]
+    private static void StoreIndirect(OneFloat[] array, int i, float* source) => array[i].X = *source;
+
+    [MethodImpl(NoInlining)]
+    private static void StoreObject(object[] array, int i, object value) => array[i] = value;
+
+    [Fact]
+    public static void ArrayElements()
+    {
+        Source noArray = new Source();
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Assert.Equal(3, CopyElement(new sbyte[] { -1, 2, 3 }, 0, 2));
+            Assert.Equal(3, CopyElement(new ushort[] { 65535, 2, 3 }, 0, 2));
+            Assert.Equal(3, CopyElement(new int[] { -1, 2, 3 }, 0, 2));
+            Assert.Equal(3, CopyElement(new long[] { -1, 2, 3 }, 0, 2));
+            Assert.Equal(3, CopyElement(new double[] { -1, 2, 3 }, 0, 2));
+            Assert.Equal(3, CopyElement(new string[] { "a", "b", "c" }, 0, 2));
+            Assert.Equal(3, CopyElement(new Guid[] { new Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), default, default }, 0, 2));
+            Assert.Throws<IndexOutOfRangeException>(() => { CopyElement(new int[3], 0, 3); });
+            Assert.Throws<IndexOutOfRangeException>(() => { CopyElement(new int[3], -1, 1); });
+            Assert.Throws<IndexOutOfRangeException>(() => { CopyElement(new Guid[3], 0, 1L << 32); });
+            Assert.Throws<NullReferenceException>(() => { CopyElement((long[])null, 0, 1); });
+
+            OneFloat[] floats = { default, new OneFloat { X = 1.25f } };
+            OneReference[] references = { default, new OneReference { X = "r" } };
+            object[] objects = new string[2];
+            Assert.Equal("6 2.5 r r! r", CopyElements(new int[,] { { 1, 2 }, { 5, 6 } }, floats, references, objects, 0));
+            Assert.Throws<ArrayTypeMismatchException>(() => { StoreObject(objects, 0, i); });
+            Assert.Throws<IndexOutOfRangeException>(() => { StoreObject(objects, 2, i); });
+
+            Assert.Throws<IndexOutOfRangeException>(() => { StoreField(floats, 2, null); });
+            Assert.Throws<IndexOutOfRangeException>(() => { StoreLength(floats, 2, noArray); });
+            Assert.Throws<IndexOutOfRangeException>(() => { StoreIndirect(floats, 2, null); });
+            Assert.Throws<NullReferenceException>(() => { StoreField(floats, 1, null); });
+            Assert.Throws<NullReferenceException>(() => { StoreLength(floats, 1, noArray); });
+            Assert.Throws<NullReferenceException>(() => { StoreIndirect(floats, 1, null); });
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------------------
     // Native methods without marshalling. A GC does not have to wait for them, whether the bytecode of the caller is
     // optimized or not, and also if they are called through a pointer. Their stubs are compiled, not interpreted.
@@ -1747,11 +2296,11 @@ public unsafe class InterpreterOptimizer
         Assert.True(second > first);
     }
 
-    private static int GetILOffset(Exception e)
+    private static int GetILOffset(Exception e, string method = nameof(ThrowInMiddle))
     {
         foreach (StackFrame frame in new StackTrace(e).GetFrames())
         {
-            if (frame.GetMethod()?.Name == nameof(ThrowInMiddle))
+            if (frame.GetMethod()?.Name == method)
             {
                 return frame.GetILOffset();
             }
@@ -2885,6 +3434,625 @@ public unsafe class InterpreterOptimizer
         }
         Assert.Equal(1, values[0]);
         Assert.Equal(3001, SortAtEachDepth(3000));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Locals that are not in use at the same time share slots of the frame
+
+    private struct RefAndLong
+    {
+        public object O;
+        public long L;
+        public string S;
+    }
+
+    private static RefAndLong MakeRefAndLong(object o, long l) => new RefAndLong { O = o, L = l, S = l.ToString() };
+
+    private static long SumAndCollect(RefAndLong value, int i)
+    {
+        RefAndLong copy = value;
+        copy.L += i;
+        if (i % 50 == 0)
+        {
+            GC.Collect();
+        }
+        return copy.L + copy.S.Length + ((int[])copy.O)[0];
+    }
+
+    private static int MiddleOf(ReadOnlySpan<int> values)
+    {
+        ref readonly int middle = ref values[values.Length / 2];
+        return middle;
+    }
+
+    // Many locals of different kinds, most of them of inlined methods, one after the other
+    [MethodImpl(NoInlining)]
+    private static long LocalsOneAfterTheOther(int i, int[] array)
+    {
+        long result = 0;
+        result += SumAndCollect(MakeRefAndLong(new[] { i }, i), i);
+        string text = "a" + i;
+        result += text.Length;
+        double half = i / 2.0;
+        result += (long)half;
+        result += MiddleOf(array.AsSpan(1));
+        result += SumAndCollect(MakeRefAndLong(new[] { i + 1 }, i + 1), i);
+        for (int j = 0; j < 3; j++)
+        {
+            // Live from one iteration to the next: only `result`
+            object boxed = j + i;
+            RefAndLong inLoop = MakeRefAndLong(new[] { j }, j);
+            result += (int)boxed + SumAndCollect(inLoop, i);
+        }
+        long last = MiddleOf(array.AsSpan(2));
+        object lastBoxed = last;
+        return result + (long)lastBoxed;
+    }
+
+    // `kept` and `sum` are live into the handlers, so nothing may be stored to their slots in the try regions
+    [MethodImpl(NoInlining)]
+    private static string LocalsAndHandlers(int i, int[] array)
+    {
+        string kept = "k" + i;
+        long sum = i;
+        try
+        {
+            RefAndLong first = MakeRefAndLong(array, i);
+            sum += SumAndCollect(first, i);
+            try
+            {
+                string other = "o" + sum;
+                sum += other.Length;
+                sum += array[i % (array.Length + 1)]; // throws for some
+                object boxed = sum;
+                sum = (long)boxed + 1;
+            }
+            finally
+            {
+                string inFinally = kept + sum;
+                sum += inFinally.Length;
+            }
+            RefAndLong second = MakeRefAndLong(array, i + 1);
+            sum += SumAndCollect(second, i);
+        }
+        catch (IndexOutOfRangeException e) when (IsShorter(kept, 1000 + (int)sum % 7))
+        {
+            string message = e.GetType().Name + kept;
+            sum += message.Length;
+        }
+        return kept + sum;
+    }
+
+    private static bool IsShorter(string s, int length)
+    {
+        string copy = s + "x";
+        return copy.Length < length;
+    }
+
+    private sealed class NestedNode
+    {
+        public NestedNode Inner;
+        public int Value;
+        public string Name = "n";
+        public List<int> Items = new List<int>();
+    }
+
+    // Tier 0 needs little stack for this because the methods that are called have returned at the time of the recursion.
+    // Once they are inlined, their locals must not take part in the frame for good.
+    private static void WriteNodes(NestedNode node, StringBuilder text)
+    {
+        if (node == null)
+        {
+            return;
+        }
+        text.Append(node.Value).Append(',');
+        foreach (int item in node.Items)
+        {
+            text.Append(item);
+            text.Append(';');
+        }
+        KeyValuePair<string, NestedNode> pair = new KeyValuePair<string, NestedNode>(node.Name, node);
+        if (pair.Value != null)
+        {
+            text.Append(pair.Key);
+        }
+        WriteNodes(node.Inner, text);
+        text.Append('}');
+    }
+
+    [Fact]
+    public static void LocalsShareSlots()
+    {
+        int[] array = { 1, 2, 3, 4, 5, 6 };
+        for (int i = 0; i < WarmUp; i++)
+        {
+            int digits = i.ToString().Length;
+            int digitsNext = (i + 1).ToString().Length;
+            // Two values with their array and their text, the text and half of the number, two elements, and the loop
+            long expected = (3 * i + digits) + (1 + digits) + (i / 2) + 4 + (3 * i + 2 + digitsNext) + (6 * i + 12) + 5;
+            Assert.Equal(expected, LocalsOneAfterTheOther(i, array));
+
+            long sum = 3 * i + digits + 1;
+            sum += 1 + sum.ToString().Length;
+            bool throws = i % 7 == 6;
+            sum += throws ? 0 : array[i % 7] + 1;
+            sum += 1 + digits + sum.ToString().Length;
+            sum += throws ? nameof(IndexOutOfRangeException).Length + 1 + digits : 2 * i + 1 + digitsNext + 1;
+            Assert.Equal("k" + i + sum, LocalsAndHandlers(i, array));
+        }
+
+        NestedNode node = null;
+        for (int i = 0; i < 2000; i++)
+        {
+            node = new NestedNode { Value = i, Inner = node };
+            node.Items.Add(i);
+        }
+        string nested = null;
+        for (int i = 0; i < 5; i++)
+        {
+            StringBuilder text = new StringBuilder();
+            WriteNodes(node, text);
+            nested ??= text.ToString();
+            Assert.Equal(nested, text.ToString());
+        }
+        Assert.StartsWith("1999,1999;n1998,1998;n", nested);
+        Assert.EndsWith("0,0;n" + new string('}', 2000), nested);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // The source and the target of a copy become one local if they never hold different values that are still needed
+
+    private struct Point3
+    {
+        public float X, Y, Z;
+        public Point3(float x, float y, float z) { X = x; Y = y; Z = z; }
+    }
+
+    private struct ByteAndObject
+    {
+        public byte B;
+        public object O;
+        public int I;
+    }
+
+    // Both values are needed after the copy, so `a` and `b` can't become one local.
+    [MethodImpl(NoInlining)]
+    private static long SwapInLoop(long a, long b, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            long old = a;
+            a = b;
+            b = old + b;
+        }
+        return a * 1000 + b;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static int OldValueOfIncrement(int[] array)
+    {
+        int index = 0;
+        int result = 0;
+        while (index < array.Length)
+        {
+            int old = index++;
+            result = result * 3 + array[old] * index;
+        }
+        return result;
+    }
+
+    // Only one byte of the slot is written for a small field, but all of the slot of a small local is read.
+    [MethodImpl(NoInlining)]
+    private static int SmallFieldToLocal(byte[] values, int index)
+    {
+        // Their slots are used again, and all bytes of them are set.
+        int negative1 = index * -3;
+        int negative2 = negative1 - 5;
+        int result = negative1 / negative2 + (negative1 ^ negative2);
+        return result * 1000 + SumOfValues(values[index], values[index + 1]);
+    }
+
+    private static int SumOfValues(byte? first, byte? second)
+    {
+        byte a = first is byte value1 && first.HasValue ? value1 : (byte)0;
+        byte b = second is byte value2 && second.HasValue ? value2 : (byte)0;
+        return a + b;
+    }
+
+    // The handler needs the value from before the copy.
+    [MethodImpl(NoInlining)]
+    private static int CopyInTry(int before, int[] array, int index)
+    {
+        int kept = before;
+        try
+        {
+            int next = array[0] * 2;
+            int sum = array[index];
+            kept = next;
+            next = sum * 3;
+            sum += array[index + 1];
+            kept = next;
+            array[0] = sum;
+        }
+        catch (IndexOutOfRangeException)
+        {
+            return kept;
+        }
+        return -kept;
+    }
+
+    // The locals can be the fields of the parameter, until the parameter changes.
+    [MethodImpl(NoInlining)]
+    private static float FieldsOfParameter(Point3 p, float f)
+    {
+        float x = p.X;
+        float y = p.Y;
+        float z = p.Z;
+        float sum = x * y + y * z + z * x;
+        p.Y = f;
+        p.X = sum;
+        return sum + x + y * 10 + p.X * 100 + p.Y * 1000 + p.Z + z;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static float SumOf(Point3 p) => p.X + p.Y * 10 + p.Z * 100;
+
+    // The field is still needed when the local changes.
+    [MethodImpl(NoInlining)]
+    private static float ChangedCopyOfField(Point3 p, int count)
+    {
+        float x = p.X;
+        for (int i = 0; i < count; i++)
+        {
+            x *= 2;
+        }
+        return x + SumOf(p) * 1000;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static Point3 Combine(Point3 a, Point3 b)
+    {
+        float x = a.X * b.X;
+        float y = a.Y + b.X;
+        float z = a.Z - b.Y * x;
+        Point3 result = default;
+        result.X = x;
+        x += y;
+        result.Y = y;
+        y -= z;
+        result.Z = z;
+        z = x * y;
+        return z > 0 ? result : new Point3(z, y, x);
+    }
+
+    [MethodImpl(NoInlining)]
+    private static Point3 CombineInLoop(int count)
+    {
+        Point3 current = new Point3(1, 2, 3);
+        Point3 last = default;
+        for (int i = 0; i < count; i++)
+        {
+            Point3 next = Combine(current, new Point3(1, i, 2));
+            last = current;
+            current = next;
+        }
+        return new Point3(last.X + current.X * 2, last.Y + current.Y * 2, last.Z + current.Z * 2);
+    }
+
+    // The struct and the locals hold references, and a GC runs while only one of them is in use.
+    [MethodImpl(NoInlining)]
+    private static string ReferencesInFields(string text, int i)
+    {
+        ByteAndObject first = new ByteAndObject { O = text + i, I = i };
+        object o = first.O;
+        if (i % 50 == 0)
+        {
+            GC.Collect();
+        }
+        ByteAndObject second = first;
+        second.O = o + "x";
+        string result = (string)second.O + first.O;
+        o = result.Length;
+        first.O = o;
+        return result + first.O + second.I;
+    }
+
+    [Fact]
+    public static void CopiesBetweenLocals()
+    {
+        int[] array = { 5, 7, 11, 13 };
+        byte[] bytes = { 1, 200, 30 };
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Assert.Equal(55089, SwapInLoop(0, 1, 10));
+            Assert.Equal(((5 * 3 + 14) * 3 + 33) * 3 + 52, OldValueOfIncrement(array));
+            Assert.Equal((-3 ^ -8) * 1000 + 200 + 30, SmallFieldToLocal(bytes, 1));
+            array[0] = 5;
+            Assert.Equal(-7 * 3, CopyInTry(i, array, 1));
+            Assert.Equal(7 + 11, array[0]);
+            Assert.Equal(2 * (7 + 11), CopyInTry(i, array, 3));
+            Assert.Equal(i, CopyInTry(i, array, 4));
+            array[0] = 5;
+            Assert.Equal(11 + 1 + 20 + 1100 + 4000 + 3 + 3, FieldsOfParameter(new Point3(1, 2, 3), 4));
+            Assert.Equal(321008, ChangedCopyOfField(new Point3(1, 2, 3), 3));
+            Assert.Equal(new Point3(-9, -7, 15), CombineInLoop(3));
+            Assert.Equal($"t{i}xt{i}{2 * i.ToString().Length + 3}{i}", ReferencesInFields("t", i));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Neighbouring fields are loaded and stored together
+
+    private sealed class FieldsNextToEachOther
+    {
+        public int A, B, C, D, E;
+        public float X, Y, Z;
+    }
+
+    [MethodImpl(NoInlining)]
+    private static void RotateFields(FieldsNextToEachOther from, FieldsNextToEachOther to)
+    {
+        int a = from.A, b = from.B, c = from.C, d = from.D, e = from.E;
+        float x = from.X, y = from.Y, z = from.Z;
+        for (int i = 0; i < 2; i++)
+        {
+            int first = a;
+            a = b;
+            b = c;
+            c = d;
+            d = e;
+            e = first;
+            (x, y, z) = (y, z, x);
+        }
+        to.A = a;
+        to.B = b;
+        to.C = c;
+        to.D = d;
+        to.E = e;
+        to.X = x;
+        to.Y = y;
+        to.Z = z;
+    }
+
+    // Every store changes the value that the next load reads
+    [MethodImpl(NoInlining)]
+    private static int OverlappingFields(int* values)
+    {
+        int a = values[0], b = values[1], c = values[2];
+        int* next = values + 1;
+        next[0] = a;
+        next[1] = b;
+        next[2] = c;
+        a = values[0];
+        b = values[1];
+        c = values[2];
+        int d = values[3];
+        return a * 1000 + b * 100 + c * 10 + d;
+    }
+
+    // The first store changes the lower half of the pointer that the second one uses
+    [MethodImpl(NoInlining)]
+    private static void PointerToItself(int lowerHalf, int value)
+    {
+        int* pointer = (int*)&pointer;
+        pointer[0] = lowerHalf;
+        pointer[1] = value;
+    }
+
+    [Fact]
+    public static void FieldsAreCopiedTogether()
+    {
+        var from = new FieldsNextToEachOther { A = 1, B = 2, C = 3, D = 4, E = 5, X = 1.5f, Y = -0.0f, Z = float.NaN };
+        int* values = stackalloc int[4];
+        for (int i = 0; i < WarmUp; i++)
+        {
+            var to = new FieldsNextToEachOther();
+            RotateFields(from, to);
+            Assert.Equal((3, 4, 5, 1, 2), (to.A, to.B, to.C, to.D, to.E));
+            Assert.Equal((float.NaN, 1.5f, -0.0f), (to.X, to.Y, to.Z));
+            Assert.Throws<NullReferenceException>(() => RotateFields(null, to));
+            Assert.Throws<NullReferenceException>(() => RotateFields(from, null));
+            values[0] = 1;
+            values[1] = 2;
+            values[2] = 3;
+            Assert.Equal(1123, OverlappingFields(values));
+            long twoFields = 0; // on the same stack as the pointer, so the upper halves of their addresses are equal
+            PointerToItself((int)(long)&twoFields, i);
+            Assert.Equal(i, ((int*)&twoFields)[1]);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Combined instructions: one handler runs several instructions that follow each other
+
+    private class Node
+    {
+        public int A;
+        public int B;
+        public Node Next;
+        public int[] Values;
+        public float X;
+    }
+
+    // Every line can throw. What runs before that has to be visible.
+    [MethodImpl(NoInlining)]
+    private static void StoresBeforeException(Node a, Node b, Node c, int i)
+    {
+        a.A = i + 1;
+        b.A = a.A * 2;
+        c.A = b.A + a.A;
+        a.B = c.A - 1;
+        a.Values[i] = b.Next.A;
+        b.B = a.Values[i] + c.Next.Next.A;
+        c.B = 7;
+    }
+
+    // The locals are read after the exception
+    [MethodImpl(NoInlining)]
+    private static string LocalsBeforeException(Node node, int[] values, int i)
+    {
+        int first = 0, second = 0, sum = 0;
+        try
+        {
+            first = values[i];
+            sum += first;
+            second = values[i + 1];
+            sum += second;
+            node = node.Next;
+            sum += node.A;
+            values[i] = sum;
+        }
+        catch (Exception e)
+        {
+            return $"{e.GetType().Name} {first} {second} {sum} {node == null}";
+        }
+        return $"{first} {second} {sum}";
+    }
+
+    // Branches to instructions that can be in the middle of a combination
+    [MethodImpl(NoInlining)]
+    private static int JumpIntoTheMiddle(Node node, int[] values, int i, int kind, int count)
+    {
+        int a = 100, b = 10;
+        switch (kind)
+        {
+            case 0: goto Load;
+            case 1: goto Add;
+            case 2: goto Store;
+            case 3: goto Loop;
+        }
+        a = values[i] + 5;
+        b = a;
+    Load:
+        a = node.A;
+    Add:
+        b = a + b;
+    Store:
+        node.B = b;
+        a = node.B & 31;
+    Loop:
+        b -= 7;
+        if (--count > 0)
+        {
+            goto Add;
+        }
+        return a * 1000 + b;
+    }
+
+    // Results of 4 and 1 bytes that are used as such, and extended ones
+    [MethodImpl(NoInlining)]
+    private static long SmallResults(int[] values, long[] longs, byte[] bytes, int i)
+    {
+        long sum = 0;
+        for (int k = 0; k < values.Length; k++)
+        {
+            int value = values[k];
+            sum += (uint)value;
+            sum ^= longs[value & i];
+            byte small = (byte)value;
+            bytes[k] = small;
+            sum += small + (sbyte)value + (short)(value >> 3);
+            int next = (int)longs[k] + value;
+            longs[k] = next;
+            sum -= (uint)next > (uint)value ? next : -value;
+        }
+        return sum;
+    }
+
+    // A collection moves the nodes while the loop runs
+    [MethodImpl(NoInlining)]
+    private static int WalkList(int count, StrongBox<bool> stop)
+    {
+        Node first = null;
+        for (int i = 0; i < count; i++)
+        {
+            first = new Node { A = i, Next = first, Values = new[] { i } };
+        }
+        int sum = 0;
+        do
+        {
+            sum = 0;
+            for (Node node = first; node != null; node = node.Next)
+            {
+                sum += node.A;
+                node.B = sum;
+                node.X += node.Values[0] * 0.5f;
+            }
+        }
+        while (!Volatile.Read(ref stop.Value));
+        return sum;
+    }
+
+    [Fact]
+    public static void CombinedInstructions()
+    {
+        for (int i = 0; i < WarmUp; i++)
+        {
+            Node Create(bool full) => new Node { Values = new int[3], Next = full ? new Node { A = 5, Next = new Node { A = 6 } } : null };
+
+            Node a = Create(true), b = Create(true), c = Create(true);
+            StoresBeforeException(a, b, c, 1);
+            Assert.Equal((2, 4, 6, 5, 5, 11, 7), (a.A, b.A, c.A, a.B, a.Values[1], b.B, c.B));
+
+            c = Create(true);
+            Exception e = Assert.Throws<NullReferenceException>(() => StoresBeforeException(a, null, c, 0));
+            int secondLine = GetILOffset(e, nameof(StoresBeforeException));
+            Assert.Equal((1, 0, 5), (a.A, c.A, a.B));
+            e = Assert.Throws<NullReferenceException>(() => StoresBeforeException(a, b, null, 2));
+            int thirdLine = GetILOffset(e, nameof(StoresBeforeException));
+            Assert.Equal((3, 6, 5), (a.A, b.A, a.B));
+            e = Assert.Throws<IndexOutOfRangeException>(() => StoresBeforeException(a, b, c, 3));
+            int fifthLine = GetILOffset(e, nameof(StoresBeforeException));
+            Assert.Equal((4, 8, 12, 11, 11), (a.A, b.A, c.A, a.B, b.B));
+            b = Create(false);
+            e = Assert.Throws<NullReferenceException>(() => StoresBeforeException(a, b, c, 0));
+            Assert.Equal((1, 2, 3, 2, 0), (a.A, b.A, c.A, a.B, a.Values[0]));
+            b = Create(true);
+            c = Create(false);
+            e = Assert.Throws<NullReferenceException>(() => StoresBeforeException(a, b, c, 0));
+            int sixthLine = GetILOffset(e, nameof(StoresBeforeException));
+            Assert.Equal((1, 2, 3, 2, 5, 0), (a.A, b.A, c.A, a.B, a.Values[0], b.B));
+            if (HasOptimizer()) // compiled code can share the throw
+            {
+                Assert.True((0 < secondLine) && (secondLine < thirdLine) && (thirdLine < fifthLine) && (fifthLine <= sixthLine));
+            }
+
+            Assert.Equal("1 2 8", LocalsBeforeException(Create(true), new[] { 1, 2 }, 0));
+            Assert.Equal("IndexOutOfRangeException 2 0 2 False", LocalsBeforeException(Create(true), new[] { 1, 2 }, 1));
+            Assert.Equal("IndexOutOfRangeException 0 0 0 False", LocalsBeforeException(Create(true), new[] { 1, 2 }, 2));
+            Assert.Equal("NullReferenceException 1 2 3 True", LocalsBeforeException(Create(false), new[] { 1, 2 }, 0));
+            Assert.Equal("NullReferenceException 1 2 3 True", LocalsBeforeException(null, new[] { 1, 2 }, 0));
+
+            Node node = new Node { A = 60 };
+            Assert.Equal((3060, 67), (JumpIntoTheMiddle(node, new[] { 1, 40 }, 1, 0, 3), node.B));
+            Assert.Equal((3124, 131), (JumpIntoTheMiddle(node, new[] { 1, 40 }, 1, 1, 3), node.B));
+            Assert.Equal((19012, 19), (JumpIntoTheMiddle(node, new[] { 1, 40 }, 1, 2, 3), node.B));
+            Assert.Equal((7096, 103), (JumpIntoTheMiddle(node, new[] { 1, 40 }, 1, 3, 3), node.B));
+            Assert.Equal((15104, 111), (JumpIntoTheMiddle(node, new[] { 1, 40 }, 1, 4, 3), node.B));
+
+            byte[] bytes = new byte[4];
+            long[] longs = { 1, -2, long.MaxValue, 1L << 40 };
+            Assert.Equal(1108712372653, SmallResults(new[] { 5, -1, 0x12345678, int.MinValue }, longs, bytes, 3));
+            Assert.Equal("5 255 120 0", string.Join(' ', bytes));
+            Assert.Equal("6 -3 305419895 -2147483648", string.Join(' ', longs));
+        }
+
+        var stop = new StrongBox<bool>();
+        Task<int>[] walks = new Task<int>[2];
+        for (int i = 0; i < walks.Length; i++)
+        {
+            walks[i] = Task.Run(() => WalkList(1000, stop));
+        }
+        for (int i = 0; i < 100; i++)
+        {
+            GC.Collect(i % 3);
+            Thread.Sleep(1);
+        }
+        stop.Value = true;
+        foreach (Task<int> walk in walks)
+        {
+            Assert.Equal(499500, walk.Result);
+        }
     }
 
     // ------------------------------------------------------------------------------------------------------------

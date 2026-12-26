@@ -605,7 +605,13 @@ protected:
 #endif // DACCESS_COMPILE
 
 #if defined(TARGET_UNIX) && !defined(DACCESS_COMPILE)
-    ~Frame() { PopIfChained(); }
+    ~Frame()
+    {
+        if (m_Next != NULL)
+        {
+            PopIfChained();
+        }
+    }
 
     void PopIfChained();
 #endif // TARGET_UNIX && !DACCESS_COMPILE
@@ -2385,7 +2391,7 @@ public:
     static TADDR DummyCallerIP;
 
 #ifndef DACCESS_COMPILE
-    InterpreterFrame(TransitionBlock* pTransitionBlock, InterpMethodContextFrame* pContextFrame)
+    InterpreterFrame(Thread* pThread, TransitionBlock* pTransitionBlock, InterpMethodContextFrame* pContextFrame)
         : FramedMethodFrame(FrameIdentifier::InterpreterFrame, pTransitionBlock, NULL),
         m_pTopInterpMethodContextFrame(pContextFrame),
         m_isFaulting(false),
@@ -2396,7 +2402,19 @@ public:
         , m_continuation(NULL)
     {
         WRAPPER_NO_CONTRACT;
-        Push();
+        Push(pThread);
+    }
+
+    void SetExceptionClauseArgs(struct ExceptionClauseArgs* pExceptionClauseArgs)
+    {
+        LIMITED_METHOD_CONTRACT;
+        m_pExceptionClauseArgs = pExceptionClauseArgs;
+    }
+
+    struct ExceptionClauseArgs* GetExceptionClauseArgs()
+    {
+        LIMITED_METHOD_CONTRACT;
+        return m_pExceptionClauseArgs;
     }
 
     void SetTopInterpMethodContextFrame(InterpMethodContextFrame* pTopInterpMethodContextFrame)
@@ -2514,6 +2532,8 @@ private:
     TADDR m_SSP;
 #endif // HOST_AMD64 && HOST_WINDOWS
     PTR_Object m_continuation;
+    // Only set if an exception clause is executed
+    struct ExceptionClauseArgs* m_pExceptionClauseArgs;
 
     friend struct cdac_data<InterpreterFrame>;
 };

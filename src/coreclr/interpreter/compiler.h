@@ -917,6 +917,7 @@ private:
     void *m_asyncResumeFuncPtr = NULL;
     bool m_isAsyncMethodWithContextSaveRestore = false;
     bool m_isAsyncVersionOfSyncMethod = false;
+    bool m_hasLocalloc = false;
     int32_t m_asyncFinallyStartOffset = -1; // If the method is async, this is the offset of the start of the fault handler
 
     bool m_shadowCopyOfThisPointerActuallyNeeded = false;
@@ -1071,6 +1072,7 @@ private:
     int32_t m_methodCodeSize; // code size measured in int32_t slots, instead of bytes
     int32_t* m_pDebugMethodEnterSeqPointSlot = nullptr; // fixup slot for first seq point offset in INTOP_DEBUG_METHOD_ENTER
 
+    void FixLocallocRet();
     void AllocOffsets();
     int32_t ComputeCodeSize();
     void EmitCode();
