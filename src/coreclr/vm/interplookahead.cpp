@@ -543,6 +543,10 @@ void InterpreterLookahead::OnCompiled(MethodDesc* pMD, CalleeList& callees, CEEI
     {
         return;
     }
+    if (pMD->IsILStub())
+    {
+        return; // its IL has been freed already, see CEEInfo::MethodCompileComplete
+    }
 
     EX_TRY
     {
