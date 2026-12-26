@@ -1,6 +1,4 @@
 [
   {"task": "queue-steady", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "queue-steady", "arch": "x64", "os": "windows-2022"},
-  {"task": "cc-batch", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "cc-batch", "arch": "x64", "os": "windows-2022"}
+  {"task": "queue-steady", "arch": "x64", "os": "windows-2022"}
 ]

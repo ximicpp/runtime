@@ -1,7 +1,7 @@
 """Runs the official tests of the type loader, of reflection and of generics with four builds: Checked and Release, each without and with
 the patches. A test counts as failed if it fails with the patches only, also when it runs again.
 --versions name=directory ... uses existing builds instead (each directory is a Core_Root)"""
-import argparse, glob, os, pathlib, shutil, subprocess, sys, tempfile, time
+import argparse, glob, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 p = argparse.ArgumentParser()
@@ -85,6 +85,20 @@ show(f"{', '.join(versions)}; {os.cpu_count()} CPUs, {free:.0f} GB free\n")
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 
 
+running = {}
+
+
+def terminated(*_):
+    """Something on the machine ends all processes: say what was running, and go on"""
+    print("SIGTERM, running:", list(running.values()), flush=True)
+    if os.path.exists("/proc/meminfo"):
+        print(*open("/proc/meminfo").read().splitlines()[:3], flush=True)
+
+
+if not WINDOWS:
+    signal.signal(signal.SIGTERM, terminated)
+
+
 def run(version, dll, *arguments, settings={}, timeout=a.timeout):
     root = versions[version]
     directory = tempfile.mkdtemp(dir=work)
@@ -92,6 +106,7 @@ def run(version, dll, *arguments, settings={}, timeout=a.timeout):
     with open(log, "wb") as f:
         process = subprocess.Popen([str(root / ("corerun" + exe)), str(dll), *map(str, arguments)], cwd=directory, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS,
                                    env={**clean, "CORE_ROOT": str(root), "CORE_LIBRARIES": str(root), "DOTNET_DbgEnableMiniDump": "0", **settings})
+        running[process.pid] = f"{version} {pathlib.Path(dll).name}"
         try:
             code = process.wait(timeout)
         except subprocess.TimeoutExpired:
@@ -101,6 +116,7 @@ def run(version, dll, *arguments, settings={}, timeout=a.timeout):
                 os.killpg(process.pid, 9)
             process.wait()
             code = "timeout"
+        running.pop(process.pid, None)
     text = log.read_text(errors="replace")
     shutil.rmtree(directory, ignore_errors=True)
     return code, text
@@ -116,21 +132,35 @@ response.write_text("\n".join(["-nologo", "-optimize+", "-langversion:preview", 
 command(sdk / ("dotnet" + exe), glob.glob(str(sdk / "sdk/*/Roslyn/bincore/csc.dll"))[-1], "-noconfig", f"@{response}")
 
 
+def tables(version, settings):
+    """Exit code, last line, interface tables, assertions (without process and thread numbers) and the whole output"""
+    files = sorted(f for f in versions[version].glob("*.dll") if f.name.startswith(("System.", "Microsoft.")) and "Native" not in f.name)
+    table = work / f"{version.replace(' ', '-')}.txt"
+    table.unlink(missing_ok=True)
+    start = time.time()
+    code, text = run(version, work / "AllTypes.dll", *files, settings={"XOUT": str(table), "XMAPS": "1", **settings}, timeout=2400)
+    last = text.strip().splitlines()[-1].strip() if text.strip() else "no output"
+    # The line numbers differ between main and the patches
+    asserts = [f"{re.sub('0x[0-9a-fA-F]+', '0x', ' '.join(e.split()))} ({f.replace(chr(92), '/').split('/')[-1]})" for e, f in re.findall(r"^Assert failure\(PID[^)]*\): (.*?)\n\s*File: (.*?):\d+", text, re.M | re.S)]
+    data = table.read_bytes() if table.exists() else b""
+    show(f"- {version}: exit code {code}, {last if code == 100 else 'did not finish'}, {len(data) / 1e6:.1f} MB of interface tables, {len(asserts)} assertions, {time.time() - start:.0f} s")
+    return code, last, data, asserts, text
+
+
 def all_types(configuration):
-    results = []
-    for state in ("main", "patched"):
-        version, start = f"{configuration} {state}", time.time()
-        files = sorted(f for f in versions[version].glob("*.dll") if f.name.startswith(("System.", "Microsoft.")) and "Native" not in f.name)
-        table = work / f"{configuration}-{state}.txt"
-        code, text = run(version, work / "AllTypes.dll", *files, settings={"XOUT": str(table), "XMAPS": "1"}, timeout=2400)
-        last = text.strip().splitlines()[-1] if text.strip() else "no output"
-        results.append((code, last, table.read_bytes() if table.exists() else b""))
-        show(f"- {version}: exit code {code}, {last}, {len(results[-1][2]) / 1e6:.1f} MB of interface tables, {time.time() - start:.0f} s")
-    main, patched = results
-    if main[0] != 100 or patched != main or len(main[2]) < 1000000:
+    main, patched = (tables(f"{configuration} {state}", {}) for state in ("main", "patched"))
+    if main[0] != 100 and main[3]:
+        # An assertion of main ends the program: compare again with all assertions ignored
+        text = main[4][main[4].index("Assert failure"):]
+        print("--- main", text[:6000], "---", sep="\n", flush=True)
+        show(f"  main ends with an assertion: `{main[3][0]}`; with the patches: `{patched[3][0] if patched[3] else 'none'}`. Again with DOTNET_ContinueOnAssert=1:")
+        main, patched = (tables(f"{configuration} {state}", {"DOTNET_ContinueOnAssert": "1", "DOTNET_AssertStacktrace": "0"}) for state in ("main", "patched"))
+        for text in sorted({*main[3], *patched[3]}):
+            show(f"  - `{text[:300]}`: main {main[3].count(text)}, patched {patched[3].count(text)}")
+    if main[0] != 100 or patched[:4] != main[:4] or len(main[2]) < 1000000:
         failures.append(f"all types {configuration}")
-        for state, r in zip(("main", "patched"), results):
-            print(f"--- {state}", r[1])
+        for state, r in zip(("main", "patched"), (main, patched)):
+            print(f"--- {state}", r[4][-3000:], sep="\n", flush=True)
         different = [(x, y) for x, y in zip(main[2].splitlines(), patched[2].splitlines()) if x != y]
         show(f"  {len(different)} different lines, the first ones: {[tuple(z.decode(errors='replace')[:200] for z in d) for d in different[:5]]}")
 
@@ -150,7 +180,6 @@ for f in tests.rglob("*" + script):
 
 def variables(dll):
     """The variables that the project of a test sets, from its script"""
-    import re
     text = dll.with_suffix(script).read_text(errors="replace")
     return {k: v.strip().strip("'\"") for k, v in re.findall(r"^(?:set|export) (DOTNET_\w+)=([^\"\r\n]*)", text, re.M) if "%" not in v and "$" not in v}
 
@@ -169,8 +198,11 @@ show(f"\n{len(programs)} official tests: " + ", ".join(f"{d} {sum(n.startswith(d
 if len(programs) < a.least:
     failures.append(f"only {len(programs)} tests")
 both, done = {c: [] for c in configurations}, 0
-with ThreadPoolExecutor(3) as pool:
-    for name, configuration, main, patched, again in pool.map(lambda x: one(*x), [(n, c) for c in configurations[::-1] for n in sorted(programs)]):
+# Tests that need several GB run alone
+large = [n for n in sorted(programs) if any(x in n.lower() for x in ("22348", "largearray", "delete_next_card_table"))]
+every = [[(n, c) for c in configurations[::-1] for n in names] for names in ([n for n in sorted(programs) if n not in large], large)]
+with ThreadPoolExecutor(3) as pool, ThreadPoolExecutor(1) as alone:
+    for name, configuration, main, patched, again in (r for p, jobs in ((pool, every[0]), (alone, every[1])) for r in [p.submit(one, *x) for x in jobs] for r in [r.result()]):
         done += 1
         count += 1
         if done % 100 == 0:
