@@ -179,6 +179,7 @@
     <Compile Include="..\Regression_ro_2\Runtime_133963.cs" />
     <Compile Include="..\Regression_ro_2\Runtime_133966.cs" />
     <Compile Include="..\Regression_ro_2\Runtime_133714.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_133585.cs" />
   </ItemGroup>
   <Import Project="$(TestSourceDir)MergedTestRunner.targets" />
 </Project>
