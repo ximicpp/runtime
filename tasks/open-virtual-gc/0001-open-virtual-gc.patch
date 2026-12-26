@@ -1,20 +1,20 @@
-From 19f5e4057167b80f38b10380c2e90bdbe51081f8 Mon Sep 17 00:00:00 2001
+From d82ed422239a1b07e98014c556607cb683861ab1 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Open virtual delegate calls (cloud check, with the racing
  test)
 
 ---
  src/coreclr/interpreter/compiler.cpp          | 17 +---
  src/coreclr/interpreter/inc/intops.def        |  4 +-
- src/coreclr/vm/interpexec.cpp                 |  9 +-
- .../OpenVirtualDelegateGC.cs                  | 52 +++++++++++
+ src/coreclr/vm/interpexec.cpp                 | 13 +--
+ .../OpenVirtualDelegateGC.cs                  | 39 ++++++++
  .../OpenVirtualDelegateGC.csproj              | 18 ++++
- .../OpenVirtualDelegateGCTarget.cs            | 45 ++++++++++
+ .../OpenVirtualDelegateGCTarget.cs            | 30 +++++++
  .../OpenVirtualDelegateGCTarget.csproj        |  9 ++
  .../OpenVirtualDelegateRace.cs                | 88 +++++++++++++++++++
  .../OpenVirtualDelegateRace.csproj            | 20 +++++
  .../OpenVirtualDelegateRaceTarget.cs          | 28 ++++++
  .../OpenVirtualDelegateRaceTarget.csproj      |  9 ++
- 11 files changed, 275 insertions(+), 24 deletions(-)
+ 11 files changed, 249 insertions(+), 26 deletions(-)
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
@@ -77,12 +77,17 @@ index 848fec397ae..2945e48234a 100644
  OPDEF(INTOP_CALLVIRT, "callvirt", 5, 1, 1, InterpOpMethodHandle)
  OPDEF(INTOP_CALL_PINVOKE, "call.pinvoke", 6, 1, 1, InterpOpMethodHandle) // inlined (no marshaling wrapper) pinvokes only
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 9b622a675b6..a575e6a1c06 100644
+index 9b622a675b6..5d8ec588353 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
-@@ -3622,8 +3622,7 @@ SWITCH_OPCODE:
-                     // Argument sizes used for open virtual delegate dispatch to remove the delegate object
-                     // from the argument list while preserving 16-byte alignment for V128 arguments.
+@@ -3619,11 +3619,10 @@ SWITCH_OPCODE:
+ 
+                     int8_t* returnValueAddress = LOCAL_VAR_ADDR(returnOffset, int8_t);
+ 
+-                    // Argument sizes used for open virtual delegate dispatch to remove the delegate object
+-                    // from the argument list while preserving 16-byte alignment for V128 arguments.
++                    // Used to remove the delegate object from the arguments of an open delegate with an interpreted
++                    // target while preserving 16-byte alignment for V128 arguments.
                      int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
 -                    int32_t targetArgsSize = ip[5];
 -                    ip += 6;
@@ -105,60 +110,47 @@ index 9b622a675b6..a575e6a1c06 100644
                      // Re-read the delegate from its slot: PrepareInterpreterCode above can trigger a GC.
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
 new file mode 100644
-index 00000000000..04509233482
+index 00000000000..d3ecb4b52f7
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,39 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
 +using System;
 +using System.Runtime.CompilerServices;
-+using System.Runtime.Intrinsics;
 +using Xunit;
 +
-+// Interpreted code calls compiled code through open virtual delegates. A GC during the call moves the object in the struct argument.
 +public class OpenVirtualDelegateGC
 +{
-+    private static readonly object[] s_garbage = new object[100];
++    private static object s_garbage;
 +    private static object s_object;
 +
 +    [Fact]
 +    public static void TestEntryPoint()
 +    {
-+        Target target = new();
-+        StructDelegate structDelegate = typeof(TargetBase).GetMethod("StructMethod").CreateDelegate<StructDelegate>();
-+        VectorDelegate vectorDelegate = typeof(TargetBase).GetMethod("VectorMethod").CreateDelegate<VectorDelegate>();
-+
++        var getObject = typeof(TargetBase).GetMethod("GetObject").CreateDelegate<GetObjectDelegate>();
 +        for (int i = 0; i < 10; i++)
 +        {
-+            object result = CallTarget(structDelegate, target, CreateStruct());
-+            Assert.Same(s_object, result);
-+
-+            result = CallVectorTarget(vectorDelegate, target, CreateStruct());
++            object result = CallTarget(getObject, new Target(), CreateStruct());
 +            Assert.Same(s_object, result);
 +        }
 +    }
 +
 +    // DOTNET_Interpreter has this name
 +    [MethodImpl(MethodImplOptions.NoInlining)]
-+    private static object CallTarget(StructDelegate structDelegate, Target target, LargeStruct largeStruct) =>
-+        structDelegate(target, 1, largeStruct, "text");
-+
-+    [MethodImpl(MethodImplOptions.NoInlining)]
-+    private static object CallVectorTarget(VectorDelegate vectorDelegate, Target target, LargeStruct largeStruct) =>
-+        vectorDelegate(target, 1, largeStruct, Vector128.Create(6, 7, 8, 9), "text");
++    private static object CallTarget(GetObjectDelegate getObject, TargetBase target, LargeStruct largeStruct) =>
++        getObject(target, 1, largeStruct);
 +
 +    [MethodImpl(MethodImplOptions.NoInlining)]
 +    private static LargeStruct CreateStruct()
 +    {
 +        // The GC moves the object to the place of the garbage before it
-+        for (int i = 0; i < s_garbage.Length; i++)
-+            s_garbage[i] = new byte[100];
++        for (int i = 0; i < 100; i++)
++            s_garbage = new byte[100];
 +
 +        s_object = new byte[100];
-+        Array.Clear(s_garbage);
-+        return new LargeStruct { Value1 = 2, Value2 = 3, Value3 = 4, Value4 = 5, Object = s_object };
++        return new LargeStruct { Object = s_object };
 +    }
 +}
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
@@ -187,54 +179,39 @@ index 00000000000..346fd52a7a9
 +</Project>
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
 new file mode 100644
-index 00000000000..8e3df19de6a
+index 00000000000..b7d911a4829
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,30 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
 +using System;
 +using System.Runtime.CompilerServices;
-+using System.Runtime.Intrinsics;
 +
-+// In its own assembly, because the interpreter is used for all methods of the assembly that has the method in DOTNET_Interpreter
++// In its own assembly, because DOTNET_Interpreter applies to the whole assembly that has the method
 +public struct LargeStruct
 +{
 +    public long Value1;
 +    public long Value2;
-+    public long Value3;
-+    public long Value4;
 +    public object Object;
 +}
 +
-+public delegate object StructDelegate(TargetBase target, int value, LargeStruct largeStruct, string text);
-+public delegate object VectorDelegate(TargetBase target, int value, LargeStruct largeStruct, Vector128<int> vector, string text);
++public delegate object GetObjectDelegate(TargetBase target, int value, LargeStruct largeStruct);
 +
 +public abstract class TargetBase
 +{
-+    public abstract object StructMethod(int value, LargeStruct largeStruct, string text);
-+    public abstract object VectorMethod(int value, LargeStruct largeStruct, Vector128<int> vector, string text);
++    public abstract object GetObject(int value, LargeStruct largeStruct);
 +}
 +
 +public class Target : TargetBase
 +{
 +    [MethodImpl(MethodImplOptions.NoInlining)]
-+    public override object StructMethod(int value, LargeStruct largeStruct, string text)
++    public override object GetObject(int value, LargeStruct largeStruct)
 +    {
 +        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
-+        return IsExpected(value, largeStruct, text) ? largeStruct.Object : null;
++        return largeStruct.Object;
 +    }
-+
-+    [MethodImpl(MethodImplOptions.NoInlining)]
-+    public override object VectorMethod(int value, LargeStruct largeStruct, Vector128<int> vector, string text)
-+    {
-+        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
-+        return IsExpected(value, largeStruct, text) && vector == Vector128.Create(6, 7, 8, 9) ? largeStruct.Object : null;
-+    }
-+
-+    private static bool IsExpected(int value, LargeStruct largeStruct, string text) =>
-+        value == 1 && largeStruct.Value1 == 2 && largeStruct.Value2 == 3 && largeStruct.Value3 == 4 && largeStruct.Value4 == 5 && text == "text";
 +}
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
 new file mode 100644

@@ -1,0 +1,209 @@
+From 643cd7007ab6ed0c4fec6bb3311b7c93cea21e41 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Fix crossgen2 field offsets in classes derived from a
+ sequential class
+
+crossgen2 and the runtime disagreed about where the fields of a class start
+when its base class has LayoutKind.Sequential, so ReadyToRun code used wrong
+field offsets:
+
+- The runtime aligns the end of a class with sequential layout to its largest
+  field alignment. crossgen2 did that only for structs.
+- If the base class is in another module or contains a struct from another
+  module (e.g. Guid), crossgen2 aligned the start of the derived class to the
+  pointer size. The runtime does that only for auto layout.
+
+NativeAOT uses the same code: native code called through P/Invoke got such
+classes with a wrong layout.
+---
+ .../Common/MetadataFieldLayoutAlgorithm.cs    | 32 ++++++++-
+ .../ArchitectureSpecificFieldLayoutTests.cs   | 21 +++---
+ .../fieldlayout/fieldlayouttests.cs           | 68 +++++++++++++++++++
+ 3 files changed, 110 insertions(+), 11 deletions(-)
+
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs b/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
+index 048bdd340b2..dd961842f0e 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
+@@ -435,8 +435,9 @@ protected ComputedInstanceFieldLayout ComputeSequentialFieldLayout(MetadataType
+             // For types inheriting from another type, field offsets continue on from where they left off
+             // For reference types, we calculate field alignment as if the address after the method table pointer
+             // has offset 0 (on 32-bit platforms, this location is guaranteed to be 8-aligned).
++            // The runtime aligns the end of the base class only for auto layout.
+             LayoutInt offsetBias = !type.IsValueType ? new LayoutInt(type.Context.Target.PointerSize) : LayoutInt.Zero;
+-            LayoutInt cumulativeInstanceFieldPos = CalculateFieldBaseOffset(type, requiresAlign8: false, requiresAlignedBase: false) - offsetBias;
++            LayoutInt cumulativeInstanceFieldPos = !type.IsValueType ? type.BaseType.InstanceByteCountUnaligned - offsetBias : LayoutInt.Zero;
+ 
+             LayoutInt largestAlignmentRequirement = LayoutInt.One;
+             int fieldOrdinal = 0;
+@@ -480,6 +481,13 @@ protected ComputedInstanceFieldLayout ComputeSequentialFieldLayout(MetadataType
+                 fieldOrdinal++;
+             }
+ 
++            // The fields of a derived class start where this class ends. Unless the class has an explicit size,
++            // the runtime aligns this end, like for structs.
++            if (!type.IsValueType && layoutMetadata.Size == 0)
++            {
++                cumulativeInstanceFieldPos = AlignUpInstanceFieldOffset(cumulativeInstanceFieldPos, ComputeSequentialClassAlignment(type), type.Context.Target);
++            }
++
+             SizeAndAlignment instanceByteSizeAndAlignment;
+             var instanceSizeAndAlignment = ComputeInstanceSize(
+                 type,
+@@ -510,6 +518,28 @@ protected ComputedInstanceFieldLayout ComputeSequentialFieldLayout(MetadataType
+             return computedLayout;
+         }
+ 
++        /// <summary>
++        /// Computes the largest alignment of the fields of a class with sequential layout. The base class counts as the first field.
++        /// </summary>
++        private static LayoutInt ComputeSequentialClassAlignment(MetadataType type)
++        {
++            if (!type.IsSequentialLayout)
++                return LayoutInt.One;
++
++            int packingSize = ComputePackingSize(type, type.GetClassLayout());
++            LayoutInt alignment = LayoutInt.Min(ComputeSequentialClassAlignment(type.BaseType), new LayoutInt(packingSize));
++
++            foreach (var field in type.GetFields())
++            {
++                if (field.IsStatic)
++                    continue;
++
++                alignment = LayoutInt.Max(alignment, ComputeFieldSizeAndAlignment(field.FieldType.UnderlyingType, hasLayout: true, packingSize, out _).Alignment);
++            }
++
++            return alignment;
++        }
++
+         protected ComputedInstanceFieldLayout ComputeCStructFieldLayout(MetadataType type, int numInstanceFields)
+         {
+             if (type.ContainsGCPointers || type.IsByRefLike || !type.IsValueType)
+diff --git a/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs b/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs
+index 4653c32a042..7059f9d2e4f 100644
+--- a/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs
++++ b/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs
+@@ -81,13 +81,14 @@ public void TestInstanceLayoutDoubleBool()
+             Assert.Equal(0x8, tARM.InstanceByteAlignment.AsInt);
+             Assert.Equal(0x4, tX86.InstanceByteAlignment.AsInt);
+ 
+-            Assert.Equal(0x11, tX64.InstanceByteCountUnaligned.AsInt);
+-            Assert.Equal(0xD, tARM.InstanceByteCountUnaligned.AsInt);
+-            Assert.Equal(0xD, tX86.InstanceByteCountUnaligned.AsInt);
++            // The runtime aligns the end of a class with sequential layout like the end of a struct
++            Assert.Equal(0x18, tX64.InstanceByteCountUnaligned.AsInt);
++            Assert.Equal(0x14, tARM.InstanceByteCountUnaligned.AsInt);
++            Assert.Equal(0x14, tX86.InstanceByteCountUnaligned.AsInt);
+ 
+             Assert.Equal(0x18, tX64.InstanceByteCount.AsInt);
+-            Assert.Equal(0x10, tARM.InstanceByteCount.AsInt);
+-            Assert.Equal(0x10, tX86.InstanceByteCount.AsInt);
++            Assert.Equal(0x18, tARM.InstanceByteCount.AsInt);
++            Assert.Equal(0x14, tX86.InstanceByteCount.AsInt);
+         }
+ 
+         [Fact]
+@@ -101,13 +102,13 @@ public void TestInstanceLayoutBoolDoubleBool()
+             Assert.Equal(0x8, tARM.InstanceByteAlignment.AsInt);
+             Assert.Equal(0x4, tX86.InstanceByteAlignment.AsInt);
+ 
+-            Assert.Equal(0x19, tX64.InstanceByteCountUnaligned.AsInt);
+-            Assert.Equal(0x15, tARM.InstanceByteCountUnaligned.AsInt);
+-            Assert.Equal(0x15, tX86.InstanceByteCountUnaligned.AsInt);
++            Assert.Equal(0x20, tX64.InstanceByteCountUnaligned.AsInt);
++            Assert.Equal(0x1C, tARM.InstanceByteCountUnaligned.AsInt);
++            Assert.Equal(0x1C, tX86.InstanceByteCountUnaligned.AsInt);
+ 
+             Assert.Equal(0x20, tX64.InstanceByteCount.AsInt);
+-            Assert.Equal(0x18, tARM.InstanceByteCount.AsInt);
+-            Assert.Equal(0x18, tX86.InstanceByteCount.AsInt);
++            Assert.Equal(0x20, tARM.InstanceByteCount.AsInt);
++            Assert.Equal(0x1C, tX86.InstanceByteCount.AsInt);
+         }
+ 
+         [Fact]
+diff --git a/src/tests/readytorun/fieldlayout/fieldlayouttests.cs b/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
+index 3cfbf367141..d02439d34f5 100644
+--- a/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
++++ b/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
+@@ -14,6 +14,7 @@ public static void TestEntryPoint()
+         ContainsGCPointersFieldsTest.Test();
+ //        ExplicitTest.Test(); // Explicit layout is known to not quite match the runtime, and if enabled this set of tests will fail.
+         SequentialTest.Test();
++        SequentialBaseClassTest.Test();
+         AutoTest.Test();
+         EnumAlignmentTest.Test();
+         AutoTestWithVector128.Test();
+@@ -252,6 +253,73 @@ public static void Test()
+     }
+ }
+ 
++// The fields of a class start where its base class ends. For a base class with sequential layout, this end includes padding.
++// The field offsets compiled into R2R code must match the offsets the runtime uses (observed via reflection).
++class SequentialBaseClassTest
++{
++    [StructLayout(LayoutKind.Sequential)]
++    public class SequentialBase
++    {
++        public int BaseInt;
++        public byte BaseByte;
++    }
++
++    public class AutoDerived : SequentialBase
++    {
++        public byte Byte;
++        public short Short;
++    }
++
++    [StructLayout(LayoutKind.Sequential, Pack = 2)]
++    public class SequentialDerived : SequentialBase
++    {
++        public byte MiddleByte;
++    }
++
++    public class AutoDerivedFromSequentialDerived : SequentialDerived
++    {
++        public byte Byte;
++    }
++
++    [StructLayout(LayoutKind.Sequential)]
++    public class SequentialBaseWithGuid
++    {
++        public Guid BaseGuid;
++        public int BaseInt;
++    }
++
++    [StructLayout(LayoutKind.Sequential)]
++    public class SequentialDerivedFromBaseWithGuid : SequentialBaseWithGuid
++    {
++        public int Int;
++    }
++
++    public static void Test()
++    {
++        AutoDerived derived = new AutoDerived();
++        derived.BaseByte = 1;
++        derived.Byte = 2;
++        derived.Short = 3;
++        Assert.Equal((byte)1, GetField(derived, nameof(derived.BaseByte)));
++        Assert.Equal((byte)2, GetField(derived, nameof(derived.Byte)));
++        Assert.Equal((short)3, GetField(derived, nameof(derived.Short)));
++
++        AutoDerivedFromSequentialDerived derived2 = new AutoDerivedFromSequentialDerived();
++        derived2.MiddleByte = 4;
++        derived2.Byte = 5;
++        Assert.Equal((byte)4, GetField(derived2, nameof(derived2.MiddleByte)));
++        Assert.Equal((byte)5, GetField(derived2, nameof(derived2.Byte)));
++
++        SequentialDerivedFromBaseWithGuid derived3 = new SequentialDerivedFromBaseWithGuid();
++        derived3.BaseInt = 6;
++        derived3.Int = 7;
++        Assert.Equal(6, GetField(derived3, nameof(derived3.BaseInt)));
++        Assert.Equal(7, GetField(derived3, nameof(derived3.Int)));
++    }
++
++    private static object GetField(object obj, string name) => obj.GetType().GetField(name)!.GetValue(obj)!;
++}
++
+ class SequentialTest
+ {
+     static Sequential.Class1 _fld1 = new Sequential.Class1();

@@ -298,5 +298,6 @@
     "after": "RESULT: all"
   },
   "r46-main-build": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "c623110855ba883b43c253139e6eb16bd5fc8168", "release": "clr+clr.interpjit", "configuration": "Checked", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"},
-  "r46-1101-build": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "9129c693b3e5ee5ee55ecff1508b30e725a605d9", "release": "clr+clr.interpjit", "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"}
+  "r46-1101-build": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "9129c693b3e5ee5ee55ecff1508b30e725a605d9", "release": "clr+clr.interpjit", "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"},
+  "sequential-base-class": {"base": "fbef21b333ace758a94592b5347367da462baf37", "after_build": "clr.tools", "tests": [{"dirs": ["readytorun/fieldlayout"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"}
 }
