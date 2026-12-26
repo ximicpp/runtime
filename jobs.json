@@ -1,6 +1,6 @@
 [
-  {"task": "interp-loop-r45", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-loop-calls", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-loop-before-templates", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-loop-templates", "arch": "x64", "os": "windows-2022"}
+  {"task": "pr-gate", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "pr-gate", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "pr-gate", "arch": "x64", "os": "windows-2022"},
+  {"task": "pr-gate", "arch": "arm64", "os": "windows-11-arm"}
 ]
