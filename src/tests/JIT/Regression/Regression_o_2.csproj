@@ -154,6 +154,7 @@
     <Compile Include="JitBlue\Runtime_61908\Runtime_61908.cs" />
     <Compile Include="JitBlue\Runtime_62249\Runtime_62249.cs" />
     <Compile Include="JitBlue\Runtime_62692\Runtime_62692.cs" />
+    <Compile Include="..\Regression_o_2\Runtime_133713.cs" />
   </ItemGroup>
   <Import Project="$(TestSourceDir)MergedTestRunner.targets" />
 </Project>

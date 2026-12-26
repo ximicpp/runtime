@@ -143,6 +143,21 @@
     <Compile Include="JitBlue\Runtime_138142\Runtime_138142.cs" />
     <Compile Include="JitBlue\Runtime_138446\Runtime_138446.cs" />
     <Compile Include="JitBlue\Runtime_132784\Runtime_132784.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_133759.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_133762.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_133820.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_133858.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_133860.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_133975.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134193.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134451.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134452.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134455.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134889.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134897.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_137638.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_137676.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_137677.cs" />
   </ItemGroup>
   <Import Project="$(TestSourceDir)MergedTestRunner.targets" />
 </Project>
