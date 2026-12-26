@@ -12,6 +12,7 @@ p.add_argument("--timeout", type=int, default=300)
 p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
+p.add_argument("--late", type=int, default=0, metavar="TIMES", help="only run AssemblyOnDiskLate and show what keeps a context alive, Linux")
 p.add_argument("--hunt-wait", default="0", help="milliseconds after each collection in --hunt")
 p.add_argument("--hunt", nargs=2, metavar=("TEST", "TIMES"), help="only repeat this test and show the native stacks of crashes, Linux")
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
@@ -85,11 +86,11 @@ REFERENCE = "jit" if a.without_optimizer else "old"
 PREFIX = []
 
 
-def run(name, dll, mode, extra={}):
+def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
     start = time.time()
     with open(log, "wb") as f:
-        process = subprocess.Popen([*PREFIX, str(corerun), str(dll)], cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
+        process = subprocess.Popen([*PREFIX, str(corerun), str(dll), *arguments], cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
         try:
             code = process.wait(a.timeout)
         except subprocess.TimeoutExpired:
@@ -101,7 +102,7 @@ def run(name, dll, mode, extra={}):
             code = "timeout"
     text = log.read_text(errors="replace")
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
-    if code != 100 and mode in (*CHECKED, "project") and not a.hunt:
+    if code != 100 and mode in (*CHECKED, "project") and not a.hunt and not a.late:
         print(f"--- {name} {mode}, exit code {code}, end of the output:", *(l[:300] for l in text.splitlines()[-20:]), "---", sep="\n", flush=True)
     if code == 100 and not extra:
         log.unlink()
@@ -146,7 +147,7 @@ for directory, name in (("JIT.Directed.", "aliasing_retbuf"), ("JIT.Regression_2
         if not any(n.split(".")[-1] == name for n in programs):
             failures.append(f"{name} was not built")
 
-if a.hunt:
+if a.hunt or a.late:
     import resource
     cores = pathlib.Path("/tmp/cores")
     cores.mkdir(exist_ok=True)
@@ -155,6 +156,67 @@ if a.hunt:
     resource.setrlimit(resource.RLIMIT_CORE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
     for symbols in products.glob("*.dbg"):
         shutil.copy2(symbols, core_root / symbols.name)
+if a.late:
+    for k in [k for k in base if k not in ("PATH", "HOME", "LANG", "TMPDIR") and not k.startswith(("DOTNET_", "CORE_"))]:
+        del base[k]
+    dll = next(d for n, d in programs.items() if n.split(".")[-1] == "AssemblyOnDiskLate")
+    notes = []
+    limit = {"new-background": a.late, "new-lookahead": a.late, "new-ahead-only": a.late // 6, "new": a.late // 6, "old": a.late // 6}
+    for mode, abort in (("new-background", 0), ("new-lookahead", 0), ("new-background", 1), ("new-lookahead", 1), ("new-ahead-only", 0), ("new", 0), ("old", 0)):
+        codes, late, start, kept = Counter(), Counter(), time.time(), []
+        for first in range(0, limit[mode], 200):
+            # Two of three groups run without a limit, the third one on two processors
+            PREFIX[:] = ["taskset", "-c", "0,1"] if first // 200 % 3 == 2 else []
+            extra = {"WAITMS": "30", "KEEPMS": "20000", **({"ABORT": "1"} if abort else {})}
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                results = list(pool.map(lambda i: run(f"late-{i}", dll, mode, extra, ("1", "abc")), range(first, min(first + 200, limit[mode]))))
+            for ok, code, message, seconds, text in results:
+                codes[code] += 1
+                for line in text.splitlines():
+                    if line.startswith("LATE"):
+                        print(mode, "on two processors" if PREFIX else "on all processors", line, flush=True)
+                        late[re.sub(r"after (\d+) more.*", lambda m: "after 0" if m[1] == "0" else "after 1" if m[1] == "1" else "after 2 to 10" if int(m[1]) <= 10 else "after more than 10", line)] += 1
+                if code not in ("100", "101") and not (abort and "LATE" in text):
+                    print(f"=== CRASH {mode}, exit code {code} {message}", text[-2500:], sep="\n", flush=True)
+                    failures.append(f"{mode} crash {code}")
+            if sum(late.values()) == 0:
+                for log in out.glob("late-*.log"):
+                    log.unlink()
+            kept = sorted(cores.iterdir())
+            if abort and len(kept) >= 3:
+                break
+            if not abort:
+                for core in cores.iterdir():
+                    subprocess.run(["sudo", "rm", "-f", str(core)])
+        for log in out.glob("late-*.log"):
+            log.unlink()
+        count += 1
+        notes.append(f"- {mode}{', stopped at the failure' if abort else ''}: {sum(codes.values())} runs in {time.time() - start:.0f} s, exit codes {dict(codes)}" + "".join(f"\n    - {n} x {t}" for t, n in sorted(late.items())))
+        print(notes[-1], flush=True)
+        if abort and kept:
+            # What holds the context: the roots from the debugger, and the native stacks
+            sdk = pathlib.Path(a.repo) / ".dotnet"
+            tools = {**os.environ, "DOTNET_ROOT": str(sdk), "DOTNET_ROLL_FORWARD": "LatestMajor", "DOTNET_ROLL_FORWARD_TO_PRERELEASE": "1"}
+            subprocess.run([str(sdk / "dotnet"), "tool", "install", "dotnet-dump", "--tool-path", "/tmp/tools"], env=tools, cwd="/tmp")
+            for number, core in enumerate(dict.fromkeys(kept)):
+                if number < 3:
+                    subprocess.run(["sudo", "chmod", "a+r", str(core)])
+                    debug = lambda *c: subprocess.run(["/tmp/tools/dotnet-dump", "analyze", str(core), *(x for y in (f"setclrpath {core_root}", *c, "exit") for x in ("-c", y))], env=tools, cwd="/tmp", capture_output=True, text=True, errors="replace").stdout
+                    found = debug("dumpheap -type System.Runtime.Loader.AssemblyLoadContext -short", "dumpheap -type System.Reflection.LoaderAllocator -short", "dumpheap -type System.Reflection.RuntimeAssembly -short")
+                    objects = list(dict.fromkeys(re.findall(r"^\s*([0-9a-f]{10,16})\s*$", found, re.M)))[:24]
+                    text = found + debug("threads", "clrstack -all", "gchandles -stat", *(c for o in objects for c in (f"dumpobj {o}", f"gcroot {o}")))
+                    stack = subprocess.run(["sudo", "gdb", "-batch", "-ex", "set pagination off", "-ex", "thread apply all bt 30", str(corerun), str(core)], capture_output=True, text=True, errors="replace").stdout
+                    (out / f"roots-{mode}-{number}.txt").write_text(text + "\n=== native stacks\n" + stack, encoding="utf-8")
+                    print(f"=== ROOTS {mode} {number}", text[:30000], "=== native stacks", stack[-12000:], sep="\n", flush=True)
+                    if number == 0:
+                        subprocess.run(["tar", "-czf", str(out / f"dump-{mode}.tgz"), "-C", str(cores), core.name], check=True)
+                subprocess.run(["sudo", "rm", "-f", str(core)])
+    names = [x.name for x in core_root.iterdir() if x.name.split(".")[0] in ("corerun", "libcoreclr", "libclrjit", "libclrinterpreter", "libmscordaccore", "libmscordbi", OPTIMIZER.split(".")[0]) or x.name == "System.Private.CoreLib.dll"]
+    subprocess.run(["tar", "-czf", str(out / "symbols.tgz"), "-C", str(core_root), *names], check=True)
+    lines += notes
+    finish()
+
+if a.hunt:
     name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == a.hunt[0])
     # The dumps become public, so the programs get no variables of the machine
     for k in [k for k in base if k not in ("PATH", "HOME", "LANG", "TMPDIR") and not k.startswith(("DOTNET_", "CORE_"))]:

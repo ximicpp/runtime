@@ -1,0 +1,233 @@
+diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDiskLate/AssemblyOnDiskLate.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDiskLate/AssemblyOnDiskLate.cs
+new file mode 100644
+index 0000000..e92d056
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDiskLate/AssemblyOnDiskLate.cs
+@@ -0,0 +1,210 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.IO;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++using System.Threading.Tasks;
++
++
++public class Program
++{
++    public static readonly int W = int.Parse(Environment.GetEnvironmentVariable("WAITMS") ?? "0");
++    static readonly int KEEP = int.Parse(Environment.GetEnvironmentVariable("KEEPMS") ?? "5000");
++    static string step = ""; static int late = 0;
++    static void Eq(object a, object b) { if (!object.Equals(a, b)) throw new Exception($"{a} != {b}"); }
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void Late(WeakReference r)
++    {
++        late++;
++        var sw = System.Diagnostics.Stopwatch.StartNew(); int k = 0;
++        if (Environment.GetEnvironmentVariable("ABORT") != null) { Console.WriteLine("LATE " + step); Environment.FailFast("late"); }
++        while (r.IsAlive && sw.ElapsedMilliseconds < KEEP) { GC.Collect(); GC.WaitForPendingFinalizers(); if (W > 0) Thread.Sleep(W); k++; }
++        Console.WriteLine($"LATE {step}: alive={r.IsAlive} after {k} more collections, {sw.ElapsedMilliseconds} ms");
++    }
++    public static int Main(string[] a)
++    {
++        int rounds = a.Length > 0 ? int.Parse(a[0]) : 1; string which = a.Length > 1 ? a[1] : "abcde";
++        for (int i = 0; i < rounds; i++)
++        {
++            if (which.Contains('a')) { step = "plain"; LoadAssemblyOnDisk(false, false); }
++            if (which.Contains('b')) { step = "deleted"; LoadAssemblyOnDisk(true, false); }
++            if (which.Contains('c')) { step = "replaced"; LoadAssemblyOnDisk(true, true); }
++            if (which.Contains('d')) { InMemoryAssemblyOwnsItsBytes(false); InMemoryAssemblyOwnsItsBytes(true); }
++            if (which.Contains('e')) { step = "concurrent"; ConcurrentLoadsShareFileImage(); }
++        }
++        return late == 0 ? 100 : 101;
++    }
++    public static void EntryPoint() => LoadAssemblyOnDisk(deleteFile: false, replaceFile: false);
++    public static void DeletedAssemblyRemainsUsable(bool replaceFile) => LoadAssemblyOnDisk(deleteFile: true, replaceFile);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void LoadAssemblyOnDisk(bool deleteFile, bool replaceFile)
++    {
++        string originalAssemblyPath = typeof(Program).Assembly.Location;
++        if (originalAssemblyPath.Length == 0)
++        {
++            return;
++        }
++
++        string directoryPath = Path.Combine(Path.GetTempPath(), $"AssemblyOnDisk-{Guid.NewGuid():N}");
++        string newAssemblyPath = Path.Combine(directoryPath, Path.GetFileName(originalAssemblyPath));
++
++        // If the directory already exists, delete it
++        if (Directory.Exists(directoryPath))
++        {
++            Console.WriteLine("Temp directory already exists, deleting...");
++            Directory.Delete(directoryPath, true);
++        }
++
++        // Create a directory to copy the assembly to
++        Directory.CreateDirectory(directoryPath);
++        try
++        {
++            File.Copy(originalAssemblyPath, newAssemblyPath);
++
++            UnloadableAssemblyContext assemblyContext = UnloadableAssemblyContext.Create();
++            assemblyContext.RunWithAssemblyLoadContext(
++                context =>
++                {
++                    System.Reflection.Assembly assembly = context.LoadFromAssemblyPath(newAssemblyPath);
++                    if (deleteFile)
++                    {
++                        File.Delete(newAssemblyPath);
++                        if (replaceFile)
++                        {
++                            File.WriteAllBytes(newAssemblyPath, new byte[] { 1, 2, 3 });
++                        }
++                        Type type = assembly.GetType(nameof(Program), throwOnError: true)!;
++                        System.Reflection.MethodInfo method = type.GetMethod(nameof(GetMarker))!;
++                        Eq(nameof(Program), method.Invoke(null, null));
++                    }
++                });
++
++            assemblyContext.Unload();
++        }
++        finally
++        {
++            Directory.Delete(directoryPath, recursive: true);
++        }
++
++        if (Directory.Exists(directoryPath)) throw new Exception("still there");
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static string GetMarker() => nameof(Program);
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void InMemoryAssemblyOwnsItsBytes(bool useStream)
++    {
++        byte[] bytes = File.ReadAllBytes(typeof(Program).Assembly.Location);
++        System.Reflection.Assembly assembly;
++        if (useStream)
++        {
++            using MemoryStream stream = new(bytes);
++            assembly = new AssemblyLoadContext("AssemblyFromStream").LoadFromStream(stream);
++        }
++        else
++        {
++            assembly = System.Reflection.Assembly.Load(bytes);
++        }
++
++        Array.Clear(bytes);
++        Type type = assembly.GetType(nameof(Program), throwOnError: true)!;
++        System.Reflection.MethodInfo method = type.GetMethod(nameof(GetMarker))!;
++        Eq(nameof(Program), method.Invoke(null, null));
++    }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void ConcurrentLoadsShareFileImage()
++    {
++        string directoryPath = Path.Combine(Path.GetTempPath(), $"AssemblyOnDisk-{Guid.NewGuid():N}");
++        Directory.CreateDirectory(directoryPath);
++        try
++        {
++            const int WorkerCount = 24;
++            const int RoundCount = 32;
++            for (int round = 0; round < RoundCount; round++)
++            {
++                string assemblyPath = Path.Combine(directoryPath, $"copy-{round}.dll");
++                File.Copy(typeof(Program).Assembly.Location, assemblyPath);
++                using Barrier barrier = new(WorkerCount);
++                UnloadableAssemblyContext[] contexts = new UnloadableAssemblyContext[WorkerCount];
++                Task[] tasks = new Task[WorkerCount];
++                for (int worker = 0; worker < WorkerCount; worker++)
++                {
++                    int index = worker;
++                    contexts[index] = UnloadableAssemblyContext.Create();
++                    tasks[index] = Task.Factory.StartNew(() =>
++                    {
++                        barrier.SignalAndWait();
++                        contexts[index].RunWithAssemblyLoadContext(context =>
++                        {
++                            System.Reflection.Assembly assembly = context.LoadFromAssemblyPath(assemblyPath);
++                            Eq(typeof(Program).Assembly.GetName().Name, assembly.GetName().Name);
++                        });
++                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
++                }
++                Task.WaitAll(tasks);
++                foreach (UnloadableAssemblyContext context in contexts)
++                    context.Unload();
++                File.Delete(assemblyPath);
++            }
++        }
++        finally
++        {
++            Directory.Delete(directoryPath, recursive: true);
++        }
++    }
++
++    class UnloadableAssemblyContext
++    {
++        private readonly WeakReference _weakAssemblyLoadContextReference;
++
++        private AssemblyLoadContext? _assemblyLoadContext;
++
++        private UnloadableAssemblyContext()
++        {
++            _assemblyLoadContext = new AssemblyLoadContext("AssemblyOnDiskTest", isCollectible: true);
++            _weakAssemblyLoadContextReference = new WeakReference(_assemblyLoadContext, trackResurrection: true);
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public static UnloadableAssemblyContext Create()
++        {
++            return new UnloadableAssemblyContext();
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public void RunWithAssemblyLoadContext(Action<AssemblyLoadContext> action)
++        {
++            action(_assemblyLoadContext!);
++        }
++
++        public void Unload()
++        {
++            TriggerUnload();
++
++            const int maxRetries = 32;
++            for (int i = 0; _weakAssemblyLoadContextReference.IsAlive && i <= maxRetries; i++)
++            {
++                GC.Collect();
++                GC.WaitForPendingFinalizers();
++                if (Program.W > 0) Thread.Sleep(Program.W);
++
++                if (i == maxRetries)
++                {
++                    Program.Late(_weakAssemblyLoadContextReference);
++                }
++            }
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        private void TriggerUnload()
++        {
++            _assemblyLoadContext!.Unload();
++            _assemblyLoadContext = null;
++        }
++    }
++}
+diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDiskLate/AssemblyOnDiskLate.csproj b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDiskLate/AssemblyOnDiskLate.csproj
+new file mode 100644
+index 0000000..0040428
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDiskLate/AssemblyOnDiskLate.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++    <CLRTestPriority>0</CLRTestPriority>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="AssemblyOnDiskLate.cs" />
++  </ItemGroup>
++</Project>

@@ -1,11 +1,3 @@
 [
-  {"task": "interp-fixed-hunt-on-disk", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-hunt-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-hunt-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-core-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-core-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-core-release", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-fixed-core-checked", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-fixed-core-release", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-fixed-core-checked", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-fixed-late", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]
