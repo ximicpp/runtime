@@ -1752,6 +1752,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
 // report to the GC.
 static NOINLINE void PrepareCall(MethodDesc* targetMethod, InterpMethodContextFrame* pFrame, InterpreterFrame* pInterpreterFrame, const int32_t* ip)
 {
+    pFrame->ip = ip;
+
     InterpByteCodeStart* targetIp;
     if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
     {
@@ -4619,7 +4621,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                     }
                     if (pILTargetMethod != NULL)
                     {
-                        PrepareCall(pILTargetMethod, pFrame, pInterpreterFrame, ip);
+                        PrepareCall(pILTargetMethod, pFrame, pInterpreterFrame, ip + ipAdjust);
 
                         returnOffset = ip[1];
                         callArgsOffset = pMethod->allocaSize;
@@ -4701,7 +4703,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                     if (pContinuationContext != NULL)
                     {
                         MethodDesc *captureSyncContextMethod = pAsyncSuspendData->captureSyncContextMethod;
-                        PrepareCall(captureSyncContextMethod, pFrame, pInterpreterFrame, ip);
+                        PrepareCall(captureSyncContextMethod, pFrame, pInterpreterFrame, ip + 4);
                         continuation = LOCAL_VAR(ip[2], CONTINUATIONREF);
                         pContinuationContext = continuation->GetContinuationContextObjectStorageOrNull();
                         int32_t *flagsAddress = continuation->GetFlagsAddress();
@@ -4739,7 +4741,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
 
                     InterpAsyncSuspendData *pAsyncSuspendData = (InterpAsyncSuspendData*)pMethod->pDataItems[ip[5]];
                     MethodDesc *restoreContextsMethod = pAsyncSuspendData->restoreContextsOnSuspensionMethod;
-                    PrepareCall(restoreContextsMethod, pFrame, pInterpreterFrame, ip);
+                    PrepareCall(restoreContextsMethod, pFrame, pInterpreterFrame, ip + 6);
 
                     OBJECTREF executionContext = LOCAL_VAR(ip[4], OBJECTREF);
                     OBJECTREF syncContext = LOCAL_VAR(ip[4] + INTERP_STACK_SLOT_SIZE, OBJECTREF);
