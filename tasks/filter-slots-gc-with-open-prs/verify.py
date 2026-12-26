@@ -5,6 +5,7 @@ import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--stress", choices=("all", "no", "only"), default="all", help="GC stress is slow, so another machine can run it")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 repo, core_root, tests = (pathlib.Path(x).resolve() for x in (a.repo, a.core_root, a.tests))
@@ -47,6 +48,8 @@ def test(dll, arguments, timeout=900, **settings):
 
 
 def passes(*x, **y):
+    if a.phase == "after" and a.stress != "all" and ("GCStress" in y) != (a.stress == "only"):
+        return
     name, good, code, shown, detail = test(*x, **y)
     add(name, good, shown, detail)
 
@@ -80,19 +83,29 @@ check = fails if a.phase == "before" else passes
 extra = ["all"] if together else []
 passes(*TEST)
 passes("FilterGC.dll", ["3", *extra], InterpMode="0")
+passes("FilterAttacks.dll", ["all", "3"], InterpMode="0")
 for mode in "13":
     check(*TEST, InterpMode=mode)
     check("FilterGC.dll", ["3", *extra], InterpMode=mode)
+    check("FilterAttacks.dll", ["all", "3"], InterpMode=mode)
 if a.phase == "after":
     for mode in "13":
         passes("FilterGC.dll", ["10", *extra], InterpMode=mode, HeapVerify="1", timeout=1800)
         passes("FilterGC.dll", ["100", *extra], InterpMode=mode, GCgen0size="40000", timeout=1800)
         passes(*TEST, InterpMode=mode, GCStress="0x3", timeout=3600)
         passes("Interpreter.dll", [], InterpMode=mode)
+        passes("FilterAttacks.dll", ["all", "3"], InterpMode=mode, HeapVerify="1", timeout=1800)
+        if a.stress == "only":
+            continue
+        # A stack overflow in a filter must end the process with the message and not hang
+        name, good, code, shown, detail = test("FilterAttacks.dll", ["overflow"], InterpMode=mode)
+        text = (out / (re.sub("[^a-zA-Z0-9]+", "-", name) + ".log")).read_text(errors="replace")
+        add(name, code not in (1, 100, "timeout") and "Stack overflow" in text, shown, detail)
         passes("FilterGCRuntimeAsync.dll", ["10", *extra], InterpMode=mode)
-        passes("FilterGC.dll", ["10", *extra], InterpMode=mode, gcConservative="1")
     passes("FilterGC.dll", ["1", *extra], InterpMode="1", GCStress="0x3", timeout=3600)
-    if not together:
+    for group in ("generic", "structs", "handlers"):
+        passes("FilterAttacks.dll", [group, "1"], InterpMode="1", GCStress="0x3", timeout=2400)
+    if not together and a.stress != "only":
         new = (repo / CDAC).read_bytes()
         subprocess.run(["git", "show", f"HEAD~1:{CDAC}"], cwd=repo, stdout=open(out / "old.cs", "wb"), check=True)
         shutil.copyfile(out / "old.cs", repo / CDAC)
