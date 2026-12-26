@@ -30,6 +30,8 @@ def test(dll, arguments, timeout=900, **settings):
     program = next(f for f in tests.rglob(dll) if "Core_Root" not in f.parts)
     name = " ".join([program.stem, *arguments, *(f"{k}={v}" for k, v in settings.items())])
     log = out / (re.sub("[^a-zA-Z0-9]+", "-", name) + ".log")
+    if dll == "FilterAttacks.dll":  # one of its tests allocates until it runs out of memory, without a limit that takes down the machine
+        settings = {"GCHeapHardLimit": "0x20000000", **settings}
     with open(log, "wb") as f:
         try:
             code = subprocess.run([str(corerun), str(program), *arguments], cwd=tempfile.mkdtemp(dir=out / "work"), env={**base, **{"DOTNET_" + k: v for k, v in settings.items()}}, stdout=f, stderr=subprocess.STDOUT, timeout=timeout).returncode
