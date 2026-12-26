@@ -1,0 +1,31 @@
+From 556d401156952a042e68401ba4add7ff21385354 Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 01:41:28 -0800
+Subject: [PATCH 2/2] Don't create exception objects on the threads that
+ compile in advance
+
+UnwindAndContinueRethrowHelperInsideCatch creates the exception object early in
+Debug and Checked builds. This can run managed code, which these threads must
+not do, so they threw a second exception, and the contract of
+CLRException::GetThrowable failed. Release builds don't have this code.
+---
+ src/coreclr/vm/excep.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/coreclr/vm/excep.cpp b/src/coreclr/vm/excep.cpp
+index e5288ebb311..c3ddef1023b 100644
+--- a/src/coreclr/vm/excep.cpp
++++ b/src/coreclr/vm/excep.cpp
+@@ -6639,6 +6639,9 @@ void UnwindAndContinueRethrowHelperInsideCatch(Frame* pEntryFrame, Exception* pE
+     pThread->SetFrame(pEntryFrame);
+ 
+ #ifdef _DEBUG
++#ifdef FEATURE_INTERPRETER
++    if (!InterpreterLookahead::IsWorker()) // UnwindAndContinueRethrowHelperAfterCatch doesn't create the object on these threads
++#endif // FEATURE_INTERPRETER
+     {
+         CONTRACT_VIOLATION(ThrowsViolation);
+         // Call CLRException::GetThrowableFromException to force us to retrieve the THROWABLE
+-- 
+2.54.0 (Apple Git-157)
+

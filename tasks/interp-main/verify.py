@@ -11,6 +11,8 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 p.add_argument("--timeout", type=int, default=300)
 p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
+p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
+p.add_argument("--jit-too", default="", help="this test must also pass as compiled code")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -187,6 +189,26 @@ with ThreadPoolExecutor(a.jobs) as pool:
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
         # For a job that is stopped
         (out / "summary.md").write_text("\n".join([products.name, "", *lines, "", f"NOT FINISHED. Failures until now: {', '.join(failures) or 'none'}"]) + "\n", encoding="utf-8")
+for name, dll in programs.items():
+    last = name.split(".")[-1]
+    if last == a.repeat[0]:
+        results = [run(f"{name}.{i}", dll, "project", variables(dll))[:3] for i in range(int(a.repeat[1]))]
+        wrong = [x for x in results if not x[0]]
+        count += 1
+        notes.append(f"- {last} as in its project, again: {len(wrong)} of {len(results)} runs fail {wrong[:3] or ''}")
+        print(notes[-1], flush=True)
+        if wrong:
+            failures.append(f"{last}/repeated")
+    if last == a.jit_too:
+        ok, *detail = run(name, dll, "jit")[:3]
+        count += 1
+        notes.append(f"- {last} as compiled code: {'passes' if ok else 'FAILS'} {detail}")
+        print(notes[-1], flush=True)
+        if not ok:
+            failures.append(f"{last}/jit")
+for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too)):
+    if wanted and wanted not in {n.split(".")[-1] for n in programs}:
+        failures.append(f"{wanted} was not built")
 lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
 
 if any(map(own_tests, programs)) and not a.skip_il:

@@ -1,5 +1,4 @@
 [
-  {"task": "sequential-base-class-2", "arch": "x64", "os": "windows-2022"},
-  {"task": "sequential-base-class-2", "arch": "x86", "os": "windows-2022"},
-  {"task": "sequential-base-class-2", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "r46-1101-next-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-1101-next-release", "arch": "x64", "os": "windows-2022"}
 ]
