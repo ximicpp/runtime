@@ -1,3 +1,3 @@
 [
-  {"task": "composite-generics", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "async-versions", "arch": "x64", "os": "windows-2022"}
 ]
