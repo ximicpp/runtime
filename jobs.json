@@ -1,5 +1,4 @@
 [
-  {"task": "sequential-base-class-2", "arch": "x64", "os": "windows-2022"},
-  {"task": "sequential-base-class-2", "arch": "x86", "os": "windows-2022"},
-  {"task": "sequential-base-class-2", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "interp-loop-shared-return", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-loop-return-copies", "arch": "x64", "os": "windows-2022"}
 ]
