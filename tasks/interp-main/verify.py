@@ -218,7 +218,7 @@ for name, dll in programs.items():
 for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too)):
     if wanted and wanted not in {n.split(".")[-1] for n in programs}:
         failures.append(f"{wanted} was not built")
-lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test {"as compiled code" if a.without_optimizer else "without the bytecode of the JIT"} too and are not counted as failures"]
+lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test {'as compiled code' if a.without_optimizer else 'without the bytecode of the JIT'} too and are not counted as failures"]
 
 if any(map(own_tests, programs)) and not a.skip_il:
     # All IL tests below src/tests/JIT, because the optimizer has to accept IL that no C# compiler writes

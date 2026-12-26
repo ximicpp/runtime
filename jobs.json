@@ -1,4 +1,4 @@
 [
-  {"task": "r46-main-without-optimizer-1", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-main-without-optimizer-2", "arch": "x64", "os": "windows-2022"}
+  {"task": "r46-main-without-optimizer-2", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-main-without-optimizer-1", "arch": "x64", "os": "windows-2022"}
 ]
