@@ -1,6 +1,8 @@
-"""Runs the new test JIT/interpreter/OpenVirtualDelegateGC with its generated script. The test is a race between a call and a GC: without the
-fix it must fail in at least one of 10 runs, with the fix it must pass in all 20."""
-import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+"""Runs the new tests in JIT/interpreter with their generated scripts.
+OpenVirtualDelegateGC: a GC during the call, single-threaded. Without the fix it must always fail on Windows. On Linux x64 it passes, because
+structs are copied to the native stack there. OpenVirtualDelegateRace: a race between the start of the call and a GC. Without the fix it must
+fail in at least one of 10 runs. With the fix, all runs of both must pass."""
+import argparse, os, pathlib, shutil, subprocess, sys, tempfile
 
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
@@ -10,27 +12,33 @@ WINDOWS = os.name == "nt"
 core_root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
-name = "OpenVirtualDelegateGC"
-script = next(f for f in tests.rglob(name + (".cmd" if WINDOWS else ".sh")) if "Core_Root" not in f.parts)
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0")
-results = []
-for i in range(10 if a.phase == "before" else 20):
-    folder = pathlib.Path(tempfile.mkdtemp()) / name
-    shutil.copytree(script.parent, folder)
-    start = time.time()
-    r = subprocess.run((["cmd", "/c"] if WINDOWS else ["bash"]) + [str(folder / script.name)], cwd=folder, env=base, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
-    text = r.stdout.decode(errors="replace")
-    (out / f"{i}.log").write_text(text, encoding="utf-8")
-    # The number of calls that wrote to the old address, from the message of Assert.Equal
-    wrong = re.search(r"Actual:\s+(\d+)", text) if r.returncode else None
-    results.append("pass" if r.returncode == 0 else f"{wrong[1]} wrong calls" if wrong and int(wrong[1]) <= 1000 else f"OTHER FAILURE, exit {r.returncode}")
-    print(i, results[-1], f"{time.time() - start:.1f} s", flush=True)
-bug = any("wrong calls" in x for x in results)
-if a.phase == "before":
-    ok = bug  # the wrong writes can also crash the process
+
+
+def run(name, count, message, **env):
+    script = next(f for f in tests.rglob(name + (".cmd" if WINDOWS else ".sh")) if "Core_Root" not in f.parts)
+    results = []
+    for i in range(count):
+        folder = pathlib.Path(tempfile.mkdtemp()) / name
+        shutil.copytree(script.parent, folder)
+        r = subprocess.run((["cmd", "/c"] if WINDOWS else ["bash"]) + [str(folder / script.name)], cwd=folder, env={**base, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+        text = r.stdout.decode(errors="replace")
+        (out / f"{name}-{'-'.join(env)}{i}.log").write_text(text, encoding="utf-8")
+        # An old address can also crash the process, that is an OTHER FAILURE; the log tells
+        results.append("pass" if r.returncode == 0 else "expected failure" if message in text else f"OTHER FAILURE, exit {r.returncode}")
+        print(name, *env, i, results[-1], flush=True)
+    return results
+
+
+before = a.phase == "before"
+# Checked runtimes can also use the interface dispatch of iOS
+during = run("OpenVirtualDelegateGC", 5, "Assert.Same() Failure") + run("OpenVirtualDelegateGC", 5, "Assert.Same() Failure", DOTNET_UseCachedInterfaceDispatch="1")
+race = run("OpenVirtualDelegateRace", 10 if before else 20, "Assert.Equal() Failure")
+if before:
+    ok = "expected failure" in race and ("pass" not in during and "expected failure" in during if WINDOWS else all(x == "pass" for x in during))
     print("RESULT: the bug is reproduced" if ok else "RESULT: NOT as expected")
 else:
-    ok = all(x == "pass" for x in results)
+    ok = all(x == "pass" for x in during + race)
     print("RESULT: all checks pass" if ok else "RESULT: NOT as expected")
 sys.exit(not ok)

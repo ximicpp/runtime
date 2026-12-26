@@ -201,7 +201,7 @@
   "type-loading": {"base": "fbef21b333ace758a94592b5347367da462baf37", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["Loader", "reflection", "JIT/Generics", "Regressions/coreclr", "baseservices/typeequivalence", "baseservices/compilerservices"], "tree": true, "standalone": true}], "test_arguments": ["-priority1"], "after": "RESULT: all"},
   "delay-limit": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "queue-steady": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
-  "open-virtual-gc": {"tests": [{"dirs": ["JIT/interpreter/OpenVirtualDelegateGC"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
+  "open-virtual-gc": {"tests": [{"dirs": ["JIT/interpreter/OpenVirtualDelegateGC", "JIT/interpreter/OpenVirtualDelegateRace"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "cc-batch": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "overflow-no-managed-frame": {"tests": [{"dirs": ["baseservices/exceptions/stackoverflow"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "rundown-unload": {"tests": [{"dirs": ["tracing/eventpipe/rundownunload"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},

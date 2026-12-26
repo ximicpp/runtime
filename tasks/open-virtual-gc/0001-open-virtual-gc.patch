@@ -1,48 +1,261 @@
-From 5fcbedf882ebf259ad617d4c99db8c8ef997e69c Mon Sep 17 00:00:00 2001
-Subject: [PATCH] [clr-interp] Create the call stub before the arguments of an
- open virtual delegate move
+From 19f5e4057167b80f38b10380c2e90bdbe51081f8 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Open virtual delegate calls (cloud check, with the racing
+ test)
 
-When interpreted code calls an open virtual delegate, the interpreter first
-removes the delegate from the arguments. If the target is compiled code, its
-call stub was created after that. A GC in this time doesn't know where the
-arguments are now.
 ---
- src/coreclr/vm/interpexec.cpp                 |  9 ++
- .../OpenVirtualDelegateGC.cs                  | 88 +++++++++++++++++++
- .../OpenVirtualDelegateGC.csproj              | 20 +++++
- .../OpenVirtualDelegateGCTarget.cs            | 28 ++++++
+ src/coreclr/interpreter/compiler.cpp          | 17 +---
+ src/coreclr/interpreter/inc/intops.def        |  4 +-
+ src/coreclr/vm/interpexec.cpp                 |  9 +-
+ .../OpenVirtualDelegateGC.cs                  | 52 +++++++++++
+ .../OpenVirtualDelegateGC.csproj              | 18 ++++
+ .../OpenVirtualDelegateGCTarget.cs            | 45 ++++++++++
  .../OpenVirtualDelegateGCTarget.csproj        |  9 ++
- 5 files changed, 154 insertions(+)
+ .../OpenVirtualDelegateRace.cs                | 88 +++++++++++++++++++
+ .../OpenVirtualDelegateRace.csproj            | 20 +++++
+ .../OpenVirtualDelegateRaceTarget.cs          | 28 ++++++
+ .../OpenVirtualDelegateRaceTarget.csproj      |  9 ++
+ 11 files changed, 275 insertions(+), 24 deletions(-)
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.cs
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.csproj
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.cs
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.csproj
 
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e15..3a44430aa15 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -5809,29 +5809,18 @@ void InterpCompiler::EmitCall(CORINFO_RESOLVED_TOKEN* pConstrainedToken, bool re
+                 else if (opcode == INTOP_CALLDELEGATE || opcode == INTOP_CALLDELEGATE_TAIL)
+                 {
+                     int32_t sizeOfArgsUpto16ByteAlignment = 0;
+-                    int32_t targetArgsSize = 0;
+-                    bool found16ByteAligned = false;
+                     for (int argIndex = 1; argIndex < numArgs; argIndex++)
+                     {
+                         int32_t argAlignment = INTERP_STACK_SLOT_SIZE;
+                         int32_t size = GetInterpTypeStackSize(m_pVars[callArgs[argIndex]].clsHnd, m_pVars[callArgs[argIndex]].interpType, &argAlignment);
+                         size = ALIGN_UP_TO(size, INTERP_STACK_SLOT_SIZE);
+-                        if (!found16ByteAligned)
++                        if (argAlignment == INTERP_STACK_ALIGNMENT)
+                         {
+-                            if (argAlignment == INTERP_STACK_ALIGNMENT)
+-                            {
+-                                found16ByteAligned = true;
+-                            }
+-                            else
+-                            {
+-                                sizeOfArgsUpto16ByteAlignment += size;
+-                            }
++                            break;
+                         }
+-                        targetArgsSize = ALIGN_UP_TO(targetArgsSize, argAlignment);
+-                        targetArgsSize += size;
++                        sizeOfArgsUpto16ByteAlignment += size;
+                     }
+                     m_pLastNewIns->data[1] = sizeOfArgsUpto16ByteAlignment;
+-                    m_pLastNewIns->data[2] = targetArgsSize;
+                 }
+             }
+             break;
+diff --git a/src/coreclr/interpreter/inc/intops.def b/src/coreclr/interpreter/inc/intops.def
+index 848fec397ae..2945e48234a 100644
+--- a/src/coreclr/interpreter/inc/intops.def
++++ b/src/coreclr/interpreter/inc/intops.def
+@@ -397,8 +397,8 @@ OPDEF(INTOP_LDFLDA, "ldflda", 4, 1, 1, InterpOpInt)
+ // Calls
+ OPDEF(INTOP_CALL, "call", 4, 1, 1, InterpOpMethodHandle)
+ OPDEF(INTOP_CALL_NULLCHECK, "call.nullcheck", 4, 1, 1, InterpOpMethodHandle)
+-OPDEF(INTOP_CALLDELEGATE, "call.delegate", 6, 1, 1, InterpOpMethodHandle)
+-OPDEF(INTOP_CALLDELEGATE_TAIL, "call.delegate.tail", 6, 1, 1, InterpOpMethodHandle)
++OPDEF(INTOP_CALLDELEGATE, "call.delegate", 5, 1, 1, InterpOpMethodHandle)
++OPDEF(INTOP_CALLDELEGATE_TAIL, "call.delegate.tail", 5, 1, 1, InterpOpMethodHandle)
+ OPDEF(INTOP_CALLI, "calli", 6, 1, 2, InterpOpLdPtr)
+ OPDEF(INTOP_CALLVIRT, "callvirt", 5, 1, 1, InterpOpMethodHandle)
+ OPDEF(INTOP_CALL_PINVOKE, "call.pinvoke", 6, 1, 1, InterpOpMethodHandle) // inlined (no marshaling wrapper) pinvokes only
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 9b622a675b6..3b15f692932 100644
+index 9b622a675b6..a575e6a1c06 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
-@@ -3705,6 +3705,15 @@ SWITCH_OPCODE:
-                         }
-                         else if (isOpenVirtual)
-                         {
-+#ifndef TARGET_WASMARCH
-+                            // Create the call stub now. This can trigger a GC, which doesn't know the new places of the
-+                            // arguments once they are shifted.
-+                            if (targetMethod->GetCalliCookie() == NULL)
-+                            {
-+                                pFrame->ip = ip;
-+                                InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
-+                            }
-+#endif // !TARGET_WASMARCH
-                             ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetArgsSize);
+@@ -3622,8 +3622,7 @@ SWITCH_OPCODE:
+                     // Argument sizes used for open virtual delegate dispatch to remove the delegate object
+                     // from the argument list while preserving 16-byte alignment for V128 arguments.
+                     int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
+-                    int32_t targetArgsSize = ip[5];
+-                    ip += 6;
++                    ip += 5;
  
-                             goto CALL_INTERP_METHOD;
+                     DELEGATEREF delegateObj = (DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset);
+                     NULL_CHECK(delegateObj);
+@@ -3703,12 +3702,6 @@ SWITCH_OPCODE:
+                             pThreadContext->pStackPointer = stack + pMethod->allocaSize;
+                             INTOP_NEXT;
+                         }
+-                        else if (isOpenVirtual)
+-                        {
+-                            ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetArgsSize);
+-
+-                            goto CALL_INTERP_METHOD;
+-                        }
+                     }
+ 
+                     // Re-read the delegate from its slot: PrepareInterpreterCode above can trigger a GC.
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
 new file mode 100644
-index 00000000000..5a686cbd480
+index 00000000000..04509233482
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+@@ -0,0 +1,52 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.Intrinsics;
++using Xunit;
++
++// Interpreted code calls compiled code through open virtual delegates. A GC during the call moves the object in the struct argument.
++public class OpenVirtualDelegateGC
++{
++    private static readonly object[] s_garbage = new object[100];
++    private static object s_object;
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        Target target = new();
++        StructDelegate structDelegate = typeof(TargetBase).GetMethod("StructMethod").CreateDelegate<StructDelegate>();
++        VectorDelegate vectorDelegate = typeof(TargetBase).GetMethod("VectorMethod").CreateDelegate<VectorDelegate>();
++
++        for (int i = 0; i < 10; i++)
++        {
++            object result = CallTarget(structDelegate, target, CreateStruct());
++            Assert.Same(s_object, result);
++
++            result = CallVectorTarget(vectorDelegate, target, CreateStruct());
++            Assert.Same(s_object, result);
++        }
++    }
++
++    // DOTNET_Interpreter has this name
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CallTarget(StructDelegate structDelegate, Target target, LargeStruct largeStruct) =>
++        structDelegate(target, 1, largeStruct, "text");
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CallVectorTarget(VectorDelegate vectorDelegate, Target target, LargeStruct largeStruct) =>
++        vectorDelegate(target, 1, largeStruct, Vector128.Create(6, 7, 8, 9), "text");
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static LargeStruct CreateStruct()
++    {
++        // The GC moves the object to the place of the garbage before it
++        for (int i = 0; i < s_garbage.Length; i++)
++            s_garbage[i] = new byte[100];
++
++        s_object = new byte[100];
++        Array.Clear(s_garbage);
++        return new LargeStruct { Value1 = 2, Value2 = 3, Value3 = 4, Value4 = 5, Object = s_object };
++    }
++}
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+new file mode 100644
+index 00000000000..346fd52a7a9
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+@@ -0,0 +1,18 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>true</Optimize>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="CallTarget" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGC.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="OpenVirtualDelegateGCTarget.csproj" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+new file mode 100644
+index 00000000000..8e3df19de6a
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+@@ -0,0 +1,45 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.Intrinsics;
++
++// In its own assembly, because the interpreter is used for all methods of the assembly that has the method in DOTNET_Interpreter
++public struct LargeStruct
++{
++    public long Value1;
++    public long Value2;
++    public long Value3;
++    public long Value4;
++    public object Object;
++}
++
++public delegate object StructDelegate(TargetBase target, int value, LargeStruct largeStruct, string text);
++public delegate object VectorDelegate(TargetBase target, int value, LargeStruct largeStruct, Vector128<int> vector, string text);
++
++public abstract class TargetBase
++{
++    public abstract object StructMethod(int value, LargeStruct largeStruct, string text);
++    public abstract object VectorMethod(int value, LargeStruct largeStruct, Vector128<int> vector, string text);
++}
++
++public class Target : TargetBase
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override object StructMethod(int value, LargeStruct largeStruct, string text)
++    {
++        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++        return IsExpected(value, largeStruct, text) ? largeStruct.Object : null;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override object VectorMethod(int value, LargeStruct largeStruct, Vector128<int> vector, string text)
++    {
++        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++        return IsExpected(value, largeStruct, text) && vector == Vector128.Create(6, 7, 8, 9) ? largeStruct.Object : null;
++    }
++
++    private static bool IsExpected(int value, LargeStruct largeStruct, string text) =>
++        value == 1 && largeStruct.Value1 == 2 && largeStruct.Value2 == 3 && largeStruct.Value3 == 4 && largeStruct.Value4 == 5 && text == "text";
++}
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+new file mode 100644
+index 00000000000..1f67d1cfa0d
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+@@ -0,0 +1,9 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGCTarget.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.cs
+new file mode 100644
+index 00000000000..aa1ff7c204f
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.cs
 @@ -0,0 +1,88 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
@@ -56,7 +269,7 @@ index 00000000000..5a686cbd480
 +// Interpreted code calls compiled code through open virtual delegates, while another thread compacts the heap. Each call has a new
 +// signature, so the runtime has to create a call stub for it. The arguments must stay valid if there is a GC in this time. They are
 +// many, because the stub takes longer then.
-+public class OpenVirtualDelegateGC
++public class OpenVirtualDelegateRace
 +{
 +    private const int CallCount = 1000;
 +
@@ -132,11 +345,11 @@ index 00000000000..5a686cbd480
 +        }
 +    }
 +}
-diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.csproj
 new file mode 100644
-index 00000000000..1d76fb03b90
+index 00000000000..e035d6aca8c
 --- /dev/null
-+++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRace.csproj
 @@ -0,0 +1,20 @@
 +<Project Sdk="Microsoft.NET.Sdk">
 +  <PropertyGroup>
@@ -151,18 +364,18 @@ index 00000000000..1d76fb03b90
 +    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="CallTarget" />
 +  </ItemGroup>
 +  <ItemGroup>
-+    <Compile Include="OpenVirtualDelegateGC.cs" />
++    <Compile Include="OpenVirtualDelegateRace.cs" />
 +  </ItemGroup>
 +  <ItemGroup>
-+    <ProjectReference Include="OpenVirtualDelegateGCTarget.csproj" />
++    <ProjectReference Include="OpenVirtualDelegateRaceTarget.csproj" />
 +    <ProjectReference Include="$(TestLibraryProjectPath)" />
 +  </ItemGroup>
 +</Project>
-diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.cs
 new file mode 100644
 index 00000000000..e68ed2e93d3
 --- /dev/null
-+++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.cs
 @@ -0,0 +1,28 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
@@ -192,11 +405,11 @@ index 00000000000..e68ed2e93d3
 +{
 +    public T Value;
 +}
-diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.csproj
 new file mode 100644
-index 00000000000..1f67d1cfa0d
+index 00000000000..bc3b372741b
 --- /dev/null
-+++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateRace/OpenVirtualDelegateRaceTarget.csproj
 @@ -0,0 +1,9 @@
 +<Project Sdk="Microsoft.NET.Sdk">
 +  <PropertyGroup>
@@ -204,6 +417,6 @@ index 00000000000..1f67d1cfa0d
 +    <Optimize>true</Optimize>
 +  </PropertyGroup>
 +  <ItemGroup>
-+    <Compile Include="OpenVirtualDelegateGCTarget.cs" />
++    <Compile Include="OpenVirtualDelegateRaceTarget.cs" />
 +  </ItemGroup>
 +</Project>
