@@ -4808,6 +4808,7 @@ void InterpCodeGen::PatchBranches()
     }
 }
 
+#if INTERP_USE_HANDLER_FUNCTIONS
 static constexpr struct
 {
     uint8_t length;
@@ -5024,6 +5025,7 @@ void InterpCodeGen::CombineInstructions()
         m_code[instrs[i].start] = (int32_t)instrs[i].opcode;
     }
 }
+#endif // INTERP_USE_HANDLER_FUNCTIONS
 
 //------------------------------------------------------------------------
 // BuildOutput: Package the bytecode into the interpreter method-data format:
@@ -5393,10 +5395,12 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
     }
     Layout();
     EmitAll();
+#if INTERP_USE_HANDLER_FUNCTIONS
     if (comp->opts.OptimizationEnabled() INDEBUG(&&(JitConfig.JitInterpCombine() != 0)))
     {
         CombineInstructions();
     }
+#endif // INTERP_USE_HANDLER_FUNCTIONS
 
 #ifdef DEBUG
     if (comp->verbose || comp->opts.disAsm)

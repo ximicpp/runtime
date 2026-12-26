@@ -1115,11 +1115,7 @@ NOINLINE static void InterpThrow(InterpMethodContextFrame* pFrame, const int32_t
 
 // Handlers as functions, see interpexechandlers.h. The slot of an opcode also holds the position of its handler, see
 // InterpEncodeOpcode, so the dispatch doesn't have to load the address of the handler from a table.
-#if defined(HOST_ARM64) && defined(__clang__) && !defined(TARGET_WINDOWS)
-#if __has_attribute(preserve_none) && __has_cpp_attribute(clang::musttail)
-#define USE_HANDLER_FUNCTIONS 1
-#endif
-#endif
+#define USE_HANDLER_FUNCTIONS INTERP_USE_HANDLER_FUNCTIONS
 
 #if !USE_HANDLER_FUNCTIONS
 #if USE_COMPUTED_GOTO
@@ -1884,6 +1880,7 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
 #endif // USE_HANDLER_FUNCTIONS || _DEBUG
 }
 
+#if USE_HANDLER_FUNCTIONS
 static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
 {
     LIMITED_METHOD_CONTRACT;
@@ -1899,11 +1896,13 @@ static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
             return opcode;
     }
 }
+#endif // USE_HANDLER_FUNCTIONS
 
 void InterpSeparateInstructions(InterpByteCodeStart* pCode)
 {
     LIMITED_METHOD_CONTRACT;
 
+#if USE_HANDLER_FUNCTIONS
     if (!pCode->Method->hasCombinedInstructions)
     {
         return;
@@ -1926,6 +1925,9 @@ void InterpSeparateInstructions(InterpByteCodeStart* pCode)
     }
     _ASSERTE(ip == end);
     pCode->Method->hasCombinedInstructions = false;
+#else
+    _ASSERTE(!pCode->Method->hasCombinedInstructions);
+#endif // USE_HANDLER_FUNCTIONS
 }
 
 static void AddFrame(InterpreterFrame* pInterpreterFrame, InterpThreadContext* pThreadContext, InterpMethodContextFrame* pLastFrame, InterpMethodContextFrame* pNewFrame)
