@@ -1,3 +1,4 @@
 [
-  {"task": "async-versions", "arch": "x64", "os": "windows-2022"}
+  {"task": "aspnet-start", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "aspnet-start", "arch": "x64", "os": "windows-2022"}
 ]

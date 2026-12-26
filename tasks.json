@@ -197,6 +197,7 @@
   "nint-arrays": {"base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e", "tests": [{"dirs": ["JIT/Directed", "JIT/interpreter"], "standalone": false}], "before": "RESULT: the errors are reproduced", "after": "RESULT: all checks pass"},
   "mcj-collectible-wait": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "after_build": "clr.runtime+clr.corelib+clr.nativecorelib", "tests": [{"dirs": ["baseservices/TieredCompilation"], "standalone": true}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all 10 checks pass"},
   "async-versions": {"base": "ee358105ac01d75539f3b08a5afd8230664af4ff", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["async/async-versions"], "standalone": true}], "after": "RESULT: original: invalid program; corrected: pass"},
+  "aspnet-start": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "lookahead-apps": {"base": "6187f102561d44f43e3e5aec855c8add871d4c2a", "release": "clr.runtime+clr.corelib+clr.nativecorelib+clr.tools", "after": "RESULT: all"},
   "lookahead-time": {
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",

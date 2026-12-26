@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net12.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><UseAppHost>false</UseAppHost><ServerGarbageCollector>false</ServerGarbageCollector><TieredPGO>false</TieredPGO></PropertyGroup></Project>
