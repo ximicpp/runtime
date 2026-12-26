@@ -1,0 +1,52 @@
+diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.cs b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+index c1fd60e2829..e7875edd3aa 100644
+--- a/src/tests/JIT/opt/OSR/backgroundcompilation.cs
++++ b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+@@ -45,7 +45,7 @@ private static long Loop(int[] values, out int passes)
+ 
+             if (s_osrMethodLoaded)
+                 passesAfterLoad++;
+-            else if (Stopwatch.GetElapsedTime(startTimestamp).TotalSeconds > 60)
++            else if (Stopwatch.GetElapsedTime(startTimestamp).TotalMinutes > 5) // Long enough for GC stress
+                 break;
+         }
+ 
+diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.csproj b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
+index 5480a4ace61..81ac2123a90 100644
+--- a/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
++++ b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
+@@ -7,6 +7,8 @@
+     <NativeAotIncompatible>true</NativeAotIncompatible>
+     <!-- Interpreted code is not tiered -->
+     <InterpreterIncompatible>true</InterpreterIncompatible>
++    <!-- Precompiled code has no patchpoints -->
++    <CrossGenTest>false</CrossGenTest>
+     <!-- Needs the JIT and threads -->
+     <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
+   </PropertyGroup>
+diff --git a/src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.csproj b/src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.csproj
+index 3524c1d5672..199ddd41c28 100644
+--- a/src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.csproj
++++ b/src/tests/baseservices/TieredCompilation/McjCollectibleAssembly.csproj
+@@ -7,6 +7,8 @@
+     <Optimize>true</Optimize>
+     <!-- Starts corerun -->
+     <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <!-- Counts the methods that the JIT compiles -->
++    <CrossGenTest>false</CrossGenTest>
+     <NativeAotIncompatible>true</NativeAotIncompatible>
+     <!-- Starts several processes, which takes too long with GC stress -->
+     <GCStressIncompatible>true</GCStressIncompatible>
+diff --git a/src/tests/baseservices/TieredCompilation/McjLoadContexts.csproj b/src/tests/baseservices/TieredCompilation/McjLoadContexts.csproj
+index 6b3cd3ad515..f5d531cb1eb 100644
+--- a/src/tests/baseservices/TieredCompilation/McjLoadContexts.csproj
++++ b/src/tests/baseservices/TieredCompilation/McjLoadContexts.csproj
+@@ -10,6 +10,8 @@
+     <NativeAotIncompatible>true</NativeAotIncompatible>
+     <!-- Starts several processes, which takes too long with GC stress -->
+     <GCStressIncompatible>true</GCStressIncompatible>
++    <!-- Counts the methods that the main thread compiles -->
++    <CrossGenTest>false</CrossGenTest>
+   </PropertyGroup>
+   <ItemGroup>
+     <Compile Include="McjLoadContexts.cs" />

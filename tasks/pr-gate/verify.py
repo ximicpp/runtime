@@ -17,6 +17,7 @@ p.add_argument("--groups", default="rand,gc,nasty,depth,flt,race,load,osr,mcj,ty
 p.add_argument("--crash-only", action="store_true", help="skip the tests of the repo")
 p.add_argument("--tests-only", action="store_true", help="skip the crash programs")
 p.add_argument("--modes", help="only these modes of the tests, for example crossgen2,interp1,interp3")
+p.add_argument("--dirs", help="only these directories of the tests, for example JIT/opt/OSR,baseservices/TieredCompilation")
 p.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
 a = p.parse_args()
 
@@ -65,6 +66,8 @@ clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNE
 clean.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0")
 jobs = []
 for directory, modes in {}.items() if a.crash_only else SETS[a.set].items():
+    if a.dirs and directory not in a.dirs.split(","):
+        continue
     found = sorted(f for f in (tests / directory).rglob("*.cmd" if WINDOWS else "*.sh") if "obj" not in f.parts and f.stem != "RunBasicTestWithMcj")  # a part of BasicTestWithMcj, does nothing alone
     if not found:
         sys.exit(f"No tests in {tests / directory}")
@@ -111,8 +114,9 @@ if a.phase == "before":
     summary += ["", f"New tests that pass without the changes: {bad or 'none'}"]
     result = f"RESULT: main is recorded, {len(reproduced)} tests don't pass there"
 else:
-    main = json.loads((out.parent / "before" / "tests.json").read_text())
-    worse = [f"{k}: {v} (main: {main.get(k)})" for k, v in results.items() if v != "pass" and (main.get(k) == "pass" or k.split("/")[-1].split(" [")[0] in NEW)]  # the new tests have to pass, also where main fails
+    before = out.parent / "before" / "tests.json"
+    main = json.loads(before.read_text()) if before.exists() else {}  # without the first phase only the new tests are judged
+    worse = [f"{k}: {v} (main: {main.get(k)})" for k, v in results.items() if v != "pass" and not v == main.get(k) == "skipped" and (main.get(k) == "pass" or k.split("/")[-1].split(" [")[0] in NEW)]  # the new tests have to pass, also where main fails
     fixed = [k for k, v in results.items() if v == "pass" and main.get(k) != "pass"]
     summary += ["", "Pass only with the changes:", *[f"- {k}" for k in fixed], "", "Worse with the changes:", *[f"- {x}" for x in worse or ["none"]]]
     crash = 0
