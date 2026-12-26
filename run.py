@@ -170,7 +170,9 @@ if step == "source":
     run("git", "init", "-q")
     run("git", "config", "core.autocrlf", "false")
     run("git", "config", "core.longpaths", "true")
-    run("git", "fetch", "-q", "--depth", "1", settings.get("source", "https://github.com/dotnet/runtime.git"), base)
+    source = settings.get("source", "https://github.com/dotnet/runtime.git")
+    run("git", "remote", "add", "origin", source)  # SourceLink needs it in builds with -ci
+    run("git", "fetch", "-q", "--depth", "1", "origin", base)
     run("git", "checkout", "-q", "FETCH_HEAD")
     patches = sorted(directory.glob("*.patch"))
     # "first" is the number of patches that both builds contain

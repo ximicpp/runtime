@@ -1,5 +1,5 @@
 [
-  {"task": "r46-main-vs2026-checked", "arch": "x64", "os": "windows-2025-vs2026"},
   {"task": "r46-main-vs2026-release", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "r46-main-vs2026-release-interpreter", "arch": "x64", "os": "windows-2025-vs2026"}
+  {"task": "r46-main-vs2026-release-interpreter", "arch": "x64", "os": "windows-2025-vs2026"},
+  {"task": "r46-main-vs2026-checked", "arch": "x64", "os": "windows-2025-vs2026"}
 ]
