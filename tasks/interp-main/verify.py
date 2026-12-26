@@ -12,6 +12,7 @@ p.add_argument("--timeout", type=int, default=300)
 p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
+p.add_argument("--hunt-wait", default="0", help="milliseconds after each collection in --hunt")
 p.add_argument("--hunt", nargs=2, metavar=("TEST", "TIMES"), help="only repeat this test and show the native stacks of crashes, Linux")
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
 p.add_argument("--without-optimizer", action="store_true", help="only run the tests as interpreted code without the optimizer. Those that pass as compiled code have to pass")
@@ -161,14 +162,17 @@ if a.hunt:
     shown, notes = 0, []
     for mode, part in (("old", 1),) if a.main else (("new-lookahead", 1), ("new-ahead-only", 2), ("new-background", 2), ("new", 8), ("old", 8)):
         times = int(a.hunt[1]) // part
-        codes, start = Counter(), time.time()
+        codes, reports, start = Counter(), Counter(), time.time()
         for first in range(0, times, 400):
             # A third of the runs share two processors, so the process more often ends while a thread still compiles
             PREFIX[:] = ["taskset", "-c", "0,1"] if first // 400 % 3 == 2 else []
             with ThreadPoolExecutor(os.cpu_count()) as pool:
-                results = list(pool.map(lambda i: (i, *run(f"hunt-{i}", dll, mode, {"UNLOAD_WAIT": "0"})), range(first, min(first + 400, times))))
+                results = list(pool.map(lambda i: (i, *run(f"hunt-{i}", dll, mode, {"UNLOAD_WAIT": a.hunt_wait, "UNLOAD_ABORT": "1"})), range(first, min(first + 400, times))))
             for i, ok, code, message, seconds, text in results:
                 codes[code] += 1
+                reports.update(l.strip() for l in text.splitlines() if l.startswith("REPORT: ") and "deleted at once" not in l)
+                if code == "101" and "RETRY LOOP" in text and sum(codes.values()) - codes["100"] <= 20:
+                    print(f"=== example {mode} run {i}{' on two processors' if PREFIX else ''}", text[-1500:], sep="\n", flush=True)
                 if code not in ("100", "101"):
                     print(f"=== CRASH {mode} run {i}{' on two processors' if PREFIX else ''}, exit code {code} {message}", text[-2500:], sep="\n", flush=True)
             for core in sorted(cores.iterdir()):
@@ -189,7 +193,7 @@ if a.hunt:
                 log.unlink()
         count += 1
         crashes = {k: v for k, v in codes.items() if k not in ("100", "101")}
-        notes.append(f"- {a.hunt[0]} {mode}: {times} runs in {time.time() - start:.0f} s, exit codes {dict(codes)}")
+        notes.append(f"- {a.hunt[0]} {mode}: {times} runs in {time.time() - start:.0f} s, exit codes {dict(codes)}" + "".join(f"\n    - {n} x {t}" for t, n in sorted(reports.items())))
         print(notes[-1], flush=True)
         if crashes:
             failures.append(f"{mode} crashes {crashes}")

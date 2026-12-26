@@ -1,8 +1,8 @@
 diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
-index 0b75b8d..4371831 100644
+index 0b75b8d..647c99b 100644
 --- a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
 +++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
-@@ -68,12 +68,79 @@ public class Program
+@@ -68,12 +68,108 @@ public class Program
          }
          finally
          {
@@ -73,6 +73,35 @@ index 0b75b8d..4371831 100644
 +    }
 +
 +    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CollectMore(WeakReference context)
++    {
++        System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
++        for (int i = 1; i <= 400; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++            Thread.Sleep(10);
++            if (!context.IsAlive)
++            {
++                Console.WriteLine($"REPORT: the context is gone after {(i == 1 ? "1 more collection" : i <= 10 ? "2 to 10 more collections" : i <= 300 ? "11 to 300 more collections" : "another context was unloaded")}");
++                Console.WriteLine($"DETAIL: {i} collections, {time.ElapsedMilliseconds} ms");
++                return;
++            }
++            if (i == 300)
++            {
++                Console.WriteLine("REPORT: STILL ALIVE after 300 more collections");
++                UnloadAnother();
++            }
++        }
++        Console.WriteLine("REPORT: STILL ALIVE after 400 more collections and the unload of another context");
++        // Ends with a signal, so the native stacks of all threads are kept
++        if (Environment.GetEnvironmentVariable("UNLOAD_ABORT") == "1")
++        {
++            Environment.FailFast("The context is still alive");
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
 +    private static void UnloadAnother()
 +    {
 +        AssemblyLoadContext other = new AssemblyLoadContext("Other", isCollectible: true);
@@ -83,7 +112,7 @@ index 0b75b8d..4371831 100644
      [MethodImpl(MethodImplOptions.NoInlining)]
      public static string GetMarker() => nameof(Program);
  
-@@ -184,9 +251,11 @@ public class Program
+@@ -184,9 +280,12 @@ public class Program
              {
                  GC.Collect();
                  GC.WaitForPendingFinalizers();
@@ -92,6 +121,7 @@ index 0b75b8d..4371831 100644
                  if (i == maxRetries)
                  {
 +                    Console.WriteLine("REPORT: THE RETRY LOOP RAN OUT, alive: " + _weakAssemblyLoadContextReference.IsAlive);
++                    CollectMore(_weakAssemblyLoadContextReference);
                      Assert.Fail("Could not unload AssemblyLoadContext.");
                  }
              }
