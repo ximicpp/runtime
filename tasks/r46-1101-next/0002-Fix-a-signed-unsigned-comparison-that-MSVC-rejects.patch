@@ -1,0 +1,23 @@
+From 91b1736022f9f24f740a9bc99f4ec90566b5b92d Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:41:02 -0800
+Subject: [PATCH 2/3] Fix a signed/unsigned comparison that MSVC rejects
+
+---
+ src/coreclr/jit/fginline.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/coreclr/jit/fginline.cpp b/src/coreclr/jit/fginline.cpp
+index 9fed71cba26..109443c0797 100644
+--- a/src/coreclr/jit/fginline.cpp
++++ b/src/coreclr/jit/fginline.cpp
+@@ -1210,7 +1210,8 @@ void Compiler::fgMorphCallInlineHelper(GenTreeCall* call, InlineResult* result,
+ #ifdef TARGET_INTERP
+     // The limits for full optimization are checked before inlining. Thousands of calls to small methods can make a
+     // method much larger than that.
+-    if (fgBBcount > (opts.compLargeMethod ? LARGE_METHOD_LIMIT_FACTOR : 1) * DEFAULT_MIN_OPTS_BB_COUNT)
++    const unsigned maxBlocks = (opts.compLargeMethod ? LARGE_METHOD_LIMIT_FACTOR : 1) * DEFAULT_MIN_OPTS_BB_COUNT;
++    if (fgBBcount > maxBlocks)
+     {
+         result->NoteFatal(InlineObservation::CALLSITE_TOO_MANY_BASIC_BLOCKS);
+         return;

@@ -76,6 +76,11 @@ def build_tests():
             continue
         directories = [a for d in tests.get("dirs", []) for a in (kind, d.replace("/", "\\"))]
         directories += [a for f in tests.get("projects", []) for a in ("test", f.replace("/", "\\"))]
+        if arch == "x86":
+            # The build sets up the 32-bit compiler twice, with the PATH of the runner the line gets too long for cmd
+            keep = ("\\windows", "\\git\\cmd", "\\cmake", "python", "ninja", "chocolatey", "powershell")
+            path = ";".join(x for x in os.environ["PATH"].split(";") if any(k in x.lower() for k in keep))
+            environment = {**(environment or {}), "PATH": path}
         priority = ("priority", "1") if "-priority1" in settings.get("test_arguments", []) else ()
         run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, *priority, env=environment)
     disk("with the tests")

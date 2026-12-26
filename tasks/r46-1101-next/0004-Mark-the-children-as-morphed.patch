@@ -1,0 +1,22 @@
+diff --git a/src/coreclr/jit/gentree.cpp b/src/coreclr/jit/gentree.cpp
+index 74e110286..b6d1de711 100644
+--- a/src/coreclr/jit/gentree.cpp
++++ b/src/coreclr/jit/gentree.cpp
+@@ -17600,7 +17600,7 @@ GenTree* Compiler::gtOptimizeEnumHasFlag(GenTree* thisOp, GenTree* flagOp)
+         // If this is invoked during global morph we are adding code to a remote tree
+         // Despite this being a store, we can't meaningfully add assertions
+         //
+-        thisStore->SetMorphed(this);
++        thisStore->SetMorphed(this, /* doChildren */ true);
+     }
+ 
+     if (flagVal->IsIntegralConst())
+@@ -17622,7 +17622,7 @@ GenTree* Compiler::gtOptimizeEnumHasFlag(GenTree* thisOp, GenTree* flagOp)
+         // If this is invoked during global morph we are adding code to a remote tree
+         // Despite this being a store, we can't meaningfully add assertions
+         //
+-        flagStore->SetMorphed(this);
++        flagStore->SetMorphed(this, /* doChildren */ true);
+     }
+ 
+     // Turn the call into (thisValTmp & flagTmp) == flagTmp.

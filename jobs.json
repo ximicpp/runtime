@@ -1,6 +1,3 @@
 [
-  {"task": "pr-139796", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "pr-139796", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "pr-139796", "arch": "x64", "os": "windows-2022"},
-  {"task": "pr-139796", "arch": "arm64", "os": "windows-11-arm"}
+  {"task": "lto-intel-small", "arch": "x64", "os": "macos-15-intel"}
 ]

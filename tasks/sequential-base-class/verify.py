@@ -85,7 +85,7 @@ for seed in (11, 12):
 if a.phase == "after" and arch != "x86":
     project = repo / "src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ILCompiler.TypeSystem.Tests.csproj"
     shutil.rmtree(repo / "artifacts/TestResults", ignore_errors=True)
-    code, text = execute("unit-tests", dotnet, "build", "-t:Test", project, "-c", "Checked", f"-p:TargetArchitecture={arch}", "-p:LibrariesConfiguration=Release", cwd=repo)
+    code, text = execute("unit-tests", dotnet, "build", "-t:Build;Test", project, "-c", "Checked", f"-p:TargetArchitecture={arch}", "-p:LibrariesConfiguration=Release", cwd=repo)
     total = bad = 0
     for f in (repo / "artifacts/TestResults").rglob("*.xml"):
         for assembly in ET.parse(f).getroot().iter("assembly"):

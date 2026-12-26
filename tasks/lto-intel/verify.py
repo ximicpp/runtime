@@ -93,6 +93,18 @@ else:
         git("apply", str(fix))
         build("base-fix")
         git("apply", "-R", str(fix))
+    if "small" in parts:
+        # The stack of the overflow handler gets one page, so that the handler overflows it (issue 98477)
+        source = repo / "src/coreclr/pal/src/exception/machexception.cpp"
+        text = source.read_text()
+        assert text.count("15 * 4096") == 1
+        for name in ("small", "small-fix"):
+            source.write_text(text)
+            if name == "small-fix":
+                git("apply", str(fix))
+            source.write_text(source.read_text().replace("15 * 4096", "4096"))
+            build(name)
+        source.write_text(text)
 pair = ("base", "lto")
 
 say(f"{platform.machine()}, {subprocess.run(['sysctl', '-n', 'machdep.cpu.brand_string'], capture_output=True, text=True).stdout.strip()}, macOS {platform.mac_ver()[0]}\n")
@@ -228,6 +240,18 @@ if "overflow" in parts:
                 say(f"- {mode}, {root}{', with crash dumps' if dumps else ''}: {dict(count)}{f', did not end: {limits}' if limits else ''}")
                 if limits and root.endswith("fix"):
                     problems.append(f"overflow {mode} {root} did not end")
+
+if "small" in parts:
+    say("\nThe stack of the overflow handler has only one page\n")
+    for mode in ("finally", "catch", "filter", "plain"):
+        for root in ("small", "small-fix"):
+            count = collections.Counter()
+            for depth in range(12):
+                code, text = run(root, ["So", mode], {"PAD": "x" * (48 * depth)}, limit=60, exact=True)
+                count[f"{code} {'trace' if '   at ' in text else 'message only' if 'Stack overflow.' in text else 'silent'}"] += 1
+                if code == "LIMIT" and root == "small-fix":
+                    problems.append(f"small {mode} {depth} did not end")
+            say(f"- {mode}, {root}: {dict(count)}")
 
 if "tests" in parts:
     git("checkout", "-q", "HEAD", "--", "eng", "src")
