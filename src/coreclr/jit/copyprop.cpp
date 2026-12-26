@@ -245,7 +245,7 @@ bool Compiler::optCopyProp(
 
         // Because of this dependence on live variable analysis, CopyProp phase is immediately
         // after Liveness, SSA and VN.
-        if ((newLclNum != info.compThisArg) && !VarSetOps::IsMember(this, compCurLife, newLclVarDsc->lvVarIndex))
+        if (!VarSetOps::IsMember(this, compCurLife, newLclVarDsc->lvVarIndex))
         {
             continue;
         }
