@@ -1,4 +1,4 @@
 [
-  {"task": "filter-overflow", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "filter-overflow", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "filter-overflow", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "filter-overflow", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]
