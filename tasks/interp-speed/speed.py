@@ -5,6 +5,7 @@ repo, results, main = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.
 here = pathlib.Path(__file__).resolve().parent
 results.mkdir(parents=True, exist_ok=True)
 product = repo / "artifacts/bin/coreclr/windows.x64.Release"
+os.environ["MSBUILDDISABLENODEREUSE"] = "1"
 environment = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 summary = []
 
@@ -28,6 +29,13 @@ def run(*command, check=True):
     if code and check:
         finish(f"RESULT: failed with exit code {code}: {' '.join(map(str, command))[:200]}", 1)
     return code
+
+
+def stop_build_servers():
+    """They keep the build tasks of the first build loaded, so the second build can't write them"""
+    subprocess.run([str(repo / ".dotnet/dotnet.exe"), "build-server", "shutdown"], cwd=repo)
+    subprocess.run(["taskkill", "/F", "/IM", "dotnet.exe"])
+    time.sleep(5)
 
 
 def tool(line):
@@ -67,7 +75,9 @@ def machine_code(name):
     with open(results / f"InterpExecMethod-{name}.asm", "w", encoding="utf-8") as f:
         for b, e in parts:
             f.write(f"; part {b:08X} to {e:08X}, {e - b} bytes\n")
-            f.write(tool(f'dumpbin /nologo /disasm:nobytes /range:0x{image + b:X},0x{image + e - 1:X} "{dll}"'))
+            code = tool(f'dumpbin /nologo /disasm:nobytes /range:0x{image + b:X},0x{image + e - 1:X} "{dll}"')
+            f.write(code)
+            say(f"- {name}: {len(re.findall(r'[ ]call[ ]', code))} calls, {len(re.findall(r'[ ]call .*InterpGetOpcode', code))} of InterpGetOpcode")
 
 
 def core_root(name):
@@ -109,6 +119,7 @@ for file in (pathlib.Path.home() / ".nuget/packages").glob("optimization.windows
     (results / "profile.txt").write_text("\n".join(text.splitlines()[:60] + lines), encoding="utf-8")
 
 # Main
+stop_build_servers()
 run("git", "fetch", "-q", "--depth", "1", "origin", main)
 run("git", "checkout", "-q", "-f", "FETCH_HEAD")
 run("git", "apply", "--ignore-whitespace", here / "main-build-only.diff")
@@ -122,6 +133,7 @@ machine_code("main")
 run("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors")
 cpu = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor)[0].Name"], capture_output=True, text=True).stdout.strip()
 say(f"- CPU: {cpu}, {os.cpu_count()} logical processors")
+stop_build_servers()
 time.sleep(60)
 # "main" is measured twice, the difference between the two shows how exact the numbers are
 SETTINGS = {"base": ("main", {}), "vmonly": ("change", {}), "base2": ("main", {}), "tier": ("change", {"DOTNET_InterpTieredCompilation": "1"})}
