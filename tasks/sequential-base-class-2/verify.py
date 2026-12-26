@@ -72,6 +72,11 @@ for script in scripts:
     if not AFTER:
         if script.stem == "fieldlayout":
             official(script, ())
+        elif script.stem == "crossboundarytest":
+            # Only recorded: this one ends with a contract violation of the runtime on Windows x64, does it without the fix too?
+            count = len(failed)
+            official(script, ("RunCrossGen2", "LargeVersionBubble"))
+            del failed[count:]
     elif script.stem in ("fieldlayout", "crossboundarytest"):
         for mode in MODES:
             official(script, mode)

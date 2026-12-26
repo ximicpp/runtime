@@ -42,6 +42,8 @@ def build(subset):
 def copy_runtime():
     for name in ("coreclr", "clrinterpreter", "clrjit"):
         name = f"lib{name}.dylib" if MAC else f"lib{name}.so" if UNIX else f"{name}.dll"
+        if arch == "x86" and "clrinterpreter" in name and not (product / name).exists():
+            continue  # Windows x86 has no interpreter
         # A new file, because macOS kills programs that load a signed library that was overwritten
         (layout / "Tests/Core_Root" / name).unlink(missing_ok=True)
         shutil.copy2(product / name, layout / "Tests/Core_Root" / name)

@@ -1,7 +1,4 @@
 [
-  {"task": "filter-slots-gc", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "filter-slots-gc", "arch": "x64", "os": "windows-2022"},
-  {"task": "filter-slots-gc", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "filter-slots-gc", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "pr-gate-crash", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "sequential-base-class-2", "arch": "x86", "os": "windows-2022"},
+  {"task": "sequential-base-class-2", "arch": "x64", "os": "windows-2022"}
 ]
