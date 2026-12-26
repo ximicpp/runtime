@@ -221,6 +221,22 @@ new file mode 100644
 +    <Compile Include="$(MSBuildProjectName).cs" />
 +  </ItemGroup>
 +</Project>
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterGCRuntimeAsync.csproj b/src/tests/JIT/interpreter/FilterGC/FilterGCRuntimeAsync.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterGCRuntimeAsync.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <Features>$(Features);runtime-async=on</Features>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="FilterGC.cs" />
++  </ItemGroup>
++</Project>
 diff --git a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
 --- a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
 +++ b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs

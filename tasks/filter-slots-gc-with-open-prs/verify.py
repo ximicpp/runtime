@@ -89,6 +89,8 @@ if a.phase == "after":
         passes("FilterGC.dll", ["100", *extra], InterpMode=mode, GCgen0size="40000", timeout=1800)
         passes(*TEST, InterpMode=mode, GCStress="0x3", timeout=3600)
         passes("Interpreter.dll", [], InterpMode=mode)
+        passes("FilterGCRuntimeAsync.dll", ["10", *extra], InterpMode=mode)
+        passes("FilterGC.dll", ["10", *extra], InterpMode=mode, gcConservative="1")
     passes("FilterGC.dll", ["1", *extra], InterpMode="1", GCStress="0x3", timeout=3600)
     if not together:
         new = (repo / CDAC).read_bytes()
