@@ -84,10 +84,12 @@ extra = ["all"] if together else []
 passes(*TEST)
 passes("FilterGC.dll", ["3", *extra], InterpMode="0")
 passes("FilterAttacks.dll", ["all", "3"], InterpMode="0")
+passes("FilterThis.dll", ["3"], InterpMode="0")
 for mode in "13":
     check(*TEST, InterpMode=mode)
     check("FilterGC.dll", ["3", *extra], InterpMode=mode)
     check("FilterAttacks.dll", ["all", "3"], InterpMode=mode)
+    check("FilterThis.dll", ["3"], InterpMode=mode)
 if a.phase == "after":
     for mode in "13":
         passes("FilterGC.dll", ["10", *extra], InterpMode=mode, HeapVerify="1", timeout=1800)
@@ -95,6 +97,7 @@ if a.phase == "after":
         passes(*TEST, InterpMode=mode, GCStress="0x3", timeout=3600)
         passes("Interpreter.dll", [], InterpMode=mode)
         passes("FilterAttacks.dll", ["all", "3"], InterpMode=mode, HeapVerify="1", timeout=1800)
+        passes("FilterThis.dll", ["3"], InterpMode=mode, HeapVerify="1", timeout=1800)
         if a.stress == "only":
             continue
         # A stack overflow in a filter must end the process with the message and not hang
@@ -105,6 +108,7 @@ if a.phase == "after":
     passes("FilterGC.dll", ["1", *extra], InterpMode="1", GCStress="0x3", timeout=3600)
     for group in ("generic", "structs", "handlers"):
         passes("FilterAttacks.dll", [group, "1"], InterpMode="1", GCStress="0x3", timeout=2400)
+    passes("FilterThis.dll", ["1"], InterpMode="1", GCStress="0x3", timeout=2400)
     if not together and a.stress != "only":
         new = (repo / CDAC).read_bytes()
         subprocess.run(["git", "show", f"HEAD~1:{CDAC}"], cwd=repo, stdout=open(out / "old.cs", "wb"), check=True)
