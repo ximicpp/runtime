@@ -1,7 +1,7 @@
-"""Builds the runtime without and with the change in this directory (call counters are installed in batches), and compares frame times and speed with interleaved runs.
+"""Builds the runtime without and with the change in this directory (the lock is released for waiting threads while call counters are installed), and compares frame times and speed with interleaved runs.
 --versions name=directory ... uses existing builds instead (each directory has corerun)"""
 import argparse, ctypes, glob, json, os, pathlib, platform, random, shutil, statistics as st, subprocess, sys, time
-import frames, generate
+import frames, generate, rest
 
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
@@ -113,9 +113,10 @@ def change(value, first):
 references = [f for f in glob.glob(framework + "/*.dll") if pathlib.Path(f).name.startswith(("System", "Microsoft.CSharp", "netstandard", "mscorlib")) and "Native" not in f]
 generate.write(work)
 frames.write(work)
+rest.write(work)
 (work / "Hello.cs").write_text('System.Console.WriteLine("Hello");')
 csc = [sdk / "Roslyn/bincore/csc.dll", "-noconfig", "-nologo", "-unsafe", "-optimize+", "-langversion:preview", "-nowarn:CS0649,CS0169", *["-r:" + f for f in references]]
-for dll, sources in {"Hello": ["Hello.cs"], "Mix": [here / "Mix.cs"], "Frames": ["Frames.cs"]}.items():
+for dll, sources in {"Hello": ["Hello.cs"], "Mix": [here / "Mix.cs"], "Frames": ["Frames.cs"], "Rest": ["Rest.cs"]}.items():
     run("main", [*csc, f"-out:{dll}.dll", *sources])
 if bad:
     sys.exit("RESULT: the programs were not compiled")
@@ -177,7 +178,17 @@ for program in FRAMES:
 if len(sums) != 1:
     bad.append(f"different results: {sums}")
 
-# 2. whole programs
+# 2. 4000 methods wait for call counting while a new method is called every 200 ms: time until they are at tier 1
+show("\n| ms until 4000 methods are at tier 1, a new method every 200 ms | main | change, range |\n|---|---|---|")
+for busy in (0, 2 * os.cpu_count()):
+    def until_tier1(version):
+        text = run(version, ["Rest.dll", 200, busy, 60], {"DOTNET_TieredPGO": "0"})[2].split()
+        return float(text[1]) if len(text) == 4 and float(text[1]) > 0 else 60000.0
+    v = paired(everything, 14, until_tier1)
+    print("pairs: rest", busy, json.dumps(v), flush=True)
+    show(f"| {busy} busy threads | {st.median(v['main']):.0f} ({min(v['main']):.0f} to {max(v['main']):.0f}) | {spread(v[everything[-1]], v['main'])} |")
+
+# 3. whole programs
 large = [*library, "Hot.cs", "Cold.cs", *[f"Large{i}.cs" for i in range(6)]]
 PROGRAMS = {"Hello world": (["Hello.dll"], {}, 20), "csc, one small file": ([*library, "Hello.cs", "-t:exe"], {}, 12), "csc, larger project": (large, {}, 12), "csc without its precompiled code, larger project": (large, IL_ONLY, 6)}
 show("\n| program | runs of each | main, wall ms | change, range | main, CPU ms | change, range |\n|---|---|---|---|---|---|")

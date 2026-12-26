@@ -1,5 +1,62 @@
+diff --git a/src/coreclr/vm/codeversion.cpp b/src/coreclr/vm/codeversion.cpp
+index 2a6d4b42f4e..3fb0dc1702a 100644
+--- a/src/coreclr/vm/codeversion.cpp
++++ b/src/coreclr/vm/codeversion.cpp
+@@ -2421,6 +2421,10 @@ void CodeVersionManager::ReportCodePublishError(Module* pModule, mdMethodDef met
+ 
+ CrstStatic CodeVersionManager::s_lock;
+ 
++#ifndef DACCESS_COMPILE
++Volatile<LONG> CodeVersionManager::s_lockWaiterCount = 0;
++#endif
++
+ #ifdef _DEBUG
+ bool CodeVersionManager::IsLockOwnedByCurrentThread()
+ {
+diff --git a/src/coreclr/vm/codeversion.h b/src/coreclr/vm/codeversion.h
+index 151cad59b1b..f27add765e4 100644
+--- a/src/coreclr/vm/codeversion.h
++++ b/src/coreclr/vm/codeversion.h
+@@ -678,7 +678,17 @@ private:
+     static CrstStatic s_lock;
+ 
+ #ifndef DACCESS_COMPILE
++    static Volatile<LONG> s_lockWaiterCount;
++
+ public:
++    // Whether other threads are trying to acquire the lock. The result may be out of date by the time it is used. This is for
++    // long operations that can release the lock in between.
++    static bool HasLockWaiters()
++    {
++        LIMITED_METHOD_CONTRACT;
++        return s_lockWaiterCount != 0;
++    }
++
+     static void StaticInitialize()
+     {
+         WRAPPER_NO_CONTRACT;
+@@ -700,12 +710,18 @@ public:
+     public:
+         LockHolder()
+         #ifndef DACCESS_COMPILE
+-            : CrstHolderWithState(&s_lock)
++            : CrstHolderWithState(&s_lock, FALSE)
+         #else
+             : CrstHolderWithState(nullptr)
+         #endif
+         {
+             WRAPPER_NO_CONTRACT;
++
++        #ifndef DACCESS_COMPILE
++            InterlockedIncrement(&s_lockWaiterCount);
++            Acquire();
++            InterlockedDecrement(&s_lockWaiterCount);
++        #endif
+         }
+ 
+         LockHolder(const LockHolder &) = delete;
 diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
-index 653acdbfa71..2f0e2f4d2ba 100644
+index 653acdbfa71..b36f292bb63 100644
 --- a/src/coreclr/vm/tieredcompilation.cpp
 +++ b/src/coreclr/vm/tieredcompilation.cpp
 @@ -579,41 +579,54 @@ bool TieredCompilationManager::TryDeactivateTieringDelay()
@@ -9,8 +66,7 @@ index 653acdbfa71..2f0e2f4d2ba 100644
 -        MethodDescBackpatchInfoTracker::ConditionalLockHolder slotBackpatchLockHolder;
 -        CodeVersionManager::LockHolder codeVersioningLockHolder;
 +        // There may be thousands of methods after startup-like activity, and other threads need the code versioning lock too,
-+        // for instance when a call count threshold is reached. Release the lock periodically to avoid blocking them for long.
-+        const COUNT_T MaxMethodsPerLockHold = 16;
++        // for instance when a call count threshold is reached. Release the lock when another thread is waiting for it.
  
 -        for (COUNT_T i = 0; i < methodCount; ++i)
 +        for (COUNT_T i = 0; i < methodCount; )
@@ -38,18 +94,21 @@ index 653acdbfa71..2f0e2f4d2ba 100644
 +            CodeVersionManager::LockHolder codeVersioningLockHolder;
  
 -            EX_TRY
-+            for (COUNT_T batchEnd = min(methodCount, i + MaxMethodsPerLockHold); i < batchEnd; ++i)
-             {
+-            {
 -                bool wasSet = CallCountingManager::SetCodeEntryPoint(activeCodeVersion, codeEntryPoint, false, nullptr);
 -                _ASSERTE(wasSet);
 -            }
 -            EX_CATCH
--            {
++            // Process at least one method each time
++            do
+             {
 -                STRESS_LOG1(LF_TIEREDCOMPILATION, LL_WARNING, "TieredCompilationManager::DeactivateTieringDelay: "
 -                    "Exception in CallCountingManager::SetCodeEntryPoint, hr=0x%x\n",
 -                    GET_EXCEPTION()->GetHR());
 -                RethrowTerminalExceptions();
-+                MethodDesc *methodDesc = methods[i];
+-            }
+-            EX_END_CATCH
++                MethodDesc *methodDesc = methods[i++];
 +                _ASSERTE(codeVersionManager == methodDesc->GetCodeVersionManager());
 +                NativeCodeVersion activeCodeVersion =
 +                    codeVersionManager->GetActiveILCodeVersion(methodDesc).GetActiveNativeCodeVersion(methodDesc);
@@ -79,8 +138,7 @@ index 653acdbfa71..2f0e2f4d2ba 100644
 +                    RethrowTerminalExceptions();
 +                }
 +                EX_END_CATCH
-             }
--            EX_END_CATCH
++            } while (i < methodCount && !CodeVersionManager::HasLockWaiters());
          }
      }
  
