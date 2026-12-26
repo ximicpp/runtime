@@ -1,0 +1,86 @@
+diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
+index 653acdbfa71..2f0e2f4d2ba 100644
+--- a/src/coreclr/vm/tieredcompilation.cpp
++++ b/src/coreclr/vm/tieredcompilation.cpp
+@@ -579,41 +579,54 @@ bool TieredCompilationManager::TryDeactivateTieringDelay()
+         COUNT_T methodCount = methodsPendingCounting->GetCount();
+         CodeVersionManager *codeVersionManager = GetAppDomain()->GetCodeVersionManager();
+ 
+-        MethodDescBackpatchInfoTracker::ConditionalLockHolder slotBackpatchLockHolder;
+-        CodeVersionManager::LockHolder codeVersioningLockHolder;
++        // There may be thousands of methods after startup-like activity, and other threads need the code versioning lock too,
++        // for instance when a call count threshold is reached. Release the lock periodically to avoid blocking them for long.
++        const COUNT_T MaxMethodsPerLockHold = 16;
+ 
+-        for (COUNT_T i = 0; i < methodCount; ++i)
++        for (COUNT_T i = 0; i < methodCount; )
+         {
+-            MethodDesc *methodDesc = methods[i];
+-            _ASSERTE(codeVersionManager == methodDesc->GetCodeVersionManager());
+-            NativeCodeVersion activeCodeVersion =
+-                codeVersionManager->GetActiveILCodeVersion(methodDesc).GetActiveNativeCodeVersion(methodDesc);
+-            if (activeCodeVersion.IsNull())
++            if (i != 0)
+             {
+-                continue;
++                // Give threads that are waiting for the lock a chance to take it
++                minipal_sleep(0);
+             }
+ 
+-            PCODE codeEntryPoint = activeCodeVersion.GetNativeCode();
+-            if (codeEntryPoint == (PCODE)NULL)
+-            {
+-                // The active IL/native code version has changed since the method was queued, and the currently active version
+-                // doesn't have a code entry point yet
+-                continue;
+-            }
++            MethodDescBackpatchInfoTracker::ConditionalLockHolder slotBackpatchLockHolder;
++            CodeVersionManager::LockHolder codeVersioningLockHolder;
+ 
+-            EX_TRY
++            for (COUNT_T batchEnd = min(methodCount, i + MaxMethodsPerLockHold); i < batchEnd; ++i)
+             {
+-                bool wasSet = CallCountingManager::SetCodeEntryPoint(activeCodeVersion, codeEntryPoint, false, nullptr);
+-                _ASSERTE(wasSet);
+-            }
+-            EX_CATCH
+-            {
+-                STRESS_LOG1(LF_TIEREDCOMPILATION, LL_WARNING, "TieredCompilationManager::DeactivateTieringDelay: "
+-                    "Exception in CallCountingManager::SetCodeEntryPoint, hr=0x%x\n",
+-                    GET_EXCEPTION()->GetHR());
+-                RethrowTerminalExceptions();
++                MethodDesc *methodDesc = methods[i];
++                _ASSERTE(codeVersionManager == methodDesc->GetCodeVersionManager());
++                NativeCodeVersion activeCodeVersion =
++                    codeVersionManager->GetActiveILCodeVersion(methodDesc).GetActiveNativeCodeVersion(methodDesc);
++                if (activeCodeVersion.IsNull())
++                {
++                    continue;
++                }
++
++                PCODE codeEntryPoint = activeCodeVersion.GetNativeCode();
++                if (codeEntryPoint == (PCODE)NULL)
++                {
++                    // The active IL/native code version has changed since the method was queued, and the currently active version
++                    // doesn't have a code entry point yet
++                    continue;
++                }
++
++                EX_TRY
++                {
++                    bool wasSet = CallCountingManager::SetCodeEntryPoint(activeCodeVersion, codeEntryPoint, false, nullptr);
++                    _ASSERTE(wasSet);
++                }
++                EX_CATCH
++                {
++                    STRESS_LOG1(LF_TIEREDCOMPILATION, LL_WARNING, "TieredCompilationManager::DeactivateTieringDelay: "
++                        "Exception in CallCountingManager::SetCodeEntryPoint, hr=0x%x\n",
++                        GET_EXCEPTION()->GetHR());
++                    RethrowTerminalExceptions();
++                }
++                EX_END_CATCH
+             }
+-            EX_END_CATCH
+         }
+     }
+ 
