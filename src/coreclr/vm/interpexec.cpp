@@ -1665,10 +1665,11 @@ static void UpdateFrameForTailCall(InterpMethodContextFrame *pFrame, PTR_InterpB
     InterpMethod *pTargetMethod = targetIp->Method;
     // Move args from callArgsOffset to start of stack frame.
     _ASSERTE(pTargetMethod->CheckIntegrity());
-    // It is safe to use memcpy because the source and destination are both on the interp stack, not in the GC heap.
+    // No write barriers are needed because the source and destination are both on the interp stack, not in the GC heap.
     // We need to use the target method's argsSize, not our argsSize, because tail calls (unlike CEE_JMP) can have a
     //  different signature from the caller.
-    memcpy(pFrame->pStack, callArgsAddress, pTargetMethod->argsSize);
+    // The two areas can overlap if the target method has more arguments than this one.
+    memmove(pFrame->pStack, callArgsAddress, pTargetMethod->argsSize);
     // Reuse current stack frame. We discard the call insn's returnOffset because it's not important and tail calls are
     //  required to be followed by a ret, so we know nothing is going to read from stack[returnOffset] after the call.
     pFrame->ReInit(pFrame->pParent, targetIp, pFrame->pRetVal, pFrame->pStack);
@@ -3715,7 +3716,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
 #if defined(TARGET_BROWSER) && defined(PERFTRACING_DISABLE_THREADS)
                         BrowserProfiler_OnMethodLeave(pMethod->methodHnd);
 #endif
-                        InterpMethod* pTargetMethod = targetIp->Method;
+                        pThreadContext->frameDataAllocator.PopInfo(pFrame); // the memory of localloc
                         UpdateFrameForTailCall(pFrame, targetIp, callArgsAddress);
                     }
                     else
