@@ -252,7 +252,7 @@ namespace TestStackOverflow
         [Fact]
         public static void TestStackOverflowDelegateMainThread()
         {
-            TestStackOverflow("stackoverflow", ["delegate"], out List<string> lines);
+            TestStackOverflow("stackoverflow", "delegate", out List<string> lines);
 
             if (!lines[lines.Count - 1].EndsWith(".Main(System.String[])"))
             {
