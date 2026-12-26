@@ -6,14 +6,20 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests", "name"):
     p.add_argument(f"--{name}")
 p.add_argument("--count", type=int, default=1000)
+p.add_argument("--page-heap", action="store_true", help="every read of freed memory ends the program, only for a machine that is thrown away")
 a = p.parse_args()
+if a.page_heap:
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\corerun.exe", 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        winreg.SetValueEx(key, "GlobalFlag", 0, winreg.REG_DWORD, 0x02000000)
+        winreg.SetValueEx(key, "PageHeapFlags", 0, winreg.REG_DWORD, 3)
 core_root, out = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.out).resolve() / a.phase
 (out / "work").mkdir(parents=True)
 program = next(f for f in pathlib.Path(a.tests).resolve().rglob(f"{a.name}.dll") if "Core_Root" not in f.parts)
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
-base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0", DOTNET_InterpMode="1",
+base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0", DOTNET_InterpMode="1", DOTNET_Interpreter="*",
             DOTNET_InterpTieredCompilation="1", DOTNET_InterpTieringThreshold="1", DOTNET_InterpLookahead="2")
-SERIES = {"compile-ahead": {}, "compile-ahead, memory returned at once": {"DOTNET_JitHostMaxSlabCache": "0"}}
+SERIES = {"interpreted, without compile-ahead": {"DOTNET_InterpLookahead": "0"}, "compile-ahead": {}, "compile-ahead, memory returned at once": {"DOTNET_JitHostMaxSlabCache": "0"}}
 summary, bad, total = [], 0, 0
 
 
