@@ -2668,10 +2668,10 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
     }
 
     int32_t next = m_callArgs;
-    // The arguments without the first one, for delegates: their size, and the size of those before the first argument
-    // that is aligned to INTERP_STACK_ALIGNMENT
-    int32_t targetArgsSize      = 0;
-    int32_t sizeBeforeAlignment = -1;
+    // For delegates: the size of the arguments between the first one and the next one that is aligned to
+    // INTERP_STACK_ALIGNMENT
+    int32_t sizeBeforeAlignment = 0;
+    bool    foundAlignment      = false;
     for (CallArg& arg : call->gtArgs.Args())
     {
         switch (arg.GetWellKnownArg())
@@ -2690,12 +2690,11 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
         EmitArg(PlaceArg(&next, layout), arg);
         if (!first)
         {
-            if ((sizeBeforeAlignment < 0) &&
-                (InterpClassifier::ArgAlignment(m_compiler, layout) == INTERP_STACK_ALIGNMENT))
+            foundAlignment |= (InterpClassifier::ArgAlignment(m_compiler, layout) == INTERP_STACK_ALIGNMENT);
+            if (!foundAlignment)
             {
-                sizeBeforeAlignment = targetArgsSize;
+                PlaceArg(&sizeBeforeAlignment, layout);
             }
-            PlaceArg(&targetArgsSize, layout);
         }
     }
     m_maxCallArgs = max(m_maxCallArgs, next - m_callArgs);
@@ -2723,8 +2722,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
     }
     else if (call->IsDelegateInvoke())
     {
-        Emit(INTOP_CALLDELEGATE, dst, m_callArgs, DataItem(call->gtCallMethHnd),
-             (sizeBeforeAlignment >= 0) ? sizeBeforeAlignment : targetArgsSize, targetArgsSize);
+        Emit(INTOP_CALLDELEGATE, dst, m_callArgs, DataItem(call->gtCallMethHnd), sizeBeforeAlignment);
     }
     else if (call->IsVirtualVtable())
     {

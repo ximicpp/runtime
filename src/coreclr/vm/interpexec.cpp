@@ -3534,7 +3534,7 @@ INTOP_LABEL(CALLI_OR_TAIL)
                         {
                             targetMethod = pCacheEntry->pTargetMD;
                             LOCAL_VAR(callArgsOffset, Object*) = OBJECTREFToObject(pDelegate->GetTarget());
-                            ip += 6;
+                            ip += 5;
                             INTOP_GOTO(CALL_INTERP_METHOD);
                         }
                     }
@@ -3554,7 +3554,6 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                     // Argument sizes used for open virtual delegate dispatch to remove the delegate object
                     // from the argument list while preserving 16-byte alignment for V128 arguments.
                     int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
-                    int32_t targetArgsSize = ip[5];
 
                     // The optimizing compiler may allocate the delegate in the frame, so it is not always an object on the heap.
                     DelegateObject** delegateObj = LOCAL_VAR_ADDR(callArgsOffset, DelegateObject*);
@@ -3598,31 +3597,27 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                         }
 
                         // Not before the null checks above: they throw at ip.
-                        ip += 6;
+                        ip += 5;
 
                         PTR_InterpByteCodeStart targetIp;
                         if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
                         {
                             targetIp = PrepareInterpreterCode(targetMethod, pFrame, pInterpreterFrame, ip);
                         }
-                        if ((targetIp != NULL) || isOpenVirtual)
+                        // Compiled code is called through the shuffle thunk below. The caller reports the arguments at their old
+                        // places until the call returns, so they must not move. The same is true at the end of the frame list:
+                        // the call of an interpreted method goes through compiled code there, unless it is a tail call.
+                        if ((targetIp != NULL) && (frameNeedsTailcallUpdate || LIKELY((TADDR)pFrame > frameListEnd)))
                         {
-                            // Nothing triggers a GC between ShiftDelegateCallArgs and the call, because the code and the call
-                            // stub are ready. The arguments are not reported to the GC once they are shifted.
-#ifndef TARGET_WASM
-                            if (((targetIp == NULL) || UNLIKELY((TADDR)pFrame <= frameListEnd)) && (targetMethod->GetCalliCookie() == NULL))
-                            {
-                                pFrame->ip = ip;
-                                InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
-                            }
-#endif // !TARGET_WASM
-                            ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, (targetIp != NULL) ? targetIp->Method->argsSize : targetArgsSize);
+                            // Nothing triggers a GC between ShiftDelegateCallArgs and the call, because the code is ready. The
+                            // interpreted target reports the arguments at their new places.
+                            ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetIp->Method->argsSize);
                             INTOP_GOTO(CALL_OR_TAILCALL_INTERP_METHOD);
                         }
                     }
                     else
                     {
-                        ip += 6;
+                        ip += 5;
                     }
 
                     OBJECTREF targetMethodObj = (*delegateObj)->GetTarget();
