@@ -3988,6 +3988,14 @@ SWITCH_OPCODE:
                         }
                         else if (isOpenVirtual)
                         {
+#ifndef TARGET_WASMARCH
+                            // This can trigger a GC, and the arguments are not reported to it once they are shifted
+                            if (targetMethod->GetCalliCookie() == NULL)
+                            {
+                                pFrame->ip = ip;
+                                InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
+                            }
+#endif // !TARGET_WASMARCH
                             ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetArgsSize);
 
                             goto CALL_INTERP_METHOD;
