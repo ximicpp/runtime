@@ -1,3 +1,7 @@
 [
-  {"task": "lto-intel-cost", "arch": "x64", "os": "macos-15-intel"}
+  {"task": "filter-slots-gc", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "filter-slots-gc-stress", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "filter-slots-gc-with-open-prs", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "filter-slots-gc", "arch": "x64", "os": "windows-2022"},
+  {"task": "filter-slots-gc-with-open-prs", "arch": "x64", "os": "windows-2022"}
 ]
