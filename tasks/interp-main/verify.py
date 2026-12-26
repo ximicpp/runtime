@@ -12,6 +12,7 @@ p.add_argument("--timeout", type=int, default=300)
 p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
+p.add_argument("--hunt", nargs=2, metavar=("TEST", "TIMES"), help="only repeat this test and show the native stacks of crashes, Linux")
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
 p.add_argument("--without-optimizer", action="store_true", help="only run the tests as interpreted code without the optimizer. Those that pass as compiled code have to pass")
 p.add_argument("--jit-too", default="", help="this test must also pass as compiled code")
@@ -96,7 +97,7 @@ def run(name, dll, mode, extra={}):
             code = "timeout"
     text = log.read_text(errors="replace")
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
-    if code != 100 and mode in (*CHECKED, "project"):
+    if code != 100 and mode in (*CHECKED, "project") and not a.hunt:
         print(f"--- {name} {mode}, exit code {code}, end of the output:", *(l[:300] for l in text.splitlines()[-20:]), "---", sep="\n", flush=True)
     if code == 100 and not extra:
         log.unlink()
@@ -140,6 +141,55 @@ for directory, name in (("JIT.Directed.", "aliasing_retbuf"), ("JIT.Regression_2
         count += 1
         if not any(n.split(".")[-1] == name for n in programs):
             failures.append(f"{name} was not built")
+
+if a.hunt:
+    import resource
+    cores = pathlib.Path("/tmp/cores")
+    cores.mkdir(exist_ok=True)
+    subprocess.run(["sudo", "sysctl", "-w", f"kernel.core_pattern={cores}/core.%p"], check=True)
+    subprocess.run("sudo apt-get update -q && sudo apt-get install -yq gdb", shell=True, check=True, stdout=subprocess.DEVNULL)
+    resource.setrlimit(resource.RLIMIT_CORE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+    for symbols in products.glob("*.dbg"):
+        shutil.copy2(symbols, core_root / symbols.name)
+    name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == a.hunt[0])
+    # The dumps become public, so the programs get no variables of the machine
+    for k in [k for k in base if k not in ("PATH", "HOME", "LANG", "TMPDIR") and not k.startswith(("DOTNET_", "CORE_"))]:
+        del base[k]
+    shown, notes = 0, []
+    for mode, part in (("old", 1),) if a.main else (("new-lookahead", 1), ("new-ahead-only", 2), ("new-background", 2), ("new", 8), ("old", 8)):
+        times = int(a.hunt[1]) // part
+        codes, start = Counter(), time.time()
+        for first in range(0, times, 400):
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                results = list(pool.map(lambda i: (i, *run(f"hunt-{i}", dll, mode, {"UNLOAD_WAIT": "0"})), range(first, min(first + 400, times))))
+            for i, ok, code, message, seconds, text in results:
+                codes[code] += 1
+                if code not in ("100", "101"):
+                    print(f"=== CRASH {mode} run {i}, exit code {code} {message}", text[-2500:], sep="\n", flush=True)
+            for core in sorted(cores.iterdir()):
+                if shown < 12:
+                    shown += 1
+                    stack = subprocess.run(["sudo", "gdb", "-batch", "-ex", "set pagination off", "-ex", "bt 40", "-ex", "info registers", "-ex", "x/16i $pc-32", "-ex", "info sharedlibrary",
+                                            "-ex", "thread apply all bt 30", str(corerun), str(core)], capture_output=True, text=True, errors="replace").stdout
+                    (out / f"stack-{mode}-{shown}.txt").write_text(stack, encoding="utf-8")
+                    print(f"=== STACK {shown}, {mode}", stack[:20000], sep="\n", flush=True)
+                    if shown <= 2:
+                        subprocess.run(["sudo", "chmod", "a+r", str(core)])
+                        subprocess.run(["tar", "-czf", str(out / f"dump-{shown}.tgz"), "-C", str(cores), core.name], check=True)
+                    if shown == 1:
+                        names = [x.name for x in core_root.iterdir() if x.name.split(".")[0] in ("corerun", "libcoreclr", "libclrjit", "libclrinterpreter", OPTIMIZER.split(".")[0]) or x.name == "System.Private.CoreLib.dll"]
+                        subprocess.run(["tar", "-czf", str(out / "symbols.tgz"), "-C", str(core_root), *names], check=True)
+                subprocess.run(["sudo", "rm", "-f", str(core)])
+            for log in out.glob("hunt-*.log"):
+                log.unlink()
+        count += 1
+        crashes = {k: v for k, v in codes.items() if k not in ("100", "101")}
+        notes.append(f"- {a.hunt[0]} {mode}: {times} runs in {time.time() - start:.0f} s, exit codes {dict(codes)}")
+        print(notes[-1], flush=True)
+        if crashes:
+            failures.append(f"{mode} crashes {crashes}")
+    lines += notes
+    finish()
 
 # The tests of the interpreter also run as their projects say, the many others only run without the optimizer if they fail with it
 own_tests = lambda name: name == "Interpreter" or name.startswith("JIT.interpreter.") or name.endswith((".DynamicMethodReuse", ".InterpreterDispatchCache", ".CollectAfterCatch", ".CollectInFilter"))
