@@ -1,4 +1,4 @@
 [
-  {"task": "interp-fixed-libs", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-main-libs", "arch": "x64", "os": "windows-2025-vs2026"}
+  {"task": "interp-fixed-libs-2", "arch": "x64", "os": "windows-2025-vs2026"},
+  {"task": "interp-main-libs-2", "arch": "x64", "os": "windows-2025-vs2026"}
 ]
