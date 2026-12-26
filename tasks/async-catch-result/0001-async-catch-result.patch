@@ -1,38 +1,54 @@
-From 13e4225c1723295ed5ef8afbc30f261c61624494 Mon Sep 17 00:00:00 2001
+From 4a7a9b53a61b54440171d5ec34e537c2c628319e Mon Sep 17 00:00:00 2001
 From: ximicpp <5916921+ximicpp@users.noreply.github.com>
-Date: Sat, 26 Dec 2026 03:30:06 -0800
+Date: Sat, 26 Dec 2026 03:41:18 -0800
 Subject: [PATCH] [clr-interp] Keep the result of a resumed async method that
  catches an exception
 
-The result of a resumed method goes to a managed object, and a GC frame in the
-function that resumes the method protected the pointer to it. If the method
-catches an exception itself, all GC frames below its InterpMethodContextFrame
-are popped, so the next compacting GC moved the object without updating the
-pointer. Protect it in an outer function, whose frame is above.
+The result of a resumed method goes to a managed object, and a GC frame
+protected the pointer to it. If the method catches an exception itself,
+all GC frames below its InterpMethodContextFrame are popped, and this one
+could be below it. The next compacting GC then moved the object without
+updating the pointer. Place the GC frame above the InterpMethodContextFrame.
 ---
- src/coreclr/vm/interpexec.cpp                 |  32 ++++--
+ src/coreclr/vm/interpexec.cpp                 |  18 +--
  .../async/gc-after-catch/gc-after-catch.cs    | 104 ++++++++++++++++++
  .../gc-after-catch/gc-after-catch.csproj      |   5 +
- 3 files changed, 134 insertions(+), 7 deletions(-)
+ 3 files changed, 118 insertions(+), 9 deletions(-)
  create mode 100644 src/tests/async/gc-after-catch/gc-after-catch.cs
  create mode 100644 src/tests/async/gc-after-catch/gc-after-catch.csproj
 
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 9b622a675b6..d3f40623217 100644
+index 9b622a675b6..e2a3e90cb03 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
-@@ -1278,7 +1278,9 @@ void* DoGenericLookup(void* genericVarAsPtr, InterpGenericLookup* pLookup)
-     return result;
- }
+@@ -1294,17 +1294,23 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
  
--extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(ContinuationObject* cont, uint8_t* resultStorage, TransitionBlock* pTransitionBlock)
-+// pResultStorage is protected by the caller. That can't be done here: if the resumed method catches an exception, all GC
-+// frames below its InterpMethodContextFrame are popped.
-+NOINLINE static ContinuationObject* ResumeInterpreterContinuation(ContinuationObject* cont, uint8_t** pResultStorage, TransitionBlock* pTransitionBlock)
- {
-     CONTRACTL
+     // This construct ensures that the InterpreterFrame is always stored at a higher address than the
+     // InterpMethodContextFrame. This is important for the stack walking code.
++    // The same holds for the GCFrame. If the method catches an exception, all GC frames below its
++    // InterpMethodContextFrame are popped.
+     struct Frames
      {
-@@ -1339,15 +1341,12 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+         InterpMethodContextFrame interpMethodContextFrame = {0};
+         InterpreterFrame interpreterFrame;
++        GCFrame resultStorageFrame;
+ 
+-        Frames(TransitionBlock* pTransitionBlock)
+-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
++        // resultStorage is an interior pointer into a managed continuation object, passed from DispatchContinuations
++        // in AsyncHelpers. We must report it to the GC so it gets updated if the object moves.
++        Frames(TransitionBlock* pTransitionBlock, uint8_t** pResultStorage)
++        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame),
++          resultStorageFrame((OBJECTREF*)pResultStorage, 1, GC_CALL_INTERIOR)
+         {
+         }
+     }
+-    frames(pTransitionBlock);
++    frames(pTransitionBlock, &resultStorage);
+ 
+     CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
+     if (contRef == NULL)
+@@ -1339,10 +1345,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
  
      frames.interpMethodContextFrame.pRetVal = (int8_t*)returnValueLocation;
  
@@ -43,13 +59,7 @@ index 9b622a675b6..d3f40623217 100644
      InterpExecMethod(&frames.interpreterFrame, &frames.interpMethodContextFrame, threadContext);
  
      if (frames.interpreterFrame.GetContinuation() == NULL)
-     {
-         // We had a normal return, so copy out the return value
-+        uint8_t* resultStorage = *pResultStorage;
-         if (returnValueSize > 0)
-         {
-             if (pSuspendData->asyncMethodReturnType != NULL && !pSuspendData->asyncMethodReturnType->IsValueType())
-@@ -1368,14 +1367,33 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1368,8 +1370,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
          }
      }
  
@@ -58,33 +68,6 @@ index 9b622a675b6..d3f40623217 100644
      contRef = (CONTINUATIONREF)frames.interpreterFrame.GetContinuation();
      frames.interpreterFrame.Pop();
  
-     return (ContinuationObject*)OBJECTREFToObject(contRef);
- }
- 
-+extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(ContinuationObject* cont, uint8_t* resultStorage, TransitionBlock* pTransitionBlock)
-+{
-+    CONTRACTL
-+    {
-+        THROWS;
-+        GC_TRIGGERS;
-+        MODE_COOPERATIVE;
-+    }
-+    CONTRACTL_END
-+
-+    ContinuationObject* result;
-+
-+    // resultStorage is an interior pointer into a managed continuation object, passed from DispatchContinuations
-+    // in AsyncHelpers. We must report it to the GC so it gets updated if the object moves.
-+    GCPROTECT_BEGININTERIOR(resultStorage);
-+    result = ResumeInterpreterContinuation(cont, &resultStorage, pTransitionBlock);
-+    GCPROTECT_END();
-+
-+    return result;
-+}
-+
- #ifdef TARGET_WASMARCH
- FCIMPL2(ContinuationObject*, AsyncHelpers_ResumeInterpreterContinuation, ContinuationObject* cont, uint8_t* resultStorage)
- {
 diff --git a/src/tests/async/gc-after-catch/gc-after-catch.cs b/src/tests/async/gc-after-catch/gc-after-catch.cs
 new file mode 100644
 index 00000000000..6246865c732

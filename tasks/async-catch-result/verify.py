@@ -1,65 +1,27 @@
-"""44: the new test async/gc-after-catch and the check program AsyncResult.dll in interpreter modes 0, 1 and 3.
-Without the fix both must fail in mode 1, with the fix everything must pass, also with heap verification and GC stress."""
-import argparse, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
+"""Runs check.py on each build, then the random programs in random/ on both builds together. For that, the first phase keeps a copy of its Core_Root."""
+import pathlib, shutil, subprocess, sys
 
-p = argparse.ArgumentParser()
-for name in ("repo", "phase", "out", "core-root", "tests"):
-    p.add_argument(f"--{name}")
-a = p.parse_args()
-WINDOWS, AFTER = os.name == "nt", a.phase == "after"
-core_root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
-here = pathlib.Path(__file__).resolve().parent
-out = pathlib.Path(a.out).resolve() / a.phase
-out.mkdir(parents=True, exist_ok=True)
-script = next(f for f in tests.rglob("gc-after-catch" + (".cmd" if WINDOWS else ".sh")) if "Core_Root" not in f.parts)
-corerun = str(core_root / ("corerun.exe" if WINDOWS else "corerun"))
-base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
-base.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0", DOTNET_GCHeapHardLimit="0x80000000")
-rows = []
-
-def run(what, settings, must_pass, limit=600):
-    """must_pass: True, False (must fail) or None (only shown)"""
-    if what == "gc-after-catch":
-        folder = pathlib.Path(tempfile.mkdtemp()) / what
-        shutil.copytree(script.parent, folder)
-        command, good = (["cmd", "/c"] if WINDOWS else ["bash"]) + [str(folder / script.name)], 0
-    else:
-        command, folder, good = [corerun, str(here / "AsyncResult.dll"), what.split()[1]], here, 100
-    title = " ".join([what] + [f"{k}={v}" for k, v in settings.items()])
-    log = out / (re.sub(r"[^\w]+", "-", title) + ".log")
-    # Output goes to a file: a program that is left over would keep a pipe open and this script would wait forever
-    with open(log, "wb") as f:
-        process = subprocess.Popen(command, cwd=folder, env={**base, **{"DOTNET_" + k: v for k, v in settings.items()}}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
-        try:
-            code = process.wait(limit)
-        except subprocess.TimeoutExpired:
-            code = "timeout"
-            if WINDOWS:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
-            else:
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait(60)
-    text = log.read_text(errors="replace")
-    # A hang does not count as the bug
-    ok = must_pass is None or (code == good if must_pass else code not in (good, "timeout"))
-    detail = " ".join([x.strip() for x in text.splitlines() if re.search(r"WRONG|Assert|Fatal|FAIL|checks,", x)][:4])[:300].replace("|", "/")
-    rows.append((title, must_pass, code, ok, detail))
-    print("OK " if ok else "BAD", title, "exit", code, detail, flush=True)
-
-for program in ("gc-after-catch", "AsyncResult 5"):
-    run(program, {"InterpMode": "0"}, True)
-    run(program, {"InterpMode": "1"}, AFTER)
-    run(program, {"InterpMode": "3"}, True if AFTER else None)
-if AFTER:
-    for mode in ("1", "3"):
-        for i in range(3):
-            run("gc-after-catch", {"InterpMode": mode, "GCgen0size": "40000"} if i else {"InterpMode": mode}, True)
-        run("AsyncResult 20", {"InterpMode": mode}, True)
-        run("AsyncResult 3", {"InterpMode": mode, "HeapVerify": "1"}, True)
-        run("AsyncResult 20", {"InterpMode": mode, "GCgen0size": "40000"}, True)
-        run("AsyncResult 1", {"InterpMode": mode, "GCStress": "0x3"}, True, 1500)
-good = all(r[3] for r in rows)
-result = "RESULT: NOT as expected" if not good else "RESULT: all checks pass" if AFTER else "RESULT: the bug is reproduced"
-(out / "summary.md").write_text("| check | must pass | exit | as expected | detail |\n|---|---|---|---|---|\n" + "".join("| " + " | ".join(str(x) for x in r) + " |\n" for r in rows) + "\n" + result + "\n", encoding="utf-8")
+arguments = sys.argv[1:]
+value = lambda name: pathlib.Path(arguments[arguments.index(name) + 1]).resolve()
+here, core_root, out = pathlib.Path(__file__).resolve().parent, value("--core-root"), value("--out")
+phase = arguments[arguments.index("--phase") + 1]
+kept = value("--repo").parent / "Core_Root_main"
+check = subprocess.run([sys.executable, "-u", str(here / "check.py"), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+print(check.stdout, flush=True)
+lines = [l for l in check.stdout.splitlines() if l.startswith("RESULT")]
+result = lines[-1] if lines else "RESULT: check.py ended without a result"
+if phase == "before":
+    if kept.exists():
+        shutil.rmtree(kept)
+    shutil.copytree(core_root, kept, ignore=shutil.ignore_patterns("*.pdb", "*.dbg", "PDB"))
+else:
+    folder = out / phase / "random"
+    folder.mkdir(parents=True, exist_ok=True)
+    random = subprocess.run([sys.executable, "-u", str(here / "random" / "run.py"), "-j", "2", f"main={kept}", f"new={core_root}"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print(random.stdout, flush=True)
+    (folder / "output.txt").write_text(random.stdout, encoding="utf-8")
+    with open(out / phase / "summary.md", "a", encoding="utf-8") as f:
+        f.write("\n## Random programs, exit code " + str(random.returncode) + "\n\n```\n" + random.stdout + "\n```\n")
+    if random.returncode:
+        result = "RESULT: NOT as expected, the random programs fail; " + result.removeprefix("RESULT: ")
 print(result)
-sys.exit(not good)
