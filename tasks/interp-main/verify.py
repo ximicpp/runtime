@@ -14,6 +14,7 @@ p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
 p.add_argument("--late", type=int, default=0, metavar="TIMES", help="only run AssemblyOnDiskLate and show what keeps a context alive, Linux")
 p.add_argument("--hunt-wait", default="0", help="milliseconds after each collection in --hunt")
+p.add_argument("--hunt-modes", default="", help="only these modes in --hunt, each with all runs, separated by commas")
 p.add_argument("--hunt", nargs=2, metavar=("TEST", "TIMES"), help="only repeat this test and show the native stacks of crashes, Linux")
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
 p.add_argument("--without-optimizer", action="store_true", help="only run the tests as interpreted code without the optimizer. Those that pass as compiled code have to pass")
@@ -222,7 +223,7 @@ if a.hunt:
     for k in [k for k in base if k not in ("PATH", "HOME", "LANG", "TMPDIR") and not k.startswith(("DOTNET_", "CORE_"))]:
         del base[k]
     shown, notes = 0, []
-    for mode, part in (("old", 1),) if a.main else (("new-lookahead", 1), ("new-ahead-only", 2), ("new-background", 2), ("new", 8), ("old", 8)):
+    for mode, part in (("old", 1),) if a.main else [(m, 1) for m in a.hunt_modes.split(",")] if a.hunt_modes else (("new-lookahead", 1), ("new-ahead-only", 2), ("new-background", 2), ("new", 8), ("old", 8)):
         times = int(a.hunt[1]) // part
         codes, reports, start = Counter(), Counter(), time.time()
         for first in range(0, times, 400):
@@ -235,6 +236,11 @@ if a.hunt:
                 reports.update(l.strip() for l in text.splitlines() if l.startswith("REPORT: ") and "deleted at once" not in l)
                 if code == "101" and "RETRY LOOP" in text and sum(codes.values()) - codes["100"] <= 20:
                     print(f"=== example {mode} run {i}{' on two processors' if PREFIX else ''}", text[-1500:], sep="\n", flush=True)
+                if code == "101" and "RETRY LOOP" not in text and a.hunt[0] == "AssemblyOnDisk":
+                    # Not the known late unload, so the whole output is needed
+                    print(f"=== OTHER FAILURE {mode} run {i}{' on two processors' if PREFIX else ''}, {seconds} s, {len(text)} characters", text[:20000], "=== end of the output", sep="\n", flush=True)
+                    (out / f"failed-{mode}-{i}.txt").write_text(text, encoding="utf-8")
+                    failures.append(f"{mode} run {i}")
                 if code not in ("100", "101"):
                     print(f"=== CRASH {mode} run {i}{' on two processors' if PREFIX else ''}, exit code {code} {message}", text[-2500:], sep="\n", flush=True)
             for core in sorted(cores.iterdir()):
