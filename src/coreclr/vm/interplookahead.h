@@ -85,8 +85,21 @@ public:
         }
     }
 
-    // Called where the depth of the recursion depends on the application
-    static void AbortIfWorkerLacksStack();
+    // Limits a recursion whose depth depends on the application. The exception that ends it is caught and thrown again on
+    // each level. On Windows, the stack that a throw needs is released only at the end of the catch block, so all levels add up.
+    class RecursionHolder
+    {
+    public:
+        RecursionHolder();
+        ~RecursionHolder()
+        {
+            LIMITED_METHOD_CONTRACT;
+            if (t_isWorker)
+            {
+                t_recursionDepth--;
+            }
+        }
+    };
 
     // The method was compiled for its first call, or by a background thread
     static void OnCompiled(MethodDesc* pMD, CalleeList& callees, CEEInfo* pJitInfo, const CORINFO_METHOD_INFO* pMethodInfo);
@@ -107,6 +120,7 @@ private:
 
     static int s_maxWorkers;
     static thread_local bool t_isWorker;
+    static thread_local unsigned t_recursionDepth;
 };
 
 #endif // FEATURE_INTERPRETER && !DACCESS_COMPILE

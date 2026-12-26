@@ -502,7 +502,8 @@ public class InterpreterLookahead
         WaitForOtherThreads();
     }
 
-    // Loading a type loads its base classes first. The main thread has enough stack space for more of them than other threads have.
+    // Loading a type loads its base classes first. If a background thread gives up, the exception is caught and thrown again
+    // for each of them. On Windows, none of these exceptions releases its stack space before the last one is handled.
     [Fact]
     public static void LongInheritanceChainsAreLeftOut()
     {
