@@ -1,0 +1,11 @@
+--- a/src/coreclr/vm/prestub.cpp	2026-12-26 05:52:04
++++ b/src/coreclr/vm/prestub.cpp	2026-12-26 05:52:04
+@@ -2077,7 +2077,7 @@
+ void DebuggerTraceCall(void* returnAddr, void* thunkDataMaybe);
+ #endif
+ 
+-FORCEINLINE static void* ExecuteInterpretedMethodBody(
++static void* ExecuteInterpretedMethodBody(
+     TransitionBlock* pTransitionBlock,
+     TADDR byteCodeAddr,
+     void* retBuff,

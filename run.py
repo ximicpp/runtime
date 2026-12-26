@@ -191,6 +191,10 @@ if step == "source":
     disk("with the sources")
 elif step in ("build-before", "check-before") and "release" in settings:
     print("Nothing to do, this task has only one build")
+elif step == "build-after" and "program" in settings:
+    run(sys.executable, "-u", directory / settings["program"][0], repo, results, *settings["program"][1:], cwd=kit)
+elif step == "check-after" and "program" in settings:
+    print("Nothing to do")
 elif step == "build-after" and "command" in settings:
     exact_build()
 elif step == "check-after" and "command" in settings:
