@@ -211,6 +211,11 @@ None of this applies to a callee that has machine code, because the inlined copy
 when interpreted code calls them (`MethodDesc::PoisonInterpreterCode`), and reports them to the optimizer with
 `CORINFO_FLG_COMPILED`.
 
+A callee with machine code is never inlined if it uses one of the [hardware-dependent members](#hardware-dependent-members). The
+machine code contains the instructions of the hardware, but the inlined copy would call each of these members. Multiplying two
+matrices took 19 times as long with inlining. The same applies to a method that was reached through an inlined callee with machine
+code. Interpreted code has not called such a method itself, so `CORINFO_FLG_COMPILED` is not set for it.
+
 Inlining also stops when the method has about 200 locals, instead of about 900. The memory that the largest compilation needs
 often stays with the process, and a few methods needed five times as much as all others. The limit did not make a simulated
 application slower. A very large method with hundreds of small calls can take two to three times as long as without it. That is

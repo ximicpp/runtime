@@ -1109,6 +1109,32 @@ void Compiler::fgFindJumpTargets(const BYTE* codeAddr, IL_OFFSET codeSize, Fixed
                 {
                     ni = lookupNamedIntrinsic(methodHnd);
 
+#ifdef TARGET_INTERP
+                    // Interpreted code calls these members, see impMarkInlineCandidateHelper. The machine code of the
+                    // inlinee contains the instructions instead, so one call of the inlinee is cheaper. The flag is only
+                    // set for methods that interpreted code has called. If a caller of the inlinee was inlined and has the
+                    // flag, the inlinee usually has machine code, too.
+                    if (isInlining && impDependsOnHardware(ni))
+                    {
+                        bool compiled = (impInlineInfo->inlineCandidateInfo->methAttr & CORINFO_FLG_COMPILED) != 0;
+
+                        InlineContext* caller = impInlineInfo->inlineCandidateInfo->inlinersContext;
+                        while (!compiled && !caller->IsRoot())
+                        {
+                            const uint32_t attribs = info.compCompHnd->getMethodAttribs(caller->GetCallee());
+
+                            compiled = (attribs & CORINFO_FLG_COMPILED) != 0;
+                            caller   = caller->GetParent();
+                        }
+
+                        if (compiled)
+                        {
+                            compInlineResult->NoteFatal(InlineObservation::CALLSITE_USES_HARDWARE_INTRINSICS);
+                            return;
+                        }
+                    }
+#endif // TARGET_INTERP
+
                     bool foldableIntrinsic = false;
 
                     if (IsMathIntrinsic(ni))
