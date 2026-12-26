@@ -6187,7 +6187,9 @@ void Compiler::fgMorphRecursiveFastTailCallIntoLoop(BasicBlock* block, GenTreeCa
     {
         assert(!info.compIsStatic && recursiveTailCall->gtArgs.HasThisPointer());
         GenTree* const   nullCheckTarget = gtNewLclVarNode(info.compThisArg);
-        Statement* const nullCheckStmt   = gtNewStmt(gtNewNullCheck(nullCheckTarget), callDI);
+        GenTree* const   nullCheck       = gtNewNullCheck(nullCheckTarget);
+        Statement* const nullCheckStmt   = gtNewStmt(nullCheck, callDI);
+        nullCheck->SetMorphed(this, /* doChildren */ true);
         fgInsertStmtBefore(block, lastStmt, nullCheckStmt);
     }
 
