@@ -1,0 +1,257 @@
+From 6a85e1834c4aa264902b4354b9f7cadea86d9d4d Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:51:55 -0800
+Subject: [PATCH] Fix a crash in the event rundown while collectible assemblies
+ unload
+
+CodeHeapIterator walks the code heaps without the lock. It now keeps the
+collectible loader allocators of its code heaps alive and skips the ones that
+are already being unloaded, so m_delayUnload is not needed anymore.
+---
+ src/coreclr/vm/codeman.cpp                    | 62 ++++++++------
+ src/coreclr/vm/codeman.h                      | 13 ++-
+ .../eventpipe/rundownunload/rundownunload.cs  | 80 +++++++++++++++++++
+ .../rundownunload/rundownunload.csproj        | 18 +++++
+ 4 files changed, 145 insertions(+), 28 deletions(-)
+ create mode 100644 src/tests/tracing/eventpipe/rundownunload/rundownunload.cs
+ create mode 100644 src/tests/tracing/eventpipe/rundownunload/rundownunload.csproj
+
+diff --git a/src/coreclr/vm/codeman.cpp b/src/coreclr/vm/codeman.cpp
+index 641e3d4ac6e..5f8a11753af 100644
+--- a/src/coreclr/vm/codeman.cpp
++++ b/src/coreclr/vm/codeman.cpp
+@@ -645,6 +645,22 @@ CodeHeapIterator::CodeHeapIterator(EECodeGenManager* manager, HeapList* heapList
+         if (pLoaderAllocatorFilter == NULL || current->pLoaderAllocator == pLoaderAllocatorFilter)
+         {
+             HeapListState* state = m_Heaps.AppendThrowing();
++            state->ReferencedLoaderAllocator = NULL;
++
++            // The MethodDescs that the iterator returns belong to the loader allocator of the heap. Keep it alive,
++            // or skip the heap when the loader allocator is already being unloaded. A caller that asks for a
++            // specific loader allocator has to keep it alive itself.
++            if (pLoaderAllocatorFilter == NULL && current->pLoaderAllocator->IsCollectible())
++            {
++                if (!current->pLoaderAllocator->AddReferenceIfAlive())
++                {
++                    m_Heaps.DeleteByIndex(m_Heaps.Count() - 1);
++                    current = current->GetNext();
++                    continue;
++                }
++                state->ReferencedLoaderAllocator = current->pLoaderAllocator;
++            }
++
+             state->Heap = current;
+             state->MapBase = (void*)current->mapBase;
+             state->HdrMap = current->pHdrMap;
+@@ -658,6 +674,25 @@ CodeHeapIterator::CodeHeapIterator(EECodeGenManager* manager, HeapList* heapList
+     (void)NextMethodSectionIterator();
+ }
+ 
++CodeHeapIterator::HeapListStates::~HeapListStates()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++    }
++    CONTRACTL_END;
++
++    for (int i = 0; i < Count(); i++)
++    {
++        LoaderAllocator* pLoaderAllocator = Table()[i].ReferencedLoaderAllocator;
++        if (pLoaderAllocator != NULL)
++        {
++            pLoaderAllocator->Release();
++        }
++    }
++}
++
+ CodeHeapIterator::EECodeGenManagerReleaseIteratorHolder::EECodeGenManagerReleaseIteratorHolder(EECodeGenManager* manager) : m_manager(manager)
+ {
+     CONTRACTL
+@@ -3706,33 +3741,8 @@ void EECodeGenManager::Unload(LoaderAllocator* pAllocator)
+     CONTRACTL_END;
+ 
+     CrstHolder ch(&m_CodeHeapLock);
+-    // If we are in the middle of an enumeration, we cannot unload any code heaps.
+-    if (m_iteratorCount != 0)
+-    {
+-        // Record the LoaderAllocator and return.
+-        LoaderAllocator** toUnload = m_delayUnload.Append();
+-        if (toUnload == NULL)
+-        {
+-            EEPOLICY_HANDLE_FATAL_ERROR_WITH_MESSAGE(COR_E_FAILFAST,
+-                W("Failed to delay unload code heap for LoaderAllocator"));
+-            return;
+-        }
+-
+-        *toUnload = pAllocator;
+-        return;
+-    }
+-
+-    // Unload any code heaps that were delayed for unloading.
+-    UINT32 unloadCount = m_delayUnload.Count();
+-    if (unloadCount != 0)
+-    {
+-        for (UINT32 i = 0; i < unloadCount; ++i)
+-        {
+-            UnloadWorker(m_delayUnload.Table()[i]);
+-        }
+-        m_delayUnload.Clear();
+-    }
+ 
++    // Active iterators don't use these code heaps, see code:CodeHeapIterator::CodeHeapIterator.
+     UnloadWorker(pAllocator);
+ 
+     ExecutableAllocator::ResetLazyPreferredRangeHint();
+diff --git a/src/coreclr/vm/codeman.h b/src/coreclr/vm/codeman.h
+index 643efbe033d..9d31a38a6a3 100644
+--- a/src/coreclr/vm/codeman.h
++++ b/src/coreclr/vm/codeman.h
+@@ -1894,6 +1894,16 @@ class CodeHeapIterator final
+         void* HdrMap;
+         size_t MaxCodeHeapSize;
+         TADDR EndAddress;
++        LoaderAllocator* ReferencedLoaderAllocator; // NULL if the iterator holds no reference
++    };
++
++    class HeapListStates : public CUnorderedArray<HeapListState, 64>
++    {
++    public:
++        HeapListStates() = default;
++        HeapListStates(HeapListStates&&) = default;
++        HeapListStates& operator=(HeapListStates&&) = default;
++        ~HeapListStates();
+     };
+ 
+     class EECodeGenManagerReleaseIteratorHolder
+@@ -1915,7 +1925,7 @@ class CodeHeapIterator final
+ 
+     EECodeGenManagerReleaseIteratorHolder m_manager;
+     MethodSectionIterator m_Iterator;
+-    CUnorderedArray<HeapListState, 64> m_Heaps;
++    HeapListStates m_Heaps;
+     int32_t m_HeapsIndexNext;
+     HeapList* m_pIteratorHeap;
+     TADDR m_iteratorHeapEnd;
+@@ -2113,7 +2123,6 @@ private:
+     // must hold critical section to access this structure.
+     CUnorderedArray<DomainCodeHeapList*, 5> m_DomainCodeHeaps;
+     CUnorderedArray<DomainCodeHeapList*, 5> m_DynamicDomainCodeHeaps;
+-    CUnorderedArray<LoaderAllocator*, 4> m_delayUnload;
+ 
+ protected:
+     Crst m_CodeHeapLock;
+diff --git a/src/tests/tracing/eventpipe/rundownunload/rundownunload.cs b/src/tests/tracing/eventpipe/rundownunload/rundownunload.cs
+new file mode 100644
+index 00000000000..aaa2c852827
+--- /dev/null
++++ b/src/tests/tracing/eventpipe/rundownunload/rundownunload.cs
+@@ -0,0 +1,80 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics.Tracing;
++using System.IO;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++using System.Threading.Tasks;
++using Microsoft.Diagnostics.NETCore.Client;
++using TestLibrary;
++using Xunit;
++
++namespace Tracing.Tests.RundownUnload
++{
++    // The rundown at the end of an event session walks all JIT-compiled methods,
++    // while another thread loads and unloads a collectible assembly.
++    public class RundownUnload
++    {
++        private const int SessionCount = 50;
++        private const long JitKeyword = 0x10;
++
++        [ActiveIssue("https://github.com/dotnet/runtime/issues/83051: not supported in net8", typeof(Utilities), nameof(Utilities.IsNativeAot))]
++        [SkipOnCoreClr("Tracing tests routinely time out with JIT stress and GC stress.", RuntimeTestModes.AnyGCStress | RuntimeTestModes.AnyJitStress)]
++        [Fact]
++        public static void TestEntryPoint()
++        {
++            using CancellationTokenSource stop = new();
++            Task unloading = Task.Factory.StartNew(() =>
++            {
++                while (!stop.IsCancellationRequested)
++                {
++                    LoadAndUnload();
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
++                }
++            }, TaskCreationOptions.LongRunning);
++
++            DiagnosticsClient client = new(Environment.ProcessId);
++            EventPipeProvider provider = new("Microsoft-Windows-DotNETRuntime", EventLevel.Informational, JitKeyword);
++            for (int i = 0; i < SessionCount && !unloading.IsCompleted; i++)
++            {
++                using EventPipeSession session = client.StartEventPipeSession(provider, requestRundown: true);
++                Task reading = session.EventStream.CopyToAsync(Stream.Null);
++                session.Stop();
++                reading.Wait();
++            }
++
++            stop.Cancel();
++            unloading.Wait();
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        private static void LoadAndUnload()
++        {
++            AssemblyLoadContext context = new(nameof(RundownUnload), isCollectible: true);
++            Assembly assembly = context.LoadFromAssemblyPath(typeof(RundownUnload).Assembly.Location);
++            Assert.Equal(55, assembly.GetType(typeof(Methods).FullName)!.GetMethod(nameof(Methods.Sum))!.Invoke(null, null));
++            context.Unload();
++        }
++    }
++
++    public static class Methods
++    {
++        public static int Sum() => M1() + M2() + M3() + M4() + M5() + M6() + M7() + M8() + M9() + M10();
++
++        private static int M1() => 1;
++        private static int M2() => 2;
++        private static int M3() => 3;
++        private static int M4() => 4;
++        private static int M5() => 5;
++        private static int M6() => 6;
++        private static int M7() => 7;
++        private static int M8() => 8;
++        private static int M9() => 9;
++        private static int M10() => 10;
++    }
++}
+diff --git a/src/tests/tracing/eventpipe/rundownunload/rundownunload.csproj b/src/tests/tracing/eventpipe/rundownunload/rundownunload.csproj
+new file mode 100644
+index 00000000000..d01e904eb88
+--- /dev/null
++++ b/src/tests/tracing/eventpipe/rundownunload/rundownunload.csproj
+@@ -0,0 +1,18 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for UnloadabilityIncompatible -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- TODO: Re-enable when browser diagnostics supports self-process EventPipe collection.
++         Tracked by https://github.com/dotnet/runtime/issues/131321. -->
++    <CLRTestTargetUnsupported Condition="'$(TargetOS)' == 'browser'">true</CLRTestTargetUnsupported>
++    <!-- The test loads its own assembly into a collectible context -->
++    <UnloadabilityIncompatible>true</UnloadabilityIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++    <ProjectReference Include="../common/Microsoft.Diagnostics.NETCore.Client/Microsoft.Diagnostics.NETCore.Client.csproj" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+

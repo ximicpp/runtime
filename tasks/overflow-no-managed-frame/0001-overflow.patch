@@ -1,0 +1,311 @@
+From af7d757aeb4b640cf190ec174e1ff08d61ba0996 Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:51:57 -0800
+Subject: [PATCH] Print the stack overflow message when the thread has no
+ managed frame
+
+VirtualUnwindToFirstManagedCallFrame runs twice for one stack overflow. The
+first call stops at the end of the stack with IP 0, and the second one crashed
+when it unwound from there. With the LLVM libunwind, PAL_VirtualUnwind did not
+recognize the end of the stack at all.
+---
+ src/coreclr/pal/src/exception/seh-unwind.cpp  |  5 +-
+ src/coreclr/vm/stackwalk.cpp                  |  6 ++
+ src/coreclr/vm/threads.cpp                    |  8 +-
+ .../stackoverflow/stackoverflowtester.cs      | 30 ++++---
+ .../stackoverflow/stackoverflowtiering.cs     | 79 +++++++++++++++++++
+ .../stackoverflow/stackoverflowtiering.csproj | 17 ++++
+ 6 files changed, 133 insertions(+), 12 deletions(-)
+ create mode 100644 src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.cs
+ create mode 100644 src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.csproj
+
+diff --git a/src/coreclr/pal/src/exception/seh-unwind.cpp b/src/coreclr/pal/src/exception/seh-unwind.cpp
+index 668e40d12be..14ab6868e03 100644
+--- a/src/coreclr/pal/src/exception/seh-unwind.cpp
++++ b/src/coreclr/pal/src/exception/seh-unwind.cpp
+@@ -539,6 +539,8 @@ BOOL PAL_VirtualUnwind(CONTEXT *context)
+     }
+ #endif // !UNW_VERSION
+ 
++    DWORD64 adjustedPc = CONTEXTGetPC(context);
++
+ #if !UNWIND_CONTEXT_IS_UCONTEXT_T
+ // The unw_getcontext is defined in the libunwind headers for ARM as inline assembly with
+ // stmia instruction storing SP and PC, which clang complains about as deprecated.
+@@ -608,8 +610,9 @@ BOOL PAL_VirtualUnwind(CONTEXT *context)
+     // >= 0 is returned from the step, but $pc will stay the same.
+     // So we detect that here and set the $pc to NULL in that case.
+     // This is the default behavior of the libunwind on x64 Linux.
++    // The unwinder started at the adjusted PC, so that is the one that stays the same with the LLVM libunwind.
+     //
+-    if (st >= 0 && CONTEXTGetPC(context) == curPc)
++    if (st >= 0 && (CONTEXTGetPC(context) == curPc || CONTEXTGetPC(context) == adjustedPc))
+     {
+         CONTEXTSetPC(context, 0);
+     }
+diff --git a/src/coreclr/vm/stackwalk.cpp b/src/coreclr/vm/stackwalk.cpp
+index fe480dc2564..5ec59d9c21c 100644
+--- a/src/coreclr/vm/stackwalk.cpp
++++ b/src/coreclr/vm/stackwalk.cpp
+@@ -652,6 +652,12 @@ UINT_PTR Thread::VirtualUnwindToFirstManagedCallFrame(T_CONTEXT* pContext)
+     // get our caller's PSP, or our caller's caller's SP.
+     while (!ExecutionManager::IsManagedCode(uControlPc))
+     {
++        if (uControlPc == 0)
++        {
++            // There is no managed frame on the stack, e.g. on the tiered compilation background thread.
++            break;
++        }
++
+ #ifdef FEATURE_INTERPRETER
+         // Check if we are past the topmost interpreter frame
+         if ((pInterpreterFrame != NULL) && (GetSP(pContext) > (TADDR)pFrame))
+diff --git a/src/coreclr/vm/threads.cpp b/src/coreclr/vm/threads.cpp
+index bf847c52e38..d81f83a8e70 100644
+--- a/src/coreclr/vm/threads.cpp
++++ b/src/coreclr/vm/threads.cpp
+@@ -2062,8 +2062,9 @@ HANDLE Thread::CreateUtilityThread(Thread::StackSizeBucket stackSizeBucket, LPTH
+ 
+     flags |= STACK_SIZE_PARAM_IS_A_RESERVATION;
+ 
++    // Start the thread only after its name is set, because a thread that has already exited can't be named.
+     DWORD threadId;
+-    HANDLE hThread = CreateThread(NULL, stackSize, start, args, flags, &threadId);
++    HANDLE hThread = CreateThread(NULL, stackSize, start, args, flags | CREATE_SUSPENDED, &threadId);
+ 
+     if (hThread != NULL)
+     {
+@@ -2071,6 +2072,11 @@ HANDLE Thread::CreateUtilityThread(Thread::StackSizeBucket stackSizeBucket, LPTH
+ 
+         if (pThreadId)
+             *pThreadId = threadId;
++
++        if ((flags & CREATE_SUSPENDED) == 0)
++        {
++            ResumeThread(hThread);
++        }
+     }
+ 
+     return hThread;
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+index 3d98d9c0218..ddb45d52955 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+@@ -13,7 +13,7 @@ namespace TestStackOverflow
+ {
+     public class Program
+     {
+-        static void TestStackOverflow(string testName, string[] testArgs, out List<string> stderrLines)
++        static void TestStackOverflow(string testName, string[] testArgs, out List<string> stderrLines, string threadStackSize = null)
+         {
+             Console.WriteLine($"Running {testName} test({string.Join(" ", testArgs)})");
+             ProcessStartInfo startInfo = new ProcessStartInfo(
+@@ -25,6 +25,10 @@ static void TestStackOverflow(string testName, string[] testArgs, out List<strin
+             startInfo.Environment.Add("DOTNET_DbgEnableMiniDump", "0");
+             startInfo.Environment.Add("DOTNET_EnableCrashReport", "0");
+             startInfo.Environment.Add("DOTNET_LogStackOverflowExit", "1");
++            if (threadStackSize != null)
++            {
++                startInfo.Environment.Add("DOTNET_Thread_DefaultStackSize", threadStackSize);
++            }
+ 
+             using Process testProcess = Process.Start(startInfo)!;
+ 
+@@ -91,7 +95,6 @@ static void TestStackOverflow(string testName, string[] testArgs, out List<strin
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameMainThread()
+@@ -126,12 +129,11 @@ public static void TestStackOverflowSmallFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameMainThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+                 (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+@@ -140,7 +142,7 @@ public static void TestStackOverflowLargeFrameMainThread()
+                 // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -174,7 +176,6 @@ public static void TestStackOverflowLargeFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameSecondaryThread()
+@@ -204,12 +205,11 @@ public static void TestStackOverflowSmallFrameSecondaryThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameSecondaryThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+                 (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+@@ -218,7 +218,7 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
+                 // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -246,7 +246,6 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
+         }
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflow3()
+@@ -271,5 +270,16 @@ public static void TestStackOverflow3()
+             }
+ 
+         }
++
++        [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
++        [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
++        [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
++        [SkipOnCoreClr("Needs a method that is inlined by the tiered compilation background thread", RuntimeTestModes.AnyJitStress | RuntimeTestModes.InterpreterActive)]
++        [ConditionalFact(typeof(TestLibrary.CoreClrConfigurationDetection), nameof(TestLibrary.CoreClrConfigurationDetection.IsTieredCompilation))]
++        public static void TestStackOverflowTieringBackgroundThread()
++        {
++            // The stack overflow is on a thread without managed frames, so there is no stack trace to check.
++            TestStackOverflow("stackoverflowtiering", [], out _, threadStackSize: "40000");
++        }
+     }
+ }
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.cs
+new file mode 100644
+index 00000000000..34e9af820ea
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.cs
+@@ -0,0 +1,79 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.Runtime.CompilerServices;
++using System.Threading;
++
++namespace TestStackOverflowTiering
++{
++    // The stack overflow happens on the tiered compilation background thread, which has no managed frame:
++    // NeverCalled is first compiled when the background thread inlines it, and that loads the nested structs.
++    internal class Program
++    {
++        static bool s_false;
++
++        [MethodImpl(MethodImplOptions.AggressiveInlining)]
++        static bool NeverCalled()
++        {
++            S0 s = default;
++            return s.Equals(null);
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        static bool Hot() => s_false && NeverCalled();
++
++        public static int Main()
++        {
++            for (Stopwatch stopwatch = Stopwatch.StartNew(); stopwatch.Elapsed < TimeSpan.FromMinutes(1); Thread.Sleep(10))
++            {
++                Hot();
++            }
++
++            return 1;
++        }
++    }
++
++    struct S0 { S1 f; } struct S1 { S2 f; } struct S2 { S3 f; } struct S3 { S4 f; } struct S4 { S5 f; }
++    struct S5 { S6 f; } struct S6 { S7 f; } struct S7 { S8 f; } struct S8 { S9 f; } struct S9 { S10 f; }
++    struct S10 { S11 f; } struct S11 { S12 f; } struct S12 { S13 f; } struct S13 { S14 f; } struct S14 { S15 f; }
++    struct S15 { S16 f; } struct S16 { S17 f; } struct S17 { S18 f; } struct S18 { S19 f; } struct S19 { S20 f; }
++    struct S20 { S21 f; } struct S21 { S22 f; } struct S22 { S23 f; } struct S23 { S24 f; } struct S24 { S25 f; }
++    struct S25 { S26 f; } struct S26 { S27 f; } struct S27 { S28 f; } struct S28 { S29 f; } struct S29 { S30 f; }
++    struct S30 { S31 f; } struct S31 { S32 f; } struct S32 { S33 f; } struct S33 { S34 f; } struct S34 { S35 f; }
++    struct S35 { S36 f; } struct S36 { S37 f; } struct S37 { S38 f; } struct S38 { S39 f; } struct S39 { S40 f; }
++    struct S40 { S41 f; } struct S41 { S42 f; } struct S42 { S43 f; } struct S43 { S44 f; } struct S44 { S45 f; }
++    struct S45 { S46 f; } struct S46 { S47 f; } struct S47 { S48 f; } struct S48 { S49 f; } struct S49 { S50 f; }
++    struct S50 { S51 f; } struct S51 { S52 f; } struct S52 { S53 f; } struct S53 { S54 f; } struct S54 { S55 f; }
++    struct S55 { S56 f; } struct S56 { S57 f; } struct S57 { S58 f; } struct S58 { S59 f; } struct S59 { S60 f; }
++    struct S60 { S61 f; } struct S61 { S62 f; } struct S62 { S63 f; } struct S63 { S64 f; } struct S64 { S65 f; }
++    struct S65 { S66 f; } struct S66 { S67 f; } struct S67 { S68 f; } struct S68 { S69 f; } struct S69 { S70 f; }
++    struct S70 { S71 f; } struct S71 { S72 f; } struct S72 { S73 f; } struct S73 { S74 f; } struct S74 { S75 f; }
++    struct S75 { S76 f; } struct S76 { S77 f; } struct S77 { S78 f; } struct S78 { S79 f; } struct S79 { S80 f; }
++    struct S80 { S81 f; } struct S81 { S82 f; } struct S82 { S83 f; } struct S83 { S84 f; } struct S84 { S85 f; }
++    struct S85 { S86 f; } struct S86 { S87 f; } struct S87 { S88 f; } struct S88 { S89 f; } struct S89 { S90 f; }
++    struct S90 { S91 f; } struct S91 { S92 f; } struct S92 { S93 f; } struct S93 { S94 f; } struct S94 { S95 f; }
++    struct S95 { S96 f; } struct S96 { S97 f; } struct S97 { S98 f; } struct S98 { S99 f; } struct S99 { S100 f; }
++    struct S100 { S101 f; } struct S101 { S102 f; } struct S102 { S103 f; } struct S103 { S104 f; } struct S104 { S105 f; }
++    struct S105 { S106 f; } struct S106 { S107 f; } struct S107 { S108 f; } struct S108 { S109 f; } struct S109 { S110 f; }
++    struct S110 { S111 f; } struct S111 { S112 f; } struct S112 { S113 f; } struct S113 { S114 f; } struct S114 { S115 f; }
++    struct S115 { S116 f; } struct S116 { S117 f; } struct S117 { S118 f; } struct S118 { S119 f; } struct S119 { S120 f; }
++    struct S120 { S121 f; } struct S121 { S122 f; } struct S122 { S123 f; } struct S123 { S124 f; } struct S124 { S125 f; }
++    struct S125 { S126 f; } struct S126 { S127 f; } struct S127 { S128 f; } struct S128 { S129 f; } struct S129 { S130 f; }
++    struct S130 { S131 f; } struct S131 { S132 f; } struct S132 { S133 f; } struct S133 { S134 f; } struct S134 { S135 f; }
++    struct S135 { S136 f; } struct S136 { S137 f; } struct S137 { S138 f; } struct S138 { S139 f; } struct S139 { S140 f; }
++    struct S140 { S141 f; } struct S141 { S142 f; } struct S142 { S143 f; } struct S143 { S144 f; } struct S144 { S145 f; }
++    struct S145 { S146 f; } struct S146 { S147 f; } struct S147 { S148 f; } struct S148 { S149 f; } struct S149 { S150 f; }
++    struct S150 { S151 f; } struct S151 { S152 f; } struct S152 { S153 f; } struct S153 { S154 f; } struct S154 { S155 f; }
++    struct S155 { S156 f; } struct S156 { S157 f; } struct S157 { S158 f; } struct S158 { S159 f; } struct S159 { S160 f; }
++    struct S160 { S161 f; } struct S161 { S162 f; } struct S162 { S163 f; } struct S163 { S164 f; } struct S164 { S165 f; }
++    struct S165 { S166 f; } struct S166 { S167 f; } struct S167 { S168 f; } struct S168 { S169 f; } struct S169 { S170 f; }
++    struct S170 { S171 f; } struct S171 { S172 f; } struct S172 { S173 f; } struct S173 { S174 f; } struct S174 { S175 f; }
++    struct S175 { S176 f; } struct S176 { S177 f; } struct S177 { S178 f; } struct S178 { S179 f; } struct S179 { S180 f; }
++    struct S180 { S181 f; } struct S181 { S182 f; } struct S182 { S183 f; } struct S183 { S184 f; } struct S184 { S185 f; }
++    struct S185 { S186 f; } struct S186 { S187 f; } struct S187 { S188 f; } struct S188 { S189 f; } struct S189 { S190 f; }
++    struct S190 { S191 f; } struct S191 { S192 f; } struct S192 { S193 f; } struct S193 { S194 f; } struct S194 { S195 f; }
++    struct S195 { S196 f; } struct S196 { S197 f; } struct S197 { S198 f; } struct S198 { S199 f; } struct S199 { S200 f; }
++    struct S200 { int f; }
++}
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.csproj b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.csproj
+new file mode 100644
+index 00000000000..194ef479001
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtiering.csproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Uses explicit Main for testing various runtime crashing scenarios. -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <CLRTestKind>BuildOnly</CLRTestKind>
++
++    <Optimize>true</Optimize>
++    <NoWarn>$(NoWarn);CS0169</NoWarn>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="stackoverflowtiering.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+

@@ -145,6 +145,10 @@ elif step == "build-after":
     copy_runtime()
     if "corelib" in settings.get("after_build", ""):
         shutil.copy2(product / "System.Private.CoreLib.dll", layout / "Tests/Core_Root/System.Private.CoreLib.dll")
+    if "clr.tools" in settings.get("after_build", ""):
+        compiler = layout / "Tests/Core_Root/crossgen2"
+        shutil.rmtree(compiler)
+        shutil.copytree(product / "crossgen2-published", compiler)
 elif step in ("check-before", "check-after"):
     check(step[6:])
 elif step == "result":

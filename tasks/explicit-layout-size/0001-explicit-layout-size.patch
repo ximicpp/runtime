@@ -1,0 +1,106 @@
+From 77ddac2a0b184ecf6bd5a4b7916f0425001936fe Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:43:48 -0800
+Subject: [PATCH] Fix the crossgen2 size of explicit layout types with GC
+ pointers
+
+The runtime makes the size of an explicit layout type with GC pointers a
+multiple of the pointer size. crossgen2 didn't do that for classes, and for
+structs only up to Pack, so ReadyToRun code used wrong field offsets.
+---
+ .../Common/MetadataFieldLayoutAlgorithm.cs    |  9 ++++
+ .../fieldlayout/fieldlayouttests.cs           | 51 +++++++++++++++++++
+ 2 files changed, 60 insertions(+)
+
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs b/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
+index 048bdd340b2..7ae45206d45 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
+@@ -391,6 +391,15 @@ protected ComputedInstanceFieldLayout ComputeExplicitFieldLayout(MetadataType ty
+                 fieldOrdinal++;
+             }
+ 
++            // The runtime makes the size of a type with GC pointers in its own fields a multiple of the pointer size,
++            // and aligns such a struct to the pointer size. Pack doesn't change that.
++            if (ComputeContainsGCPointers(type))
++            {
++                instanceSize = LayoutInt.AlignUp(instanceSize, type.Context.Target.LayoutPointerSize, type.Context.Target);
++                if (type.IsValueType)
++                    largestAlignmentRequired = LayoutInt.Max(type.Context.Target.LayoutPointerSize, largestAlignmentRequired);
++            }
++
+             SizeAndAlignment instanceByteSizeAndAlignment;
+             var instanceSizeAndAlignment = ComputeInstanceSize(type,
+                 instanceSize,
+diff --git a/src/tests/readytorun/fieldlayout/fieldlayouttests.cs b/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
+index 3cfbf367141..6c1bd3e8a21 100644
+--- a/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
++++ b/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
+@@ -11,6 +11,7 @@ public class Test
+     public static void TestEntryPoint()
+     {
+         AutoStructWithInt128InDerivedClassTest.Test();
++        ExplicitLayoutWithReferencesTest.Test();
+         ContainsGCPointersFieldsTest.Test();
+ //        ExplicitTest.Test(); // Explicit layout is known to not quite match the runtime, and if enabled this set of tests will fail.
+         SequentialTest.Test();
+@@ -55,6 +56,56 @@ public static void Test()
+     }
+ }
+ 
++// The runtime makes the size of an explicit layout type with GC pointers a multiple of the pointer size.
++// The field offsets compiled into R2R code must match the offsets the runtime uses (observed via reflection).
++class ExplicitLayoutWithReferencesTest
++{
++    [StructLayout(LayoutKind.Explicit, Pack = 1)]
++    public struct PackedStruct
++    {
++        [FieldOffset(0)] public object Reference;
++        [FieldOffset(8)] public byte Value;
++    }
++
++    public class ClassWithPackedStruct
++    {
++        public PackedStruct Struct;
++        public byte Value;
++        public PackedStruct Struct2;
++    }
++
++    [StructLayout(LayoutKind.Explicit)]
++    public class ExplicitBase
++    {
++        [FieldOffset(0)] public object Reference;
++        [FieldOffset(8)] public byte Value;
++    }
++
++    public class DerivedFromExplicitBase : ExplicitBase
++    {
++        public byte DerivedValue;
++    }
++
++    public static void Test()
++    {
++        ClassWithPackedStruct c = new ClassWithPackedStruct();
++        c.Struct.Value = 1;
++        c.Value = 2;
++        c.Struct2.Value = 3;
++        Assert.Equal((byte)1, ((PackedStruct)GetField(c, nameof(c.Struct))).Value);
++        Assert.Equal((byte)2, GetField(c, nameof(c.Value)));
++        Assert.Equal((byte)3, ((PackedStruct)GetField(c, nameof(c.Struct2))).Value);
++
++        DerivedFromExplicitBase derived = new DerivedFromExplicitBase();
++        derived.Value = 4;
++        derived.DerivedValue = 5;
++        Assert.Equal((byte)4, GetField(derived, nameof(derived.Value)));
++        Assert.Equal((byte)5, GetField(derived, nameof(derived.DerivedValue)));
++    }
++
++    private static object GetField(object obj, string name) => obj.GetType().GetField(name)!.GetValue(obj)!;
++}
++
+ class EnumAlignmentTest
+ {
+     static EnumAlignment.LongIntEnumStruct _fld1;
+-- 
+2.54.0 (Apple Git-157)
+
