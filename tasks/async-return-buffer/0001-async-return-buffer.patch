@@ -1,0 +1,130 @@
+From 14a120d5369ff01492d58729e868c41b1fdf52bb Mon Sep 17 00:00:00 2001
+Date: Sat, 26 Dec 2026 03:54:00 -0800
+Subject: [PATCH] [clr-interp] Don't clear the return buffer of a compiled
+ caller on suspension
+
+When an async method suspended, the interpreter cleared its return value,
+also in the return buffer of a compiled caller. If the method throws after
+it has resumed and the caller catches the exception, the variable behind
+the buffer has to keep its old value. Compiled code doesn't write to the
+buffer on suspension either.
+---
+ src/coreclr/vm/interpexec.cpp                 |  5 +-
+ .../throw-after-suspend.cs                    | 69 +++++++++++++++++++
+ .../throw-after-suspend.csproj                | 12 ++++
+ 3 files changed, 85 insertions(+), 1 deletion(-)
+ create mode 100644 src/tests/async/throw-after-suspend/throw-after-suspend.cs
+ create mode 100644 src/tests/async/throw-after-suspend/throw-after-suspend.csproj
+
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b682946419a22167e9c79b27499ae60..c69c4d2afba1677f43b9d639eec3373cc24dce70 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -4977,7 +4977,10 @@ do                                                                      \
+                             returnValueSize = sizeof(OBJECTREF);
+                     }
+ 
+-                    if (returnValueSize > 0)
++                    // Only clear a return value on the interpreter stack. Otherwise, pRetVal is the return buffer of a
++                    // compiled caller, which has to keep its old value in case this method throws after it is resumed.
++                    bool isOnInterpreterStack = (pThreadContext->pStackStart <= pFrame->pRetVal) && (pFrame->pRetVal < pThreadContext->pStackEnd);
++                    if (returnValueSize > 0 && isOnInterpreterStack)
+                     {
+                         if (returnValueSize > (int32_t)INTERP_STACK_SLOT_SIZE)
+                         {
+diff --git a/src/tests/async/throw-after-suspend/throw-after-suspend.cs b/src/tests/async/throw-after-suspend/throw-after-suspend.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6f5b450fe9a14f5c717a22f4efe1c88add384e9
+--- /dev/null
++++ b/src/tests/async/throw-after-suspend/throw-after-suspend.cs
+@@ -0,0 +1,69 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Threading.Tasks;
++using Xunit;
++
++// A compiled method awaits an interpreted one that suspends and then throws. The result variable has to keep its old value.
++// The interpreter cleared the return buffer when it suspended.
++public class ThrowAfterSuspend
++{
++    private struct Large { public long A, B, C, D; }
++
++    private struct LargeWithReferences { public string A, B, C; }
++
++    // Returned through a buffer on Windows x64
++    private struct ThreeBytes { public byte A, B, C; }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task<T> InterpretedSuspendAndThrow<T>()
++    {
++        await Task.Yield();
++        throw new InvalidOperationException();
++    }
++
++    // All cases are in one method. When the runtime interprets the first method that DOTNET_Interpreter selects, it also
++    // interprets the methods of this assembly that it prepares later.
++    [Fact]
++    public static async Task TestEntryPoint()
++    {
++        Large large = new Large { A = 1, B = 2, C = 3, D = 4 };
++        LargeWithReferences references = new LargeWithReferences { A = "a", B = "b", C = "c" };
++        ThreeBytes threeBytes = new ThreeBytes { A = 5, B = 6, C = 7 };
++        int caught = 0;
++
++        try
++        {
++            large = await InterpretedSuspendAndThrow<Large>();
++        }
++        catch (InvalidOperationException)
++        {
++            caught++;
++        }
++
++        try
++        {
++            references = await InterpretedSuspendAndThrow<LargeWithReferences>();
++        }
++        catch (InvalidOperationException)
++        {
++            caught++;
++        }
++
++        try
++        {
++            threeBytes = await InterpretedSuspendAndThrow<ThreeBytes>();
++        }
++        catch (InvalidOperationException)
++        {
++            caught++;
++        }
++
++        Assert.Equal(3, caught);
++        Assert.Equal((1L, 2L, 3L, 4L), (large.A, large.B, large.C, large.D));
++        Assert.Equal(("a", "b", "c"), (references.A, references.B, references.C));
++        Assert.Equal(((byte)5, (byte)6, (byte)7), (threeBytes.A, threeBytes.B, threeBytes.C));
++    }
++}
+diff --git a/src/tests/async/throw-after-suspend/throw-after-suspend.csproj b/src/tests/async/throw-after-suspend/throw-after-suspend.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5b32c0fcdce3dcc78add46c8ff11018df7bb279
+--- /dev/null
++++ b/src/tests/async/throw-after-suspend/throw-after-suspend.csproj
+@@ -0,0 +1,12 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="InterpretedSuspendAndThrow" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+
