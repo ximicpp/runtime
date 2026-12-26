@@ -81,11 +81,14 @@ if a.without_optimizer:
 REFERENCE = "jit" if a.without_optimizer else "old"
 
 
+PREFIX = []
+
+
 def run(name, dll, mode, extra={}):
     log = out / f"{name}.{mode}.log"
     start = time.time()
     with open(log, "wb") as f:
-        process = subprocess.Popen([str(corerun), str(dll)], cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
+        process = subprocess.Popen([*PREFIX, str(corerun), str(dll)], cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
         try:
             code = process.wait(a.timeout)
         except subprocess.TimeoutExpired:
@@ -160,12 +163,14 @@ if a.hunt:
         times = int(a.hunt[1]) // part
         codes, start = Counter(), time.time()
         for first in range(0, times, 400):
+            # A third of the runs share two processors, so the process more often ends while a thread still compiles
+            PREFIX[:] = ["taskset", "-c", "0,1"] if first // 400 % 3 == 2 else []
             with ThreadPoolExecutor(os.cpu_count()) as pool:
                 results = list(pool.map(lambda i: (i, *run(f"hunt-{i}", dll, mode, {"UNLOAD_WAIT": "0"})), range(first, min(first + 400, times))))
             for i, ok, code, message, seconds, text in results:
                 codes[code] += 1
                 if code not in ("100", "101"):
-                    print(f"=== CRASH {mode} run {i}, exit code {code} {message}", text[-2500:], sep="\n", flush=True)
+                    print(f"=== CRASH {mode} run {i}{' on two processors' if PREFIX else ''}, exit code {code} {message}", text[-2500:], sep="\n", flush=True)
             for core in sorted(cores.iterdir()):
                 if shown < 12:
                     shown += 1
