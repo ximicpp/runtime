@@ -1,5 +1,5 @@
-From 14a120d5369ff01492d58729e868c41b1fdf52bb Mon Sep 17 00:00:00 2001
-Date: Sat, 26 Dec 2026 03:54:00 -0800
+From 2b2220fcb336c26df552a15fa5522badc8a22a56 Mon Sep 17 00:00:00 2001
+Date: Sat, 26 Dec 2026 04:03:38 -0800
 Subject: [PATCH] [clr-interp] Don't clear the return buffer of a compiled
  caller on suspension
 
@@ -11,8 +11,8 @@ buffer on suspension either.
 ---
  src/coreclr/vm/interpexec.cpp                 |  5 +-
  .../throw-after-suspend.cs                    | 69 +++++++++++++++++++
- .../throw-after-suspend.csproj                | 12 ++++
- 3 files changed, 85 insertions(+), 1 deletion(-)
+ .../throw-after-suspend.csproj                | 14 ++++
+ 3 files changed, 87 insertions(+), 1 deletion(-)
  create mode 100644 src/tests/async/throw-after-suspend/throw-after-suspend.cs
  create mode 100644 src/tests/async/throw-after-suspend/throw-after-suspend.csproj
 
@@ -109,14 +109,16 @@ index 0000000000000000000000000000000000000000..a6f5b450fe9a14f5c717a22f4efe1c88
 +}
 diff --git a/src/tests/async/throw-after-suspend/throw-after-suspend.csproj b/src/tests/async/throw-after-suspend/throw-after-suspend.csproj
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5b32c0fcdce3dcc78add46c8ff11018df7bb279
+index 0000000000000000000000000000000000000000..9031d1e9f639600450cba465a3727d2de6bf8dc2
 --- /dev/null
 +++ b/src/tests/async/throw-after-suspend/throw-after-suspend.csproj
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,14 @@
 +<Project Sdk="Microsoft.NET.Sdk">
 +  <PropertyGroup>
 +    <!-- Needed for CLRTestEnvironmentVariable -->
 +    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- The interpreter only runs methods without precompiled code -->
++    <CrossGenTest>false</CrossGenTest>
 +  </PropertyGroup>
 +  <ItemGroup>
 +    <Compile Include="$(MSBuildProjectName).cs" />
