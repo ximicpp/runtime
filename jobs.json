@@ -1,7 +1,4 @@
 [
-  {"task": "async-catch-result", "arch": "x64", "os": "windows-2022"},
-  {"task": "async-catch-result", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "tailcall-localloc", "arch": "x64", "os": "windows-2022"},
-  {"task": "tailcall-localloc", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "mcj-both", "arch": "x64", "os": "windows-2022"},
+  {"task": "mcj-both", "arch": "x64", "os": "ubuntu-24.04"}
 ]
-
