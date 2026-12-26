@@ -15,6 +15,8 @@ p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), 
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
 p.add_argument("--without-optimizer", action="store_true", help="only run the tests as interpreted code without the optimizer. Those that pass as compiled code have to pass")
 p.add_argument("--jit-too", default="", help="this test must also pass as compiled code")
+p.add_argument("--all-modes", action="store_true", help="run every test in every mode, not only the tests of the interpreter")
+p.add_argument("--ahead-repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often, with methods that are compiled ahead")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -57,6 +59,9 @@ OLD = INTERPRET
 KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment",
          ("arrres_il_r", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed",
          ("lifetime1", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed"}
+# These collect ten times without waiting and then expect that an assembly was unloaded
+UNLOAD = ("GenericVirtualMethod", "ResolvedFromDifferentContext", "CollectibleStatics", "Delegates", "ByRefLocals", "CollectibleTLSStaticCollection")
+KNOWN.update({(name, "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment" for name in UNLOAD})
 # The optimizer compiles every method, before its first call or in the background after it
 # A test of the optimizer expects that this assembly is excluded
 NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1", "DOTNET_InterpTieringExcludeAssemblies": "InterpreterOptimizerExcludedLib"}
@@ -146,9 +151,10 @@ if any(map(own_tests, programs)):
 def one(item):
     name, dll = item
     few = own_tests(name)
+    every = few or a.all_modes
     found = {}
     for mode in dict.fromkeys((*CHECKED, "old", "jit")):
-        if few or mode in CHECKED or not all(found[m][0] for m in CHECKED):
+        if every or mode in CHECKED or not all(found[m][0] for m in CHECKED):
             found[mode] = run(name, dll, mode)[:4]
     own = variables(dll) if few else {}
     if own:
@@ -185,6 +191,9 @@ with ThreadPoolExecutor(a.jobs) as pool:
                     print("FAIL" if reference else "    fails with both", name, mode, *found[mode][1:4], flush=True)
                     both += not reference
                     reason = KNOWN.get((name.split(".")[-1], mode.replace("lookahead", "background")))
+                    # A crash or a timeout is never a known failure
+                    code = found[mode][1]
+                    reason = reason if code != "timeout" and 0 < int(code, 0) < 256 else None
                     if reference and reason:
                         lines.insert(table, f"- known: {name} {mode}. {reason}\n")
                     elif reference:
@@ -215,7 +224,29 @@ for name, dll in programs.items():
         print(notes[-1], flush=True)
         if not ok:
             failures.append(f"{last}/jit")
-for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too)):
+    if last == a.ahead_repeat[0]:
+        ahead = {"DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpLookahead": "2"}
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            results = list(pool.map(lambda i: run(f"{name}.ahead{i}", dll, "new", {**ahead, "DOTNET_JitHostMaxSlabCache": "0"} if i % 2 else ahead)[:3], range(int(a.ahead_repeat[1]))))
+        wrong = [x for x in results if not x[0]]
+        count += 1
+        notes.append(f"- {last} with methods that are compiled ahead: {len(wrong)} of {len(results)} runs fail {wrong[:3] or ''}")
+        print(notes[-1], flush=True)
+        if wrong:
+            failures.append(f"{last}/ahead")
+        for log in out.glob(f"{name}.ahead*.log"):
+            if len(wrong) == 0:
+                log.unlink()
+    if last == "InterpreterTester":
+        # Its test is skipped if tiered compilation is on
+        ok, *detail, seconds, text = run(name, dll, "jit", {"DOTNET_TieredCompilation": "0"})
+        ran = "Interpreted App returned 100" in text
+        count += 1
+        notes.append(f"- {last} with DOTNET_TieredCompilation=0: {'passes' if ok else 'FAILS'} {detail}, {'its test ran' if ran else 'ITS TEST DID NOT RUN'}")
+        print(notes[-1], flush=True)
+        if not ok or not ran:
+            failures.append(f"{last}/without-tiering")
+for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too), ("--ahead-repeat", a.ahead_repeat[0])):
     if wanted and wanted not in {n.split(".")[-1] for n in programs}:
         failures.append(f"{wanted} was not built")
 lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test {'as compiled code' if a.without_optimizer else 'without the bytecode of the JIT'} too and are not counted as failures"]
