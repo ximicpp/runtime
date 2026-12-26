@@ -435,7 +435,7 @@ diff --git a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandli
 +    static int AllocateLargeObject() => new byte[100_000].Length;
 +
 +    [MethodImpl(MethodImplOptions.NoInlining)]
-+    static bool KeepObject(object obj, int length)
++    static bool KeepObject(object? obj, int length)
 +    {
 +        GC.KeepAlive(obj);
 +        return length > 0;

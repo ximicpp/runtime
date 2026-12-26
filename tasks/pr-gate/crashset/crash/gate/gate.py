@@ -20,11 +20,14 @@ def pick(l,q): return l[::max(1,len(l)//q)][:q] if Q else l
 C=dict(opt=OPT,tier=T,tiergc={**T,**S},i1=I1,i3=I3,i1gc={**I1,**S},i3gc={**I3,**S},mcj=MCJ)
 # random and written programs: exceptions, IL, C#, tail calls, locks, regression tests
 progs=[(f,'1') for f in pick(files('ilfz/*.dll'),8)]+[(f,) for f in pick(files('fz/*.dll'),6)]+[(f,'11','3') for f in pick(files('fz44/*.dll'),6)+pick(files('fz45/*.dll'),6)]
-own=[(X+'/own/bin/Run.dll',f+'.dll') for f in 'CollectAfterCatch CollectInFilter ThrowNullFromCompiledCode Runtime_137662 Runtime_137664 Runtime_137666 InlineIntoFilter CollectibleAssemblies SteadyNewMethods'.split()]+[(X+f'/own/bin/{f}.dll',) for f in 'Interpreter BasicTestWithMcj McjCollectibleAssembly McjInMemoryAssembly McjLoadContexts'.split()]
-eh=[(W+'/eh/Eh.dll','3'),(W+'/eh/Tl.dll',),(W+'/eh/Lk.dll',),(W+'/eh/Sib.dll',)]; cs=[(f,) for f in files('cases/?.dll')+files('cases/E?.dll')]; u=[(W+'/cases/u/U.dll',)+tuple(x.split()) for x in ('cyc','alc 40 200','alcmt 8','sync','async')]
+own=[(X+'/own/bin/Run.dll',f+'.dll') for f in 'CollectAfterCatch CollectInFilter ThrowNullFromCompiledCode Runtime_137662 Runtime_137664 Runtime_137666 InlineIntoFilter CollectibleAssemblies SteadyNewMethods'.split()]+[(X+f'/own/bin/{f}.dll',) for f in 'BasicTestWithMcj McjCollectibleAssembly McjInMemoryAssembly McjLoadContexts'.split()]
+eh=[(W+'/eh/Eh.dll','3'),(W+'/eh/Tl.dll',),(W+'/eh/Lk.dll',),(W+'/eh/Sib.dll',)]; ARG={'B':['4','5','12'],'D':['0','5'],'E':['0','2','3'],'E2':['0','2'],'E3':['0','2'],'G':['lines','x 40'],'H':['60'],'T':['0'],'V':['0'],'Ab':['0']}; cs=[(f,*x.split()) for f in files('cases/?.dll')+files('cases/E?.dll') for x in ARG.get(os.path.basename(f)[:-4],[''])]; u=[(W+'/cases/u/U.dll',)+tuple(x.split()) for x in ('cyc','alc 40 200','alcmt 8','sync','async')]
 def nm(p): return ('45_' if '/fz45/' in p[0].replace(os.sep,'/') else '')+os.path.basename(p[0])[:-4]+'-'.join(['']+[x for x in p[1:]][:2])
 for c in ('opt tier i1 i3' if Q else 'opt tier tiergc i1 i3 i1gc i3gc mcj').split():
-    for p in progs+own+eh+(pick(cs,8))+u: add('rand',nm(p),p,C[c],c)
+    for p in progs+own+eh+(pick(cs,14))+u:
+        if 'CollectibleAssemblies.dll' in p and c in('opt','i1','i3','i1gc','i3gc'): continue  # waits for tiering, which these settings turn off or delay
+        add('rand',nm(p),p,C[c],c)
+add('rand','Interpreter',(X+'/own/bin/Interpreter.dll',),dict(Interpreter='RunInterpreterTests'),'tests')  # needs this setting, fails without it
 # GC at every allocation or instruction
 for c,e in (('gcs',dict(GCStress='3')),('i1s',{**I1,'GCStress':'3'}),('i3s',{**I3,'GCStress':'3'}),('i1C',{**I1,'GCStress':'C'}),('tierC',{**T,'GCStress':'C'})):
     if Q and c in('i1C','tierC'): continue
@@ -61,7 +64,7 @@ for ctx in 'dc':
             for f in pick(files('fz44/*.dll'),2 if Q else 6): add('mcj',f'{ctx}{load}{when}-{os.path.basename(f)[:-4]}',(X+'/mcr/Mcr.dll','p.prof',ctx,load,when,X+'/mcj/bin2/libs',f,'11','3'),dict(MultiCoreJitProfileWriteDelay='1',MultiCoreJitMinNumCpus='1',TieredPGO='0'),'x3',240)
 # precompiled programs with and without the interpreter
 for c,e in (('r2r',{}),('r2r-i1',I1),('r2r-i3',I3),('r2r-tier',{k:v for k,v in T.items()}),('r2r-i1gc',{**I1,**S})):
-    for f in pick(sorted(glob.glob(D+'/r2r/*/*.dll')),8): k=f.split('/')[-2]; add('r2r',k+'-'+os.path.basename(f)[:-4],(f,)+(('11','3') if k[:2]=='fz' else ()),e,c)
+    for f in pick(sorted(glob.glob(D+'/r2r/*/*.dll')),8): k=f.split('/')[-2]; add('r2r',k+'-'+os.path.basename(f)[:-4],(f,)+(('11','3') if k[:2]=='fz' else tuple(ARG.get(os.path.basename(f)[:-4],[''])[0].split()) if k=='cases' else ()),e,c)
 # type loading, fields, generics, delegates, local memory, evaluation stack types
 for m in (OPT,I1,I3):
     c='i'+m['InterpMode'] if 'InterpMode' in m else 'jit'
@@ -78,8 +81,9 @@ if LIST:
     for g,l in G.items(): print(g,len(l),'cases:',' '.join(sorted({x['name'] for x in l}))[:150])
     print('cases:',sum(map(len,G.values()))); sys.exit()
 if 'files' in a:
-    for f in sorted({x for l in G.values() for c in l for x in c['argv'] if os.path.isabs(x)}): print(f)
+    for f in sorted({x for l in G.values() for c in l for x in c['argv'] if os.path.isabs(x)}|{W+'/ilfz/Hlp.dll',W+'/ilfz/Bad.dll'}): print(f)
     sys.exit()
+miss=[x for l in G.values() for c in l for x in c['argv'] if os.path.isabs(x) and not os.path.exists(x)]+[x for x in(W+'/ilfz/Hlp.dll',W+'/ilfz/Bad.dll') if not os.path.exists(x)]; assert not miss,f'files are missing: {miss[:5]}'
 assert new,'which build?'; assert all(g in G for g in sel),f'unknown group in {sel}'
 def ident(r): h=hashlib.md5(); [h.update(open(f'{r}/{f}','rb').read()) for f in('libcoreclr.dylib','libclrjit.dylib','System.Private.CoreLib.dll','libclrinterpreter.dylib','libcoreclr.so','libclrjit.so','libclrinterpreter.so','coreclr.dll','clrjit.dll','clrinterpreter.dll') if os.path.exists(f'{r}/{f}')]; return h.hexdigest()[:12]
 bid,nid=ident(base),ident(new); os.makedirs(D+'/cache',exist_ok=True); cf=f'{D}/cache/{bid}.json'; cache=json.load(open(cf)) if os.path.exists(cf) else {}; lock=threading.Lock(); fresh={}
@@ -103,9 +107,9 @@ def once(root,c,d):
                 time.sleep(.05)
         b=open(d+'/out.txt','rb').read().decode('utf8','replace'); r=q.returncode
         if c['want']=='so': return ('message' if 'Stack overflow' in b else 'finished' if r==100 else f'silent {r}' if not b.strip() else f'exit {r}'),''
-        m=re.search(r'Expression: (.*)\n\s*Location:\s*(\S+)',b); j=re.search(r"Assertion failed '(.*?)'",b); s=re.findall(r'^\d+\s+\S+\s+0x\S+ (\S+) \+ ',b,re.M)
+        m=re.search(r'Expression: (.*)\n\s*Location:\s*(\S+)',b); j=re.search(r"Assertion failed '(.*?)'",b); e=re.split(r'^-- thread',b,flags=re.M)[0]; e=e[max([x.start() for x in re.finditer(r'^0   ',e,re.M)]+[0]):]; s=re.findall(r'^\d+\s+\S+\s+0x\S+ (\S+) \+ ',e,re.M)
         res=(('assert '+m[1][:90]+' '+os.path.basename(m[2])) if m else 'JIT assert '+j[1][:90] if j else f'crash {r} '+' '.join(x[:40] for x in s[1:4]) if r<0 or r>=0x80000000 or r in(77,132,133,134,138,139) else f'exit {r}',hashlib.md5(re.sub(r'0x[0-9a-fA-F]+|\d+(\.\d+)? ?ms|p\.prof|(?m:(?<=: )-?\d+$)' if c['name']=='TlMem' else r'0x[0-9a-fA-F]+|\d+(\.\d+)? ?ms|p\.prof','',b.replace('\r','')).encode()).hexdigest()[:8])
-        if not res[0].startswith('exit'): break
+        if not res[0].startswith('exit'): open(d+'.crash.txt','w').write(b); break  # repeats overwrite out.txt
     return res
 OK=lambda r: r[0] in('message','finished') or r[0].startswith('exit')
 def rank(c,r):
@@ -126,17 +130,31 @@ def one(c):
     elif rank(c,n)<rank(c,b): w='better'
     elif rank(c,n)==2: w='both bad'
     elif c['g'] not in RANDOM and c['want']!='so' and (n[1]!=b[1] or n[0]!=b[0]): w='OUTPUT'
+    if w=='silent new' and 'Sod.dll' in c['argv'][0]:
+        z=[sum(rank(c,once(r,{**c,'argv':[*c['argv'][:2],str(q),*c['argv'][3:]]},d+f'/{x}{q}'))==0 for q in range(0,16640,1387)) for x,r in(('base',base),('new',new))]; n=(n[0]+f' | 12 depths: message on base {z[0]}, new {z[1]}',n[1])
+        if z[1]+3<z[0]: w='WORSE'; V[c['g'],c['name'],c['cfg']]=(b,n); print(w,'|',k,'| base',b[0],'| new',n[0],flush=True); return c['g'],c['name'],w,b[0],n[0]
     if w in('WORSE','OUTPUT'):
         R=[[once(r,c,d+f'/{x}{i}') for i in range(4)] for x,r in(('base',base),('new',new))]
         if w=='OUTPUT' and {x[1] for x in R[0]}|{b[1]}&{x[1] for x in R[1]}|{n[1]} and len({x[1] for x in R[0]}|{b[1]})>1: w='output varies'
         n=(n[0]+' | again: base '+', '.join(x[0] for x in R[0])+' new '+', '.join(x[0] for x in R[1]),n[1])
         if w=='WORSE' and any(rank(c,x)==2 for x in R[0]): w='both sometimes'
+    V[c['g'],c['name'],c['cfg']]=(b,n)
     if w: print(w,'|',k,'| base',b[0],'| new',n[0],flush=True)
     return c['g'],c['name'],w or 'same',b[0],n[0]
-t0=time.time(); print(time.strftime('%F %T'),mode,'new',new,nid,'base',base,bid,flush=True); J=[c for g in sel for c in G[g]]; bad=0
+V={}
+# A setting without effect on this build would make its cases plain runs without anybody noticing.
+q=subprocess.run([sys.executable,D+'/settings.py',new],stdout=subprocess.PIPE,stderr=subprocess.STDOUT); print('\n'.join(l for l in q.stdout.decode('utf8','replace').splitlines() if ' ok  ' not in l) or '  every setting has an effect on this build',flush=True)
+t0=time.time(); print(time.strftime('%F %T'),mode,'new',new,nid,'base',base,bid,flush=True); J=[c for g in sel for c in G[g]][::int(os.environ.get('GATE_EVERY','1'))]; bad=0  # GATE_EVERY=7: every 7th case
 with ThreadPoolExecutor(jobs) as e: R=list(e.map(one,J))
 save()
-so=collections.defaultdict(lambda:[0,0,0])
+so=collections.defaultdict(lambda:[0,0,0]); R2=[]
+for (g,n,w,b,m),c in zip(R,J):
+    o=V.get(('rand',n,'opt'))
+    if w=='OUTPUT' and c['cfg']!='opt' and o and o[0][0]==o[1][0].split(' |')[0]=='exit 0' and o[0][1]==o[1][1]:
+        x,y=(z[1]==o[0][1] for z in V[g,n,c['cfg']]); w='better' if y and not x else 'OUTPUT, base is right' if x and not y else 'both wrong'
+        print('values |',g,n,c['cfg'],'|',{'better':'new prints the same as compiled code, base does not'}.get(w,w),flush=True); w='OUTPUT' if w.startswith('OUTPUT') else w
+    R2.append((g,n,w,b,m))
+R=R2
 for g in sel:
     r=collections.Counter(x[2] for x in R if x[0]==g); print(f'{g:8}',dict(r)); 
     bad+=r['WORSE']+r['OUTPUT']
@@ -145,6 +163,15 @@ for g,n,w,b,m in R:
     if (g,n) in W: n=g+' '+n if g!='nasty' else g; so[n][0]+=1; so[n][1]+=b.startswith(('silent','exit')); so[n][2]+=m.startswith(('silent','exit'))
 for n,(k,b,m) in so.items():
     if b or m: print('  stack overflow without message:',n,f'base {b}, new {m} of {k}'); bad+= m>b+max(2,k//4)
+# The same random program must print the same with every setting. Two builds that are wrong in the same way look equal above.
+for i,b in enumerate(('base','new')):
+    t=q=0; L=[]
+    for (g,n,f),v in sorted(V.items()):
+        o=V.get((g,n,'opt'))
+        if g!='rand' or f=='opt' or not re.fullmatch(r'(45_)?\d+-11-3|\d+-1|Sib',n) or not o or not o[i][0]=='exit 0'==v[i][0].split(' |')[0]: continue
+        t+=1
+        if o[i][1]!=v[i][1]: q+=1; L.append(n+' '+f)
+    if t: print(f'  other values than compiled, optimized code: {b} {q} of {t}',' '.join(L[:12]))
 both=sum(x[2]=='both bad' for x in R)
 if both>len(R)//5: print(f'RESULT: INVALID, {both} of {len(R)} cases fail on both builds'); sys.exit(2)
 print('RESULT:','nothing is worse' if not bad else f'{bad} cases are worse',f'({len(J)} cases, {sum(x[2]=="both bad" for x in R)} of them fail on both builds and prove nothing, {time.time()-t0:.0f} s)'); sys.exit(bool(bad))

@@ -106,6 +106,7 @@ if a.phase == "after":
         add(name, code not in (1, 100, "timeout") and "Stack overflow" in text, shown, detail)
         passes("FilterGCRuntimeAsync.dll", ["10", *extra], InterpMode=mode)
     passes("FilterGC.dll", ["1", *extra], InterpMode="1", GCStress="0x3", timeout=3600)
+    passes("FilterGC.dll", ["1", *extra], InterpMode="3", GCStress="0x3", timeout=3600)
     for group in ("generic", "structs", "handlers"):
         passes("FilterAttacks.dll", [group, "1"], InterpMode="1", GCStress="0x3", timeout=2400)
     passes("FilterThis.dll", ["1"], InterpMode="1", GCStress="0x3", timeout=2400)

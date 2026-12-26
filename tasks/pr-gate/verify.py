@@ -14,6 +14,9 @@ p.add_argument("--set", default="all", choices=["all", "139796"])
 p.add_argument("--core-root")
 p.add_argument("--tests", help="directory that contains the built tests")
 p.add_argument("--groups", default="rand,gc,nasty,depth,flt,race,load,osr,mcj,types,events")
+p.add_argument("--crash-only", action="store_true", help="skip the tests of the repo")
+p.add_argument("--tests-only", action="store_true", help="skip the crash programs")
+p.add_argument("--modes", help="only these modes of the tests, for example crossgen2,interp1,interp3")
 p.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
 a = p.parse_args()
 
@@ -52,14 +55,20 @@ SETS = {
 # These fail without the changes
 NEW = {"CollectInFilter", "McjLoadContexts", "McjInMemoryAssembly", "McjCollectibleAssembly", "ReadTextProfile", "backgroundcompilation", "CollectibleAssemblies"}
 
+# The daily official pipelines run the tests in these modes too: compiled by crossgen2 first, and interpreted
+for modes in SETS["all"].values():
+    modes["crossgen2"] = {"RunCrossGen2": "1"}
+for directory in ("baseservices/TieredCompilation", "JIT/PGO/TextProfile"):
+    SETS["all"][directory].update(interp1=I(1), interp3=I(3))
+
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_")) or k.upper() == "DOTNET_ROOT"}
 clean.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0")
 jobs = []
-for directory, modes in SETS[a.set].items():
-    found = sorted(f for f in (tests / directory).rglob("*.cmd" if WINDOWS else "*.sh") if "obj" not in f.parts)
+for directory, modes in {}.items() if a.crash_only else SETS[a.set].items():
+    found = sorted(f for f in (tests / directory).rglob("*.cmd" if WINDOWS else "*.sh") if "obj" not in f.parts and f.stem != "RunBasicTestWithMcj")  # a part of BasicTestWithMcj, does nothing alone
     if not found:
         sys.exit(f"No tests in {tests / directory}")
-    jobs += [(f"{directory}/{f.stem}", f, mode, env) for f in found for mode, env in modes.items()]
+    jobs += [(f"{directory}/{f.stem}", f, mode, env) for f in found for mode, env in modes.items() if not a.modes or mode in a.modes.split(",")]
 
 
 def run(job):
@@ -103,14 +112,19 @@ if a.phase == "before":
     result = f"RESULT: main is recorded, {len(reproduced)} tests don't pass there"
 else:
     main = json.loads((out.parent / "before" / "tests.json").read_text())
-    worse = [f"{k}: {v} (main: {main.get(k)})" for k, v in results.items() if v != "pass" and (main.get(k) == "pass" or main.get(k) != v and k.split("/")[-1].split(" [")[0] in NEW)]
+    worse = [f"{k}: {v} (main: {main.get(k)})" for k, v in results.items() if v != "pass" and (main.get(k) == "pass" or k.split("/")[-1].split(" [")[0] in NEW)]  # the new tests have to pass, also where main fails
     fixed = [k for k, v in results.items() if v == "pass" and main.get(k) != "pass"]
     summary += ["", "Pass only with the changes:", *[f"- {k}" for k in fixed], "", "Worse with the changes:", *[f"- {x}" for x in worse or ["none"]]]
     crash = 0
-    if a.set == "all":
+    if a.set == "all" and not a.tests_only:
         with open(out / "crash.txt", "wb") as f:
             crash = subprocess.run([sys.executable, str(here / "crashset/crash/gate/gate.py"), str(core_root), str(kept), "quick", a.groups, str(a.jobs)], stdout=f, stderr=subprocess.STDOUT, env=clean).returncode
         text = (out / "crash.txt").read_text(errors="replace")
+        for line in text.splitlines():  # keep the output of every case that is not the same on both builds
+            f = line.split("|")[1].split() if line.count("|") > 1 else []
+            source = here / "crashset/crash/gate/out" / "/".join(f[:3])
+            if len(f) > 2 and source.is_dir() and not (out / "crash" / "/".join(f[:3])).exists():
+                shutil.copytree(source, out / "crash" / "/".join(f[:3]), ignore=lambda d, names: [n for n in names if (pathlib.Path(d) / n).is_file() and (not n.endswith(".txt") or (pathlib.Path(d) / n).stat().st_size > 300000)])
         print(text)
         summary += ["", "```", text[-6000:], "```"]
         with open(out / "debugger.txt", "wb") as f:
