@@ -68,7 +68,7 @@ jobs:
     name: ${{ matrix.job.task }}, ${{ matrix.job.arch }}
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 4
       matrix:
         job: ${{ fromJSON(needs.list.outputs.jobs) }}
     runs-on: ${{ matrix.job.os }}

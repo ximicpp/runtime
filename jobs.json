@@ -1,3 +1,6 @@
 [
-  {"task": "lto-intel-small", "arch": "x64", "os": "macos-15-intel"}
+  {"task": "interp-loop-r45", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-loop-calls", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-loop-before-templates", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-loop-templates", "arch": "x64", "os": "windows-2022"}
 ]

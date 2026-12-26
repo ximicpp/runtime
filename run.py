@@ -1,5 +1,5 @@
 """run.py source|build-before|check-before|build-after|check-after|result <task> <x64|arm64>"""
-import json, os, pathlib, re, shutil, subprocess, sys
+import json, os, pathlib, re, shutil, subprocess, sys, time
 
 step, task, arch = sys.argv[1:]
 kit = pathlib.Path(__file__).resolve().parent
@@ -86,6 +86,31 @@ def build_tests():
     disk("with the tests")
 
 
+def measure_object():
+    """Only configures the native build, then compiles one file and shows how long each function takes"""
+    run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
+        "& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build /p:Subset=clr.runtime /p:ConfigureOnly=true "
+        f"/p:Configuration=Release /p:RuntimeConfiguration=Checked /p:TargetArchitecture={arch}; exit $LASTEXITCODE", check=False)
+    objects = repo / f"artifacts/obj/coreclr/{system}.{arch}.Checked"
+    if not (objects / "build.ninja").exists():
+        sys.exit("The build is not configured")
+    results.mkdir(parents=True, exist_ok=True)
+    script, log = repo / "artifacts/object.cmd", results / "object.log"
+    script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nset _CL_=/Bt+ /d2cgsummary\nninja -v -C "{objects}" "{settings["object"]}"\n')
+    limit, started = settings["minutes"], time.time()
+    with open(log, "wb") as f:
+        process = subprocess.Popen(["cmd", "/d", "/c", str(script)], cwd=repo, stdout=f, stderr=subprocess.STDOUT)
+        try:
+            state = "compiled" if process.wait(limit * 60) == 0 else "failed"
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)])
+            state = f"stopped after {limit} minutes"
+    print(log.read_text(errors="replace")[-20000:])
+    text = f"RESULT: {state}, {time.time() - started:.0f} seconds with the generated headers"
+    print(text)
+    (results / "after.txt").write_text(text)
+
+
 def single_build():
     """A task with one build only. Its script does everything else"""
     configuration = settings.get("configuration", "Release")
@@ -141,6 +166,10 @@ if step == "source":
     disk("with the sources")
 elif step in ("build-before", "check-before") and "release" in settings:
     print("Nothing to do, this task has only one build")
+elif step == "build-after" and "object" in settings:
+    measure_object()
+elif step == "check-after" and "object" in settings:
+    print("Nothing to do")
 elif step == "build-after" and "release" in settings:
     single_build()
 elif step == "build-before":
