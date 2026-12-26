@@ -1,6 +1,4 @@
-From af7d757aeb4b640cf190ec174e1ff08d61ba0996 Mon Sep 17 00:00:00 2001
-From: ximicpp <5916921+ximicpp@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 20:51:57 -0800
+From 352ce505d8a3e8bd239f0f873243ba186cd5b698 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Print the stack overflow message when the thread has no
  managed frame
 
@@ -61,7 +59,7 @@ index fe480dc2564..5ec59d9c21c 100644
          // Check if we are past the topmost interpreter frame
          if ((pInterpreterFrame != NULL) && (GetSP(pContext) > (TADDR)pFrame))
 diff --git a/src/coreclr/vm/threads.cpp b/src/coreclr/vm/threads.cpp
-index bf847c52e38..d81f83a8e70 100644
+index bf847c52e38..9fcd03a0d52 100644
 --- a/src/coreclr/vm/threads.cpp
 +++ b/src/coreclr/vm/threads.cpp
 @@ -2062,8 +2062,9 @@ HANDLE Thread::CreateUtilityThread(Thread::StackSizeBucket stackSizeBucket, LPTH
@@ -82,7 +80,7 @@ index bf847c52e38..d81f83a8e70 100644
 +
 +        if ((flags & CREATE_SUSPENDED) == 0)
 +        {
-+            ResumeThread(hThread);
++            ClrResumeThread(hThread);
 +        }
      }
  
@@ -306,6 +304,3 @@ index 00000000000..194ef479001
 +    <ProjectReference Include="$(TestLibraryProjectPath)" />
 +  </ItemGroup>
 +</Project>
--- 
-2.54.0 (Apple Git-157)
-
