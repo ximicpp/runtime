@@ -1,17 +1,18 @@
-From 772d725fe52997b0794841092fefb5ce12030651 Mon Sep 17 00:00:00 2001
+From e231e0fd31b23d6f4388ca18de9d296d4d264ce9 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] [clr-interp] Create the call stub before the arguments of an
  open virtual delegate move
 
-An open virtual delegate removes itself from the arguments of the call. If
-the target is compiled code, its call stub was created after that. A GC in
-this time doesn't know where the arguments are now.
+When interpreted code calls an open virtual delegate, the interpreter first
+removes the delegate from the arguments. If the target is compiled code, its
+call stub was created after that. A GC in this time doesn't know where the
+arguments are now.
 ---
- src/coreclr/vm/interpexec.cpp                 |  9 +++
- .../OpenVirtualDelegateGC.cs                  | 77 +++++++++++++++++++
+ src/coreclr/vm/interpexec.cpp                 |  9 ++
+ .../OpenVirtualDelegateGC.cs                  | 88 +++++++++++++++++++
  .../OpenVirtualDelegateGC.csproj              | 20 +++++
- .../OpenVirtualDelegateGCTarget.cs            | 28 +++++++
- .../OpenVirtualDelegateGCTarget.csproj        |  9 +++
- 5 files changed, 143 insertions(+)
+ .../OpenVirtualDelegateGCTarget.cs            | 28 ++++++
+ .../OpenVirtualDelegateGCTarget.csproj        |  9 ++
+ 5 files changed, 154 insertions(+)
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
  create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
@@ -39,16 +40,17 @@ index 9b622a675b6..3b15f692932 100644
                              goto CALL_INTERP_METHOD;
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
 new file mode 100644
-index 00000000000..e8a15377ec1
+index 00000000000..506679899b7
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,88 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
 +using System;
 +using System.Runtime.CompilerServices;
 +using System.Threading;
++using TestLibrary;
 +using Xunit;
 +
 +// Interpreted code calls compiled code through open virtual delegates, while another thread compacts the heap. Each call has a new
@@ -56,12 +58,13 @@ index 00000000000..e8a15377ec1
 +// many, because the stub takes longer then.
 +public class OpenVirtualDelegateGC
 +{
-+    private const int CallCount = 400;
++    private const int CallCount = 1000;
 +
 +    private static readonly object[] s_garbage = new object[20];
-+    private static volatile bool s_stop;
++    private static volatile int s_callsStarted;
++    private static volatile int s_callsFinished;
 +
-+    [Fact]
++    [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
 +    public static void TestEntryPoint()
 +    {
 +        Caller[] callers = new Caller[CallCount];
@@ -77,19 +80,26 @@ index 00000000000..e8a15377ec1
 +
 +        Thread thread = new(() =>
 +        {
-+            while (!s_stop)
-+                GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++            for (int i = 0; i < CallCount; i++)
++            {
++                SpinWait.SpinUntil(() => s_callsStarted > i);
++
++                // The number of GCs is limited, because the call makes little progress during them
++                for (int j = 0; j < 10 && s_callsFinished <= i; j++)
++                    GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++            }
 +        });
 +        thread.Start();
 +
 +        int failed = 0;
-+        foreach (Caller caller in callers)
++        for (int i = 0; i < CallCount; i++)
 +        {
-+            if (!caller.CallTarget())
++            if (!callers[i].CallTarget())
 +                failed++;
++
++            s_callsFinished++;
 +        }
 +
-+        s_stop = true;
 +        thread.Join();
 +        Assert.Equal(0, failed);
 +    }
@@ -113,6 +123,8 @@ index 00000000000..e8a15377ec1
 +
 +            byte[] bytes = new byte[1];
 +            Array.Clear(s_garbage);
++
++            s_callsStarted++;
 +
 +            // The array moves to the place of the integer before it when the delegate is removed from the arguments
 +            _write(_target, default, default, default, default, default, default, default, default, default, default, default, default, 0, bytes, 0);
@@ -148,7 +160,7 @@ index 00000000000..1d76fb03b90
 +</Project>
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
 new file mode 100644
-index 00000000000..33f80b8a5a5
+index 00000000000..e68ed2e93d3
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
 @@ -0,0 +1,28 @@
@@ -157,7 +169,7 @@ index 00000000000..33f80b8a5a5
 +
 +using System.Runtime.CompilerServices;
 +
-+// In an own assembly, because the interpreter is used for all methods of the assembly that has the method in DOTNET_Interpreter
++// In its own assembly, because the interpreter is used for all methods of the assembly that has the method in DOTNET_Interpreter
 +public delegate void WriteDelegate<T>(TargetBase<T> target, T value1, T value2, T value3, T value4, T value5, T value6, T value7, T value8, T value9, T value10, T value11, T value12, int unused, byte[] bytes, int index);
 +
 +public abstract class TargetBase<T>

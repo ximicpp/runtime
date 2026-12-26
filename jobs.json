@@ -1,6 +1,4 @@
 [
-  {"task": "overflow-no-managed-frame", "arch": "x64", "os": "windows-2022"},
-  {"task": "rundown-unload", "arch": "x64", "os": "windows-2022"},
-  {"task": "explicit-layout-size", "arch": "x64", "os": "windows-2022"},
-  {"task": "explicit-layout-size", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "open-virtual-gc", "arch": "x64", "os": "windows-2022"},
+  {"task": "open-virtual-gc", "arch": "x64", "os": "ubuntu-24.04"}
 ]
