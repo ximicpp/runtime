@@ -17,3 +17,7 @@ Criteria, fixed before the run (each mode against main):
 - If both are candidates, the one with the faster slowest frame wins; within 5% of each other, "budget" wins, because it is simpler.
 - If none is a candidate, the change is dropped in this form.
 A candidate is measured once more as a clean version before it goes into a PR.
+
+Addition, 2026-12-26, written before any result of this run was seen (the Linux result of cc-batch was known: main's slowest frame is only 3.4 ms there):
+- The frame part is valid on a system only if main's slowest frame is at least 1.5 times its fifth slowest frame (median). This is the rule that cc-batch already had. If it is not valid, the frame criterion is not used on that system: it says neither success nor failure.
+- In that case the run only decides about harm, and the frame gain of the modes without harm is measured on the Mac, with the same limits (15% in the median, 15 of 20 rounds).
