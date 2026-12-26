@@ -12,7 +12,9 @@ UNIX = MAC or sys.platform == "linux"
 system = "osx" if MAC else "linux" if UNIX else "windows"
 repo = pathlib.Path(os.environ.get("REPO", r"C:\r"))
 results = pathlib.Path(os.environ.get("RESULTS", r"C:\results"))
-layout = repo / f"artifacts/tests/coreclr/{system}.{arch}.Checked"
+# Only tasks with one build can have tests of a Release build
+flavor = settings.get("configuration", "Release") if "release" in settings and "tests" in settings else "Checked"
+layout = repo / f"artifacts/tests/coreclr/{system}.{arch}.{flavor}"
 product = repo / f"artifacts/bin/coreclr/{system}.{arch}.Checked"
 
 
@@ -76,7 +78,7 @@ def build_tests():
         environment = {"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None
         kind = "tree" if tests.get("tree") else "dir"
         if UNIX:
-            run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests.get("dirs", [])), *(f"-test:{f}" for f in tests.get("projects", [])), *settings.get("test_arguments", []), env=environment)
+            run("src/tests/build.sh", arch, flavor.lower(), *(f"-{kind}:{d}" for d in tests.get("dirs", [])), *(f"-test:{f}" for f in tests.get("projects", [])), *settings.get("test_arguments", []), env=environment)
             continue
         directories = [a for d in tests.get("dirs", []) for a in (kind, d.replace("/", "\\"))]
         directories += [a for f in tests.get("projects", []) for a in ("test", f.replace("/", "\\"))]
@@ -86,7 +88,7 @@ def build_tests():
             path = ";".join(x for x in os.environ["PATH"].split(";") if any(k in x.lower() for k in keep))
             environment = {**(environment or {}), "PATH": path}
         priority = ("priority", "1") if "-priority1" in settings.get("test_arguments", []) else ()
-        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, *priority, env=environment)
+        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, flavor.lower(), *directories, *priority, env=environment)
     disk("with the tests")
 
 

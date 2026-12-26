@@ -1,5 +1,5 @@
 [
-  {"task": "r46-main-all-directed", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-main-all-regression", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-main-all-methodical", "arch": "x64", "os": "windows-2022"}
+  {"task": "r46-main-all-directed-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-main-all-regression-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-main-all-methodical-release", "arch": "x64", "os": "windows-2022"}
 ]
