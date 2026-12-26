@@ -1,12 +1,5 @@
 [
-  {"task": "interp-final-core-checked", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-final-core-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-final-core-release", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-final-core-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-final-all-directed", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-final-all-directed", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-final-all-regression", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-final-all-regression", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-final-all-methodical", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-final-all-methodical", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "interp-final-crash-report-unload", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-main-crash-report-unload", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-final-crash-report-unload", "arch": "arm64", "os": "windows-11-arm"}
 ]

@@ -1,0 +1,32 @@
+diff --git a/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs b/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
+index 786d4cc..6e29ded 100644
+--- a/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
++++ b/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
+@@ -44,6 +44,7 @@ public class GenericVirtualMethodUnloading
+             {
+                 GC.Collect();
+                 GC.WaitForPendingFinalizers();
++                System.Threading.Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0"));
+             }
+ 
+             Assert.False(context.IsAlive, $"Context {iteration} did not unload.");
+diff --git a/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs b/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs
+index a623b40..32b4186 100644
+--- a/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs
++++ b/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs
+@@ -134,6 +134,7 @@ public class Test
+         {
+             GC.Collect();
+             GC.WaitForPendingFinalizers();
++            System.Threading.Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0"));
+         }
+ 
+         Type t = assembly.GetType("TestClass.Class");
+@@ -167,6 +168,7 @@ public class Test
+             {
+                 GC.Collect();
+                 GC.WaitForPendingFinalizers();
++                System.Threading.Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0"));
+             }
+ 
+             if (assemblyRef.IsAlive)

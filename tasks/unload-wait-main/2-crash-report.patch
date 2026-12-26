@@ -1,0 +1,175 @@
+diff --git a/src/tests/JIT/interpreter/CrashReport/InterpreterCrash.il b/src/tests/JIT/interpreter/CrashReport/InterpreterCrash.il
+new file mode 100644
+index 00000000000..ec2152d059a
+--- /dev/null
++++ b/src/tests/JIT/interpreter/CrashReport/InterpreterCrash.il
+@@ -0,0 +1,48 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Crashes on purpose, see InterpreterCrashReport.cs
++
++.assembly extern System.Runtime { .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A ) }
++.assembly InterpreterCrash {}
++.module InterpreterCrash.dll
++
++.class public abstract auto ansi sealed beforefieldinit InterpreterCrash extends [System.Runtime]System.Object
++{
++    .method public hidebysig static void Main() cil managed
++    {
++        .entrypoint
++        .maxstack 1
++        ldc.i4.1
++        call int32 InterpreterCrash::Optimized(int32)
++        pop
++        ret
++    }
++
++    .method private hidebysig static int32 Optimized(int32 x) cil managed noinlining
++    {
++        .maxstack 2
++        ldarg.0
++        ldc.i4.1
++        add
++        call int32 InterpreterCrash::NotOptimized(int32)
++        ldc.i4.1
++        add
++        ret
++    }
++
++    // The optimizer does not support explicit tail calls
++    .method private hidebysig static int32 NotOptimized(int32 x) cil managed noinlining
++    {
++        .maxstack 2
++        ldarg.0
++        ldc.i4.0
++        blt.s TailCall
++        ldstr "The test crashes on purpose"
++        call void [System.Runtime]System.Environment::FailFast(string)
++    TailCall:
++        ldarg.0
++        tail. call int32 InterpreterCrash::Optimized(int32)
++        ret
++    }
++}
+diff --git a/src/tests/JIT/interpreter/CrashReport/InterpreterCrash.ilproj b/src/tests/JIT/interpreter/CrashReport/InterpreterCrash.ilproj
+new file mode 100644
+index 00000000000..f6026f2a29e
+--- /dev/null
++++ b/src/tests/JIT/interpreter/CrashReport/InterpreterCrash.ilproj
+@@ -0,0 +1,13 @@
++<Project Sdk="Microsoft.NET.Sdk.IL">
++  <PropertyGroup>
++    <!-- Uses an explicit Main -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <CLRTestKind>BuildOnly</CLRTestKind>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="InterpreterCrash.il" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/CrashReport/InterpreterCrashReport.cs b/src/tests/JIT/interpreter/CrashReport/InterpreterCrashReport.cs
+new file mode 100644
+index 00000000000..e9f2bc010c6
+--- /dev/null
++++ b/src/tests/JIT/interpreter/CrashReport/InterpreterCrashReport.cs
+@@ -0,0 +1,68 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.IO;
++using System.Linq;
++using System.Text.Json;
++using Xunit;
++
++// A crash report names the bytecode of each interpreted method. Only methods that the optimizer has compiled count as
++// optimized, not those that were compiled again because the optimizer does not support them.
++public class InterpreterCrashReport
++{
++    [Fact]
++    public static void BytecodeOfMethods()
++    {
++        string coreRoot = Environment.GetEnvironmentVariable("CORE_ROOT")!;
++        if (Directory.GetFiles(coreRoot, "*clrinterpreter*").Length == 0)
++        {
++            Console.WriteLine("This runtime has no interpreter.");
++            return;
++        }
++
++        string directory = Directory.CreateTempSubdirectory("InterpreterCrashReport").FullName;
++        try
++        {
++            using Process process = new();
++            process.StartInfo.FileName = Path.Combine(coreRoot, "corerun");
++            process.StartInfo.Arguments = "InterpreterCrash.dll";
++            process.StartInfo.UseShellExecute = false;
++            IDictionary<string, string?> environment = process.StartInfo.Environment;
++            environment.Remove("DOTNET_DbgEnableMiniDump");
++            environment.Remove("DOTNET_EnableCrashReport");
++            environment["DOTNET_EnableCrashReportOnly"] = "1";
++            environment["DOTNET_CrashReportRootPath"] = directory;
++            environment["DOTNET_Interpreter"] = "InterpreterCrash:*";
++            environment["DOTNET_InterpTieredCompilation"] = "2";
++            environment["DOTNET_InterpTieringThreshold"] = "1";
++            process.Start();
++            if (!process.WaitForExit(TimeSpan.FromMinutes(5)))
++            {
++                process.Kill();
++                Assert.Fail("The process did not end.");
++            }
++
++            string report = File.ReadAllText(Directory.GetFiles(directory, "*.crashreport.json", SearchOption.AllDirectories).Single());
++            bool hasOptimizer = Directory.GetFiles(coreRoot, "*clrjit_universal_interp_*").Length != 0;
++            Assert.Equal(hasOptimizer ? "optimized" : "initial", BytecodeOf(report, "InterpreterCrash.Optimized"));
++            Assert.Equal("initial", BytecodeOf(report, "InterpreterCrash.NotOptimized"));
++        }
++        finally
++        {
++            Directory.Delete(directory, recursive: true);
++        }
++    }
++
++    private static string? BytecodeOf(string report, string method)
++    {
++        using JsonDocument document = JsonDocument.Parse(report);
++        return document.RootElement.GetProperty("payload").GetProperty("threads").EnumerateArray()
++            .SelectMany(thread => thread.GetProperty("stack_frames").EnumerateArray())
++            .Where(frame => frame.TryGetProperty("method_name", out JsonElement name) && name.GetString() == method)
++            .Select(frame => frame.TryGetProperty("bytecode", out JsonElement bytecode) ? bytecode.GetString() : null)
++            .Single();
++    }
++}
+diff --git a/src/tests/JIT/interpreter/CrashReport/InterpreterCrashReport.csproj b/src/tests/JIT/interpreter/CrashReport/InterpreterCrashReport.csproj
+new file mode 100644
+index 00000000000..b139f091771
+--- /dev/null
++++ b/src/tests/JIT/interpreter/CrashReport/InterpreterCrashReport.csproj
+@@ -0,0 +1,22 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestTargetUnsupported and Process.Start -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- The runtime writes no crash report on Windows, and the test needs a second process -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsWindows)' == 'true' or '$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <!-- Test expects corerun, and the interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <Nullable>enable</Nullable>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="InterpreterCrashReport.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="InterpreterCrash.ilproj">
++      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
++      <OutputItemType>Content</OutputItemType>
++      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
++    </ProjectReference>
++  </ItemGroup>
++</Project>

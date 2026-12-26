@@ -2,7 +2,7 @@
 and tests, every test runs as compiled code, as interpreted code, and as interpreted code with the bytecode of the JIT.
 Only the tests that fail with the bytecode of the JIT and not with the other one count as failures."""
 from collections import Counter
-import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import argparse, os, pathlib, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 p = argparse.ArgumentParser()
@@ -15,6 +15,8 @@ p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), 
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
 p.add_argument("--without-optimizer", action="store_true", help="only run the tests as interpreted code without the optimizer. Those that pass as compiled code have to pass")
 p.add_argument("--jit-too", default="", help="this test must also pass as compiled code")
+p.add_argument("--main", action="store_true", help="a build of main, it has no optimizer")
+p.add_argument("--wait-repeat", type=int, default=0, metavar="TIMES", help="run the unload tests more often, without and with a longer wait")
 p.add_argument("--all-modes", action="store_true", help="run every test in every mode, not only the tests of the interpreter")
 p.add_argument("--ahead-repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often, with methods that are compiled ahead")
 a = p.parse_args()
@@ -38,7 +40,7 @@ def finish():
     sys.exit(bool(failures))
 
 
-for name in ("coreclr", "clrjit", "clrinterpreter", OPTIMIZER):
+for name in ("coreclr", "clrjit", "clrinterpreter", *([] if a.main else [OPTIMIZER])):
     name = name if name == OPTIMIZER else library(name)
     count += 1
     found = (products / name).exists()
@@ -50,7 +52,8 @@ core_root, tests = pathlib.Path(a.core_root), pathlib.Path(a.tests)
 if failures or not core_root.exists():
     finish()
 
-shutil.copy2(products / OPTIMIZER, core_root / OPTIMIZER)
+if (products / OPTIMIZER).exists():
+    shutil.copy2(products / OPTIMIZER, core_root / OPTIMIZER)
 corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
@@ -73,16 +76,13 @@ if a.lookahead:
 if a.without_optimizer:
     CHECKED = ["old"]
 REFERENCE = "jit" if a.without_optimizer else "old"
-work = out / "work"
-work.mkdir()
 
 
 def run(name, dll, mode, extra={}):
     log = out / f"{name}.{mode}.log"
-    directory = tempfile.mkdtemp(dir=work)
     start = time.time()
     with open(log, "wb") as f:
-        process = subprocess.Popen([str(corerun), str(dll)], cwd=directory, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
+        process = subprocess.Popen([str(corerun), str(dll)], cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
         try:
             code = process.wait(a.timeout)
         except subprocess.TimeoutExpired:
@@ -110,6 +110,9 @@ for script in tests.rglob("*.cmd" if WINDOWS else "*.sh"):
     dll = script.with_suffix(".dll")
     if dll.exists() and core_root not in script.parents:
         programs[str(dll.relative_to(tests).with_suffix("")).replace("\\", ".").replace("/", ".")] = dll
+if WINDOWS:
+    # Its project does not support Windows, the runtime writes no crash report there
+    programs = {name: dll for name, dll in programs.items() if not name.endswith(".InterpreterCrashReport")}
 for dll in tests.rglob("Interpreter.dll"):
     if dll.parent.name == "InterpreterTester":
         programs["Interpreter"] = dll
@@ -138,7 +141,7 @@ for directory, name in (("JIT.Directed.", "aliasing_retbuf"), ("JIT.Regression_2
 
 # The tests of the interpreter also run as their projects say, the many others only run without the optimizer if they fail with it
 own_tests = lambda name: name == "Interpreter" or name.startswith("JIT.interpreter.") or name.endswith((".DynamicMethodReuse", ".InterpreterDispatchCache", ".CollectAfterCatch", ".CollectInFilter"))
-if any(map(own_tests, programs)):
+if any(map(own_tests, programs)) and not a.main:
     # Is the bytecode really made by the JIT? Both JITs write a line for every method, the bytecode compiler does not
     target = programs.get("Interpreter") or next(iter(programs.values()))
     methods = [len(re.findall(r"^ *\d+: JIT compiled ", run("trace", target, mode, {"DOTNET_JitDisasmSummary": "1"})[4], re.M)) for mode in ("old", "new")]
@@ -169,7 +172,7 @@ def one(item):
 
 table = len(lines)
 lines += ["| test | " + " | ".join(MODES) + " |", "|---" * (len(MODES) + 1) + "|"]
-both, notes = 0, []
+both, notes, excused = 0, [], []
 # These found wrong results before
 FIRST = ("InterpreterOptimizer_Synchronous", "InterpreterOptimizer_Background", "aliasing_retbuf", "GitHub_36614", "Runtime_34587")
 
@@ -184,12 +187,23 @@ with ThreadPoolExecutor(a.jobs) as pool:
         name, found = future.result()
         print("done", name, *(f"{mode} {found[mode][1]} {found[mode][3]}s" for mode in MODES if mode in found), flush=True)
         reference = found.get(REFERENCE, (True,))[0]
+        # The tests of the interpreter have to pass in every mode, except this one, which needs the variables of its project
+        if own_tests(name) and not a.main and name.split(".")[-1] != "InterpreterLookahead":
+            reference = True
+            for mode in ("old", "jit"):
+                if mode in found and mode not in CHECKED:
+                    count += 1
+                    if not found[mode][0]:
+                        print("FAIL", name, mode, *found[mode][1:4], flush=True)
+                        failures.append(f"{name}/{mode}")
         for mode in CHECKED:
             if mode in found:
                 count += 1
                 if not found[mode][0]:
                     print("FAIL" if reference else "    fails with both", name, mode, *found[mode][1:4], flush=True)
                     both += not reference
+                    if not reference:
+                        excused.append(f"{name}/{mode} {found[mode][1]}")
                     reason = KNOWN.get((name.split(".")[-1], mode.replace("lookahead", "background")))
                     # A crash or a timeout is never a known failure
                     code = found[mode][1]
@@ -237,7 +251,22 @@ for name, dll in programs.items():
         for log in out.glob(f"{name}.ahead*.log"):
             if len(wrong) == 0:
                 log.unlink()
-    if last == "InterpreterTester":
+    if last in ("GenericVirtualMethod", "ResolvedFromDifferentContext") and a.wait_repeat:
+        # The loops of these tests wait UNLOAD_WAIT milliseconds, see the patch
+        for mode in ("old", "jit") if a.main else ("old", "new", "new-background", "new-lookahead"):
+            for wait in ("0", "30"):
+                with ThreadPoolExecutor(os.cpu_count()) as pool:
+                    results = list(pool.map(lambda i: run(f"{name}.wait{wait}-{i}", dll, mode, {"UNLOAD_WAIT": wait})[:3], range(a.wait_repeat)))
+                wrong = Counter(x[1] for x in results if not x[0])
+                notes.append(f"- {last} {mode}, wait of {wait} ms: {sum(wrong.values())} of {len(results)} runs fail {dict(wrong) or ''}")
+                print(notes[-1], flush=True)
+                if wait == "30":
+                    count += 1
+                    if wrong:
+                        failures.append(f"{last}/{mode}/wait")
+                for log in out.glob(f"{name}.wait{wait}-*.log"):
+                    log.unlink()
+    if last == "InterpreterTester" and not a.main:
         # Its test is skipped if tiered compilation is on
         ok, *detail, seconds, text = run(name, dll, "jit", {"DOTNET_TieredCompilation": "0"})
         ran = "Interpreted App returned 100" in text
@@ -249,7 +278,7 @@ for name, dll in programs.items():
 for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too), ("--ahead-repeat", a.ahead_repeat[0])):
     if wanted and wanted not in {n.split(".")[-1] for n in programs}:
         failures.append(f"{wanted} was not built")
-lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test {'as compiled code' if a.without_optimizer else 'without the bytecode of the JIT'} too and are not counted as failures"]
+lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test {'as compiled code' if a.without_optimizer else 'without the bytecode of the JIT'} too and are not counted as failures", *(f"- not counted: {x}" for x in sorted(excused))]
 
 if any(map(own_tests, programs)) and not a.skip_il:
     # All IL tests below src/tests/JIT, because the optimizer has to accept IL that no C# compiler writes
