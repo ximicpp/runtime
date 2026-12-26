@@ -1,3 +1,4 @@
 [
-  {"task": "pr-gate-crossgen2", "arch": "x64", "os": "windows-2022"}
+  {"task": "filter-overflow", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "filter-overflow", "arch": "x64", "os": "ubuntu-24.04"}
 ]

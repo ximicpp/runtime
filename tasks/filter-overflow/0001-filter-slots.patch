@@ -1,0 +1,467 @@
+diff --git a/src/coreclr/vm/eetwain.cpp b/src/coreclr/vm/eetwain.cpp
+index efc20b3988c..9150d3fb9ba 100644
+--- a/src/coreclr/vm/eetwain.cpp
++++ b/src/coreclr/vm/eetwain.cpp
+@@ -2332,13 +2332,7 @@ bool InterpreterCodeManager::EnumGcRefs(PREGDISPLAY     pContext,
+             methodName, curOffs));
+     }
+ 
+-    if (pCodeInfo->GetJitManager()->IsFilterFunclet(pCodeInfo))
+-    {
+-        // Filters are the only funclet that run during the 1st pass, and must have
+-        // both the leaf and the parent frame reported.  In order to avoid double
+-        // reporting of the untracked variables, do not report them for the filter.
+-        flags |= NoReportUntracked;
+-    }
++    // The untracked slots of a filter are reported too: it runs in its own data stack frame, not in the frame of its parent.
+ 
+     bool reportScratchSlots;
+ 
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+index 7db0b753f2e..a4f243ac81e 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+@@ -355,7 +355,9 @@ IReadOnlyList<StackReferenceData> IStackWalk.WalkStackReferences(ThreadData thre
+                             IsExecutionAborted = gcFrame.IsInterrupted,
+                             IsParentOfFuncletStackFrame = gcFrame.ShouldParentToFuncletSkipReportingGCReferences,
+                             IsFunclet = isFunclet,
+-                            SuppressUntrackedSlots = isFunclet && _eman.IsFilterFunclet(cbh.Value),
++                            // Interpreted filters run in their own data stack frame, so the parent doesn't report their untracked slots.
++                            SuppressUntrackedSlots = isFunclet && _eman.IsFilterFunclet(cbh.Value)
++                                && !IsInterpreterCode(gcFrame.Frame.Context.InstructionPointer),
+                         };
+ 
+                         uint? relOffsetOverride = null;
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_137662.cs b/src/tests/JIT/Regression_ro_2/Runtime_137662.cs
+new file mode 100644
+index 00000000000..668b7bfce3b
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_137662.cs
+@@ -0,0 +1,57 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// The interpreter didn't report some temporaries of a filter to the GC.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class Runtime_137662
++{
++    private static WeakReference s_object;
++    private static bool s_isAlive;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CreateObject()
++    {
++        object obj = new object();
++        s_object = new WeakReference(obj);
++        return obj;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Collect()
++    {
++        GC.Collect();
++        return 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static bool CheckObject(object obj, int x)
++    {
++        s_isAlive = s_object.IsAlive;
++        GC.KeepAlive(obj);
++        return true;
++    }
++
++    // The result of the conditional expression is live in several basic blocks of the filter.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CollectInFilter(bool flag)
++    {
++        try
++        {
++            throw new Exception();
++        }
++        catch (Exception) when (CheckObject(flag ? CreateObject() : null, Collect()))
++        {
++        }
++    }
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        CollectInFilter(true);
++        Assert.True(s_isAlive);
++    }
++}
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterGC.cs b/src/tests/JIT/interpreter/FilterGC/FilterGC.cs
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterGC.cs
+@@ -0,0 +1,106 @@
++// Only for the check of the fix, not for the pull request.
++// Filters that keep objects in temporaries of several basic blocks while a compacting GC runs. Exit code 100 = everything right.
++// FilterGC [rounds] [all]: "all" also runs the shapes that need dotnet/runtime#139877.
++using System;
++using System.Runtime.CompilerServices;
++using System.Threading;
++using System.Threading.Tasks;
++
++public class Node { public int Id; public int[] Data; }
++public struct Pair { public long X; public Node N; public byte B; public Node M; }
++
++public static class FilterGC
++{
++    static volatile bool s_yes = true;
++    static int s_wrong, s_handled, s_dummy;
++
++    [MethodImpl(MethodImplOptions.NoInlining)] static Node Make(int id) { var n = new Node { Id = id, Data = new int[8] }; Array.Fill(n.Data, id); return n; }
++    [MethodImpl(MethodImplOptions.NoInlining)] static Pair MakePair(int id) => new Pair { X = id, N = Make(id), B = 1, M = Make(id + 1) };
++    [MethodImpl(MethodImplOptions.NoInlining)] static int[] MakeArray(int id) { Overwrite(20); var a = new int[8]; Array.Fill(a, id); return a; }
++    [MethodImpl(MethodImplOptions.NoInlining)] static void Overwrite(int n) { for (int i = 0; i < n; i++) Make(-7); }
++    [MethodImpl(MethodImplOptions.NoInlining)] public static int Collect() { Overwrite(20); GC.Collect(2, GCCollectionMode.Forced, true, true); Overwrite(200); return 1; }
++    [MethodImpl(MethodImplOptions.NoInlining)] static int CollectAndThrow() { Collect(); throw new FormatException(); }
++    [MethodImpl(MethodImplOptions.NoInlining)] static void Throw() => throw new InvalidOperationException();
++    public static void Wrong(string what) { if (Interlocked.Increment(ref s_wrong) <= 20) Console.WriteLine("WRONG " + what); }
++    static bool Right(Node n, int id) { if (n.Id != id) return false; foreach (int x in n.Data) if (x != id) return false; return n.Data.Length == 8; }
++    [MethodImpl(MethodImplOptions.NoInlining)] static bool Check(string what, Node n, int x, int id) { if (!Right(n, id)) Wrong(what); return true; }
++    [MethodImpl(MethodImplOptions.NoInlining)] static bool Check2(string what, Node n, Node m, int x, int id) { if (!Right(n, id) || !Right(m, id + 1)) Wrong(what); return true; }
++    [MethodImpl(MethodImplOptions.NoInlining)] static bool CheckPair(string what, Pair p, int x, int id) { if (p.X != id || p.B != 1 || !Right(p.N, id) || !Right(p.M, id + 1)) Wrong(what); return true; }
++    [MethodImpl(MethodImplOptions.NoInlining)] static bool CheckRef(string what, ref int r, int x, int id) { if (r != id) Wrong(what); return true; }
++    public static void Handled() => Interlocked.Increment(ref s_handled);
++
++    static void Object(int id) { try { Throw(); } catch (Exception) when (Check("object", s_yes ? Make(id) : null, Collect(), id)) { Handled(); } }
++    static void TwoObjects(int id) { try { Throw(); } catch (Exception) when (Check2("two objects", s_yes ? Make(id) : null, s_yes ? Make(id + 1) : null, Collect(), id)) { Handled(); } }
++    static void Struct(int id) { try { Throw(); } catch (Exception) when (CheckPair("struct", s_yes ? MakePair(id) : default, Collect(), id)) { Handled(); } }
++    static void ByRef(int id) { try { Throw(); } catch (Exception) when (CheckRef("byref", ref (s_yes ? ref MakeArray(id)[3] : ref s_dummy), Collect(), id)) { Handled(); } }
++    static void SecondFilter(int id)
++    {
++        try { Throw(); }
++        catch (Exception) when (Check("first filter", s_yes ? Make(id) : null, Collect(), id) && !s_yes) { Wrong("handler of the first filter"); }
++        catch (Exception) when (Check("second filter", s_yes ? Make(id + 5) : null, Collect(), id + 5)) { Handled(); }
++    }
++    static void FilterThrows(int id)
++    {
++        try { Throw(); }
++        catch (Exception) when (Check("filter throws", s_yes ? Make(id) : null, CollectAndThrow(), id)) { Wrong("handler of a filter that throws"); }
++        catch (Exception) when (Check("after a filter that throws", s_yes ? Make(id) : null, Collect(), id)) { Handled(); }
++    }
++    static int InnerFilter(int id) { Object(id); FilterThrows(id); return Collect(); }
++    static void Nested(int id) { try { Throw(); } catch (Exception) when (Check("nested", s_yes ? Make(id) : null, InnerFilter(id + 9), id)) { Handled(); } }
++    static void TwoFrames(int id) { try { TwoFramesInner(id); } catch (Exception) when (Check("outer frame", s_yes ? Make(id) : null, Collect(), id)) { Handled(); } }
++    static void TwoFramesInner(int id) { try { Throw(); } catch (Exception) when (Check("inner frame", s_yes ? Make(id) : null, Collect(), id) && !s_yes) { Wrong("handler of the inner frame"); } }
++    static void ParentLocals(int id)
++    {
++        Node a = Make(id), b = null; Pair p = MakePair(id + 2);
++        try { Throw(); }
++        catch (Exception) when (Check("parent local in the filter", s_yes ? a : null, Collect(), id) && (b = s_yes ? Make(id + 1) : null) != null && Collect() == 1 && Check("local set in the filter", b, Collect(), id + 1)) { Handled(); }
++        if (!Right(a, id) || !Right(b, id + 1) || !Right(p.N, id + 2) || !Right(p.M, id + 3)) Wrong("parent local after the filter");
++    }
++    static async Task Async(int id)
++    {
++        Node a = Make(id); await Task.Yield();
++        try { await Task.Yield(); Throw(); } catch (Exception) when (Check2("async", s_yes ? a : null, s_yes ? Make(id + 1) : null, Collect(), id)) { Handled(); }
++        await Task.Yield(); if (!Right(a, id)) Wrong("async local");
++    }
++    [MethodImpl(MethodImplOptions.NoInlining)] static bool IsType<T>(Type t, object array, string what) { if (t != typeof(T) || array.GetType() != typeof(T[])) Wrong(what); return true; }
++    static void GenericMethod<T>(int id) { try { Throw(); } catch (Exception) when (Collect() == 1 && IsType<T>(typeof(T), new T[1], "generic method") && Check("generic method", s_yes ? Make(id) : null, Collect(), id)) { Handled(); } }
++    class Generic<T>
++    {
++        int _id;
++        [MethodImpl(MethodImplOptions.NoInlining)] public static Generic<T> New(int id) { Overwrite(20); return new Generic<T> { _id = id }; }
++        // The filter has its own copy of "this" as generic context.
++        public void Test(int id)
++        {
++            try { Throw(); }
++            catch (Exception) when (Collect() == 1 && IsType<T>(typeof(T), new T[1], "generic class") && Collect() == 1 && IsType<T>(typeof(T), new T[1], "generic class, second GC") && _id == id && Check("generic class", s_yes ? Make(id) : null, Collect(), id)) { Handled(); }
++        }
++        public static void TestStatic(int id) { try { Throw(); } catch (Exception) when (Collect() == 1 && IsType<T>(typeof(T), new T[1], "static of a generic class") && Check("static of a generic class", s_yes ? Make(id) : null, Collect(), id)) { Handled(); } }
++    }
++    static void InCatch(int id) { try { Throw(); } catch (Exception) { try { Throw(); } catch (Exception) when (Check("filter in a catch", s_yes ? Make(id) : null, Collect(), id)) { Handled(); } } }
++    static void InFinally(int id) { try { } finally { try { Throw(); } catch (Exception) when (Check("filter in a finally", s_yes ? Make(id) : null, Collect(), id)) { Handled(); } } }
++
++    static int Run(int rounds, bool all)
++    {
++        int n = 0;
++        for (int i = 0; i < rounds; i++)
++        {
++            int id = 1000 + i * 20;
++            Object(id); TwoObjects(id); Struct(id); ByRef(id); SecondFilter(id); FilterThrows(id); TwoFrames(id); ParentLocals(id); GenericMethod<string>(id); GenericMethod<int>(id);
++            Generic<string>.New(id).Test(id); Generic<Node>.New(id).Test(id); Generic<int>.New(id).Test(id); Generic<string>.TestStatic(id); Async(id).GetAwaiter().GetResult(); n += 15;
++            Nested(id); n += 3;
++            if (all) { InCatch(id); InFinally(id); n += 2; }
++        }
++        return n;
++    }
++
++    public static int Main(string[] args)
++    {
++        int rounds = args.Length > 0 ? int.Parse(args[0]) : 3; bool all = args.Length > 1; int expected = Run(rounds, all);
++        var threads = new Thread[4];
++        for (int i = 0; i < threads.Length; i++) { threads[i] = new Thread(() => Interlocked.Add(ref expected, Run(rounds, all))); threads[i].Start(); }
++        foreach (Thread t in threads) t.Join();
++        if (s_handled != expected) Wrong($"{s_handled} filters handled, {expected} expected");
++        Console.WriteLine($"{s_handled} filters, {s_wrong} wrong");
++        return s_wrong == 0 ? 100 : 101;
++    }
++}
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterGC.csproj b/src/tests/JIT/interpreter/FilterGC/FilterGC.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterGC.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterGCRuntimeAsync.csproj b/src/tests/JIT/interpreter/FilterGC/FilterGCRuntimeAsync.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterGCRuntimeAsync.csproj
+@@ -0,0 +1,12 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++    <Features>$(Features);runtime-async=on</Features>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="FilterGC.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterAttacks.cs b/src/tests/JIT/interpreter/FilterGC/FilterAttacks.cs
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterAttacks.cs
+@@ -0,0 +1,101 @@
++// Only for the check of the fix, not for the pull request.
++// Attacks on interpreted filters that hold references while a GC moves everything. FilterAttacks <test|all> [rounds]. 100 = right.
++using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.CompilerServices; using System.Runtime.InteropServices; using System.Runtime.Loader; using System.Threading; using System.Threading.Tasks;
++public class Node { public int Id; public int[] Data; }
++[InlineArray(600)] public struct Refs600 { Node _e; }
++public struct Big { public long A; public Refs600 R; public Node Last; }
++public ref struct RefS { public ref int R; public ref Node N; public Span<int> S; public object O; }
++public static class FilterAttacks
++{
++    const MethodImplOptions NI = MethodImplOptions.NoInlining; static volatile bool yes = true; static int wrong, handled; static Node dummyN; static int dummy;
++    [DllImport("libc", EntryPoint = "usleep")] static extern int USleep(uint us); [DllImport("kernel32", EntryPoint = "Sleep")] static extern void WSleep(uint ms);
++    [MethodImpl(NI)] static void NativeWait() { if (OperatingSystem.IsWindows()) WSleep(2); else USleep(2000); }
++    [MethodImpl(NI)] static Node Mk(int id) { var n = new Node { Id = id, Data = new int[8] }; Array.Fill(n.Data, id); return n; }
++    [MethodImpl(NI)] static void Over(int n) { for (int i = 0; i < n; i++) Mk(-7); }
++    [MethodImpl(NI)] static int Gc() { Over(20); GC.Collect(2, GCCollectionMode.Forced, true, true); Over(200); return 1; }
++    [MethodImpl(NI)] static void Thr(int id) => throw new InvalidOperationException("m" + id);
++    static void Wrong(string w) { if (Interlocked.Increment(ref wrong) <= 20) Console.WriteLine("WRONG " + w); }
++    static bool Ok(Node n, int id) { if (n == null || n.Id != id || n.Data.Length != 8) return false; foreach (int x in n.Data) if (x != id) return false; return true; }
++    [MethodImpl(NI)] static bool Chk(string w, Node n, int x, int id) { if (!Ok(n, id)) Wrong(w); return true; }
++    static void H() => Interlocked.Increment(ref handled);
++
++    // 1. The filter has its own copy of "this" as generic context, and the method replaces its "this" (then a second copy exists).
++    class Gen<T>
++    {
++        public int Id; [MethodImpl(NI)] public static Gen<T> New(int id) { Over(20); return new Gen<T> { Id = id }; }
++        [MethodImpl(NI)] static bool Same(Gen<T> t, int x, int id) { if (t.Id != id) Wrong("this"); return true; }
++        [MethodImpl(NI)] static void Swap(ref Gen<T> t, int id) => t = New(id);
++        [MethodImpl(NI)] public void Test(int id)
++        {
++            ref Gen<T> self = ref Unsafe.AsRef(in Self()); int k = id;
++            try { Thr(id); } catch (Exception) when (Gc() == 1 && Same(yes ? this : null, Gc(), id) && new T[2].GetType() == typeof(T[]) && Gc() == 1 && new List<T>().GetType() == typeof(List<T>) && Same(yes ? New(k + 1) : null, Gc(), id + 1)) { H(); }
++            if (Id != id) Wrong("this after"); [MethodImpl(NI)] static ref readonly Gen<T> Self() => ref s; }
++        static Gen<T> s;
++        [MethodImpl(MethodImplOptions.Synchronized | MethodImplOptions.NoInlining)] public void Sync(int id) { try { Thr(id); } catch (Exception) when (Same(yes ? this : null, Gc(), id) && typeof(T[]) == new T[1].GetType() && Chk("sync", yes ? Mk(id) : null, Gc(), id)) { H(); } }
++    }
++    static void Generic(int id) { Gen<string>.New(id).Test(id); Gen<int>.New(id).Test(id); Gen<Node>.New(id).Sync(id); Gen<long>.New(id).Sync(id); }
++
++    // 2. The filter calls methods whose catch and finally handlers run the GC: the stack walk skips frames and must come back to the filter.
++    [MethodImpl(NI)] static int CatchGc(int d) { try { if (d > 0) CatchGc(d - 1); Thr(d); } catch (InvalidOperationException) { Gc(); if (d > 1) CatchGc(d - 2); Gc(); } finally { Gc(); } return Gc(); }
++    [MethodImpl(NI)] static int Escape(int id) { try { Thr(id); } finally { Gc(); } return 0; }
++    [MethodImpl(NI)] static int Rethrow(int id) { try { try { Thr(id); } catch (InvalidOperationException e) when (Chk("rethrow", yes ? Mk(id) : null, Gc(), id) && e.Message == "m" + id) { Gc(); throw; } } catch (Exception) { return Gc(); } return 0; }
++    static void Handlers(int id)
++    {
++        try { Thr(id); } catch (Exception e) when (Chk("catch below", yes ? Mk(id) : null, CatchGc(3), id) && Chk("rethrow below", yes ? Mk(id + 1) : null, Rethrow(id + 2), id + 1) && e.Message == "m" + id) { H(); }
++        try { Thr(id); } catch (Exception) when (Chk("escape", yes ? Mk(id) : null, Escape(id), id)) { Wrong("filter that threw was taken"); } catch (Exception e) when (Chk("after escape", yes ? Mk(id + 3) : null, CatchGc(1), id + 3) && e.Message == "m" + id) { H(); }
++    }
++
++    // 3. Recursion through filters: every level has a live filter frame.
++    [MethodImpl(NI)] static int Rec(int d, int id) { if (d == 0) return Gc(); int r = 0; try { Thr(id); } catch (Exception e) when (Chk("recursion", yes ? Mk(id + d) : null, r = Rec(d - 1, id), id + d) && e.Message == "m" + id) { return r + 1; } return 0; }
++    static void Recursion(int id) { if (Rec(40, id) != 41) Wrong("depth"); H(); }
++
++    // 4. Large struct with references in a temporary, ref struct with references into the parent's locals and into the heap.
++    [MethodImpl(NI)] static Big MkBig(int id) { Big b = default; b.A = id; for (int i = 0; i < 600; i += 37) b.R[i] = Mk(id + i); b.Last = Mk(id - 1); return b; }
++    [MethodImpl(NI)] static bool ChkBig(Big b, int x, int id) { for (int i = 0; i < 600; i++) if (i % 37 == 0 ? !Ok(b.R[i], id + i) : b.R[i] != null) { Wrong("big " + i); break; } if (b.A != id || !Ok(b.Last, id - 1)) Wrong("big ends"); return true; }
++    [MethodImpl(NI)] static RefS MkRefS(int[] a, ref Node n, int id) => new RefS { R = ref a[3], N = ref n, S = a.AsSpan(1, 4), O = "o" + id };
++    [MethodImpl(NI)] static bool ChkRefS(RefS r, int x, int id) { if (r.R != id || !Ok(r.N, id + 1) || r.S.Length != 4 || r.S[2] != id || !r.O.Equals("o" + id)) Wrong("ref struct"); r.N = Mk(id + 2); return true; }
++    static void Structs(int id)
++    {
++        try { Thr(id); } catch (Exception) when (ChkBig(yes ? MkBig(id) : default, Gc(), id)) { H(); }
++        Node local = Mk(id + 1);
++        try { Thr(id); } catch (Exception) when (ChkRefS(yes ? MkRefS(Mk(id).Data, ref local, id) : MkRefS(null, ref dummyN, 0), Gc(), id) && Ok(local, id + 2)) { H(); }
++        if (!Ok(local, id + 2)) Wrong("local set through a ref struct");
++    }
++
++    // 5. The GC comes from another thread while the filter waits in native code, in a lock, or spins.
++    static object gate = new object();
++    [MethodImpl(NI)] static int Wait(int k) { switch (k % 4) { case 0: NativeWait(); break; case 1: Thread.Sleep(1); break; case 2: lock (gate) Over(3); break; default: for (int i = 0; i < 20000; i++) if (i % 100 == 0) Mk(i); break; } return 1; }
++    static void Threads(int id)
++    {
++        int stop = 0; var g = new Thread(() => { while (Volatile.Read(ref stop) == 0) { GC.Collect(2, GCCollectionMode.Forced, true, true); lock (gate) Over(50); } }); g.Start();
++        var t = new Thread[6]; for (int i = 0; i < 6; i++) { int q = i; t[i] = new Thread(() => { for (int k = 0; k < 40; k++) { int m = id + q * 100 + k; try { Thr(m); } catch (Exception e) when (Chk("other thread's GC", yes ? Mk(m) : null, Wait(q + k), m) && e.Message == "m" + m) { H(); } } }); t[i].Start(); }
++        foreach (var x in t) x.Join(); Volatile.Write(ref stop, 1); g.Join(); handled -= 239;
++    }
++
++    // 6. Collectible assembly whose only reference is the filter that is running.
++    public class Plug { [MethodImpl(NI)] public static int Run<T>(int id) { try { Thr(id); } catch (Exception) when (Gc() == 1 && new List<T>().GetType() == typeof(List<T>) && Chk("collectible", yes ? Mk(id) : null, Gc(), id)) { return Gc() + wrong * 100; } return 0; } }
++    [MethodImpl(NI)] static WeakReference Load(int id) { var c = new AssemblyLoadContext("c", true); var a = c.LoadFromAssemblyPath(typeof(FilterAttacks).Assembly.Location); var m = (Func<int, int>)a.GetType("FilterAttacks+Plug").GetMethod("Run").MakeGenericMethod(a.GetType("Node")).CreateDelegate(typeof(Func<int, int>)); c.Unload(); c = null; a = null; Call(ref m, id); return new WeakReference(m); }
++    [MethodImpl(NI)] static void Call(ref Func<int, int> m, int id) { var x = m; m = null; if (x(id) != 1) Wrong("collectible result"); }
++    static void Collectible(int id) { Load(id); H(); for (int i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); } }
++
++    // 7. The filter runs out of memory; the exception of the filter is dropped and the next filter must be right.
++    [MethodImpl(NI)] static int Oom() { var l = new List<byte[]>(); while (true) l.Add(new byte[1 << 20]); }
++    static void Memory(int id) { try { Thr(id); } catch (Exception) when (Chk("oom", yes ? Mk(id) : null, Oom(), id)) { Wrong("oom filter was taken"); } catch (Exception e) when (Chk("after oom", yes ? Mk(id) : null, Gc(), id) && e.Message == "m" + id) { H(); } }
++
++    // 8. Async: filter after a resume, in a generic async method.
++    static async Task<T> As<T>(T v, int id) { Node a = Mk(id); await Task.Yield(); try { await Task.Yield(); Thr(id); } catch (Exception e) when (Chk("async local", yes ? a : null, Gc(), id) && Chk("async temp", yes ? Mk(id + 1) : null, CatchGc(1), id + 1) && new T[1].GetType() == typeof(T[]) && e.Message == "m" + id) { await Task.Yield(); Gc(); if (!Ok(a, id)) Wrong("async after"); H(); } return v; }
++    static void Async(int id) { if (As("s" + id, id).GetAwaiter().GetResult() != "s" + id) Wrong("async result"); if (As(id, id).GetAwaiter().GetResult() != id) Wrong("async result"); }
++
++    // 9. Stack overflow inside a filter while other threads collect. Must end with the message, not hang. Not part of "all".
++    [MethodImpl(NI)] static int Deep(int k, Node n) { int r = 0; try { if (k % 3 == 0) Thr(k); r = Deep(k + 1, Mk(k)); } catch (Exception) when (Chk("deep", yes ? Mk(k) : null, Deep(k + 1, n), k)) { r++; } return r + n.Id; }
++    static void Overflow() { for (int i = 0; i < 3; i++) new Thread(() => { while (true) { GC.Collect(); Over(100); } }) { IsBackground = true }.Start(); Deep(1, Mk(1)); }
++
++    static int Main(string[] a)
++    {
++        var T = new (string n, Action<int> f, int h)[] { ("generic", Generic, 4), ("handlers", Handlers, 2), ("recursion", Recursion, 1), ("structs", Structs, 2), ("threads", Threads, 1), ("collectible", Collectible, 1), ("async", Async, 2), ("oom", Memory, 1) };
++        if (a[0] == "overflow") { Overflow(); return 1; }
++        int rounds = a.Length > 1 ? int.Parse(a[1]) : 3, want = 0;
++        foreach (var t in T) if (a[0] == "all" || a[0] == t.n) for (int r = 0; r < rounds; r++) { t.f(1000 + r * 50); want += t.h; if (handled != want) { Wrong($"{t.n}: {handled} handled, {want} expected"); handled = want; } }
++        Console.WriteLine($"{a[0]}: {handled} filters, {wrong} wrong"); return want == 0 ? 2 : wrong == 0 ? 100 : 101;
++    }
++}
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterAttacks.csproj b/src/tests/JIT/interpreter/FilterGC/FilterAttacks.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterAttacks.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="FilterAttacks.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterThis.cs b/src/tests/JIT/interpreter/FilterGC/FilterThis.cs
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterThis.cs
+@@ -0,0 +1,37 @@
++// Only for the check of the fix, not for the pull request.
++// "this" is replaced in a method of a shared generic class (IL starg.0), before and inside a filter. The filter then has a copy of the
++// original "this" as generic context, and the method works on a second one. Star [rounds]. 100 = right.
++using System; using System.Reflection; using System.Reflection.Emit; using System.Runtime.CompilerServices;
++public class Base { public int Id; public int[] Data; }
++public static class Star
++{
++    const MethodImplOptions NI = MethodImplOptions.NoInlining; static int wrong, taken, want;
++    [MethodImpl(NI)] static void Over(int n) { for (int i = 0; i < n; i++) new Base { Id = -7, Data = new int[8] }; }
++    [MethodImpl(NI)] public static void Gc() { Over(20); GC.Collect(2, GCCollectionMode.Forced, true, true); Over(300); }
++    [MethodImpl(NI)] public static void Thr() => throw new InvalidOperationException();
++    // o: the "this" that the code sees, id: what it has to be, t: typeof(T) looked up through the generic context after a GC
++    [MethodImpl(NI)] public static int Chk(object o, int id, Type t) { if (!(o is Base b) || b.Id != id || b.Data[3] != id || o.GetType().GetGenericArguments()[0] != t) { if (wrong++ < 20) Console.WriteLine($"WRONG {id} {t}"); } return 1; }
++    [MethodImpl(NI)] public static void Taken() => taken++;
++    [MethodImpl(NI)] static Base New(Type t, int id) { Over(20); var b = (Base)Activator.CreateInstance(t); b.Id = id; b.Data = new int[8]; Array.Fill(b.Data, id); return b; }
++    [MethodImpl(NI)] static void Call(Type t, string m, int id) { t.GetMethod(m).Invoke(New(t, id), new object[] { New(t, id + 1), id }); want++; }
++    static int Main(string[] a)
++    {
++        var tb = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Dyn"), AssemblyBuilderAccess.Run).DefineDynamicModule("Dyn").DefineType("G", TypeAttributes.Public, typeof(Base)); var T = tb.DefineGenericParameters("T")[0]; tb.DefineDefaultConstructor(MethodAttributes.Public);
++        MethodInfo gc = typeof(Star).GetMethod("Gc"), thr = typeof(Star).GetMethod("Thr"), chk = typeof(Star).GetMethod("Chk"), tk = typeof(Star).GetMethod("Taken"), th = typeof(Type).GetMethod("GetTypeFromHandle");
++        foreach (string name in new[] { "Never", "Before", "Inside", "Both" })
++        {
++            var il = tb.DefineMethod(name, MethodAttributes.Public, typeof(void), new[] { typeof(Base), typeof(int) }).GetILGenerator(); bool before = name is "Before" or "Both", inside = name is "Inside" or "Both"; int add = before ? 1 : 0;
++            void Check(int plus) { il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Call, gc); il.Emit(OpCodes.Ldarg_2); il.Emit(OpCodes.Ldc_I4, plus); il.Emit(OpCodes.Add); il.Emit(OpCodes.Ldtoken, T); il.Emit(OpCodes.Call, th); il.Emit(OpCodes.Call, chk); }
++            if (before) { il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Starg_S, (byte)0); }
++            il.BeginExceptionBlock(); il.Emit(OpCodes.Call, thr); il.BeginExceptFilterBlock(); il.Emit(OpCodes.Pop);
++            Check(add); il.Emit(OpCodes.Pop);
++            if (inside) { il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Starg_S, (byte)0); add = 1; Check(add); il.Emit(OpCodes.Pop); }
++            // a choice between two values: the reference lives in several basic blocks
++            Label x = il.DefineLabel(), y = il.DefineLabel(); il.Emit(OpCodes.Ldarg_2); il.Emit(OpCodes.Brfalse, x); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Br, y); il.MarkLabel(x); il.Emit(OpCodes.Ldnull); il.MarkLabel(y); il.Emit(OpCodes.Call, gc); il.Emit(OpCodes.Ldarg_2); il.Emit(OpCodes.Ldc_I4, add); il.Emit(OpCodes.Add); il.Emit(OpCodes.Ldtoken, T); il.Emit(OpCodes.Call, th); il.Emit(OpCodes.Call, chk);
++            il.BeginCatchBlock(null); il.Emit(OpCodes.Pop); il.Emit(OpCodes.Call, tk); Check(add); il.Emit(OpCodes.Pop); il.EndExceptionBlock(); Check(add); il.Emit(OpCodes.Pop); il.Emit(OpCodes.Ret);
++        }
++        var g = tb.CreateType(); int rounds = a.Length > 0 ? int.Parse(a[0]) : 3;
++        for (int r = 0; r < rounds; r++) foreach (var t in new[] { typeof(string), typeof(Base), typeof(int) }) foreach (string m in new[] { "Never", "Before", "Inside", "Both" }) Call(g.MakeGenericType(t), m, 1000 + r * 10);
++        Console.WriteLine($"star: {taken} of {want} handlers, {wrong} wrong"); return wrong == 0 && taken == want ? 100 : 101;
++    }
++}
+diff --git a/src/tests/JIT/interpreter/FilterGC/FilterThis.csproj b/src/tests/JIT/interpreter/FilterGC/FilterThis.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/FilterGC/FilterThis.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="FilterThis.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
+--- a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
++++ b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
+@@ -128,6 +128,34 @@
+         GC.KeepAlive(outerRef);
+     }
+ 
++    static volatile bool s_flag = true;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static object CreateObject() => new object();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static int AllocateLargeObject() => new byte[100_000].Length;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static bool KeepObject(object? obj, int length)
++    {
++        GC.KeepAlive(obj);
++        return length > 0;
++    }
++
++    // The object is only in a temporary of the filter while the filter allocates.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void FilterTemporaryScenario()
++    {
++        try
++        {
++            throw new ArgumentException("filter-temporary-test");
++        }
++        catch (ArgumentException) when (KeepObject(s_flag ? CreateObject() : null, AllocateLargeObject()))
++        {
++        }
++    }
++
+     static int Main()
+     {
+         for (int i = 0; i < 2; i++)
+@@ -137,6 +165,7 @@
+             NestedExceptionScenario();
+             FilterExceptionScenario();
+             RethrowScenario();
++            FilterTemporaryScenario();
+         }
+         return 100;
+     }
