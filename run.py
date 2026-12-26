@@ -57,6 +57,8 @@ def check(phase):
                "--core-root", str(layout / "Tests/Core_Root"), "--tests", str(layout), *settings.get("verify", [])]
     # The scripts of the crossgen tests start R2RDump with this .NET, the one of the machine is too old
     dotnet = str(repo / ".dotnet" / ("dotnet" if UNIX else "dotnet.exe"))
+    if arch == "x86":  # R2RDump is built for x86, the .NET above can't load it
+        dotnet = str(layout / "Tests/Core_Root/corerun.exe")
     process = subprocess.Popen(command, cwd=repo, env={**os.environ, "__TestDotNetCmd": dotnet}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     lines = []
     for line in process.stdout:

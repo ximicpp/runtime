@@ -6,6 +6,8 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--versions", nargs="*")
+p.add_argument("--only", help="run only the scenarios whose name contains this text")
+p.add_argument("--pairs", type=int, default=14)
 p.add_argument("--seconds", type=int, help="shorter service runs, for a trial of this script")
 p.add_argument("--scale", type=float, default=1, help="less than 1: fewer runs")
 a = p.parse_args()
@@ -183,8 +185,8 @@ def numbers(x, reference):
 
 for v in everything:
     service(v, next(iter(SCENARIOS)))  # reads the files from the disk
-for scenario in SCENARIOS:
-    values = paired(everything, 14, lambda n: service(n, scenario))
+for scenario in [s for s in SCENARIOS if not a.only or a.only in s]:
+    values = paired(everything, a.pairs, lambda n: service(n, scenario))
     rounds = [i for i in range(len(values["main"])) if all(values[n][i] for n in everything)]
     if not rounds:
         continue
