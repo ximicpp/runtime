@@ -67,6 +67,24 @@ if AFTER:
         for y in (CALLEE, CALLER, {"InterpMode": "1"}, {"InterpMode": "3"}):
             run("async-retbuf", {**y, **x}, True)
     run("throw-after-suspend", {"GCStress": "0x3"}, True, 1500)
+if not AFTER and WINDOWS:
+    # Only recorded, for another question: does main's Checked runtime assert in Module::GetNativeAssemblyImport with this program, compiled with --inputbubble?
+    arch = tests.name.split(".")[1]
+    compiler = next((core_root / "crossgen2" / n for n in ("crossgen2.exe", "crossgen2.dll") if (core_root / "crossgen2" / n).exists()), None)
+    for bubble in (["--inputbubble"], []):
+        folder = pathlib.Path(tempfile.mkdtemp())
+        name = "inputbubble" if bubble else "plain"
+        with open(out / f"small-{name}.txt", "wb") as f:
+            f.write(f"compiler {compiler}\n".encode()); f.flush()
+            if compiler:
+                start = [str(compiler)] if compiler.suffix == ".exe" else [str(pathlib.Path(a.repo) / ".dotnet/dotnet.exe"), str(compiler)]
+                try:
+                    c = subprocess.run([*start, str(here / "small.dll"), "-o", str(folder / "small.dll"), "-r", str(core_root / "*.dll"), "--targetos", "windows", "--targetarch", arch, "-O", *bubble], env=base, stdout=f, stderr=subprocess.STDOUT, timeout=600).returncode
+                    r = subprocess.run([corerun, str(folder / "small.dll")], env=base, stdout=f, stderr=subprocess.STDOUT, timeout=600).returncode
+                    f.write(f"\ncrossgen2 exit {c}, program exit {r & 0xFFFFFFFF:#x}\n".encode())
+                except (subprocess.TimeoutExpired, OSError) as e:
+                    f.write(f"\n{e}\n".encode())
+        print(f"small.dll {name}:", (out / f"small-{name}.txt").read_text(errors="replace")[-1500:], flush=True)
 good = all(r[3] for r in rows)
 result = "RESULT: NOT as expected" if not good else "RESULT: all checks pass" if AFTER else "RESULT: the bug is reproduced" if failures else "RESULT: NOT as expected, timeout before the fix: " + "; ".join(timeouts) if timeouts else "RESULT: NOT as expected, main passes"
 (out / "summary.md").write_text("| check | must pass | exit | as expected | detail |\n|---|---|---|---|---|\n" + "".join("| " + " | ".join(str(x) for x in r) + " |\n" for r in rows) + "\n" + result + "\n", encoding="utf-8")

@@ -1,0 +1,228 @@
+From cd49dc6ac8a0d7fb5e607260ba712bdd0e74767b Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 03:29:25 -0800
+Subject: [PATCH] Fix the crossgen2 layout of explicit layout types with GC
+ pointers
+
+The runtime makes the size of an explicit layout type with GC pointers a
+multiple of the pointer size, and aligns a field of such a struct type to
+the pointer size. crossgen2 didn't round up the size of classes, used Pack
+for structs, and aligned such a field like the most aligned type in the
+struct, for example to 16 for Vector128<T>. So ReadyToRun code used wrong
+field offsets.
+---
+ .../Common/MetadataFieldLayoutAlgorithm.cs    | 14 +++
+ .../ArchitectureSpecificFieldLayoutTests.cs   | 16 ++++
+ .../CoreTestAssembly/InstanceFieldLayout.cs   | 30 +++++++
+ .../fieldlayout/fieldlayouttests.cs           | 88 +++++++++++++++++++
+ 4 files changed, 148 insertions(+)
+
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs b/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
+index 048bdd340b2..f0454d6bcd4 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/MetadataFieldLayoutAlgorithm.cs
+@@ -391,6 +391,13 @@ protected ComputedInstanceFieldLayout ComputeExplicitFieldLayout(MetadataType ty
+                 fieldOrdinal++;
+             }
+ 
++            // The runtime makes the size of a type with GC pointers in its own fields a multiple of the pointer size.
++            // Pack doesn't change that.
++            if (ComputeContainsGCPointers(type))
++            {
++                instanceSize = LayoutInt.AlignUp(instanceSize, type.Context.Target.LayoutPointerSize, type.Context.Target);
++            }
++
+             SizeAndAlignment instanceByteSizeAndAlignment;
+             var instanceSizeAndAlignment = ComputeInstanceSize(type,
+                 instanceSize,
+@@ -1154,6 +1161,13 @@ private static SizeAndAlignment ComputeFieldSizeAndAlignment(TypeDesc fieldType,
+                     DefType defType = (DefType)fieldType;
+                     result.Size = defType.InstanceFieldSize;
+                     result.Alignment = defType.InstanceFieldAlignment;
++                    if (!result.Alignment.IsIndeterminate && defType.ContainsGCPointers)
++                    {
++                        // The runtime aligns a field whose type is a struct with GC pointers to the pointer size. Pack and
++                        // fields with a larger alignment, for example Vector128<T>, don't change that. On Arm and Wasm,
++                        // a struct that requires 8-byte alignment is aligned to 8.
++                        result.Alignment = defType.RequiresAlign8() ? new LayoutInt(8) : fieldType.Context.Target.LayoutPointerSize;
++                    }
+                     fieldData.LayoutAbiStable = defType.LayoutAbiStable;
+                     fieldData.HasAutoLayout = defType.IsAutoLayoutOrHasAutoLayoutFields;
+                     fieldData.HasInt128Field = defType.IsInt128OrHasInt128Fields;
+diff --git a/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs b/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs
+index 4653c32a042..f044af4e102 100644
+--- a/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs
++++ b/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/ArchitectureSpecificFieldLayoutTests.cs
+@@ -70,6 +70,22 @@ public ArchitectureSpecificFieldLayoutTests()
+             _testModuleWasm32 = systemModuleWasm32;
+         }
+ 
++        [Theory]
++        [InlineData("ClassWithReferenceAndLong")]
++        [InlineData("ClassWithReferenceAndInt128")]
++        public void TestAlignmentOfStructFieldWithReference(string typeName)
++        {
++            // The struct follows the method table pointer and one reference.
++            Assert.Equal(8, GetFieldOffset(_testModuleX86));
++            Assert.Equal(8, GetFieldOffset(_testModuleARM));
++            Assert.Equal(8, GetFieldOffset(_testModuleWasm32));
++            Assert.Equal(16, GetFieldOffset(_testModuleX64));
++            Assert.Equal(16, GetFieldOffset(_testModuleARM64));
++
++            int GetFieldOffset(ModuleDesc module) =>
++                module.GetType("Explicit"u8, System.Text.Encoding.UTF8.GetBytes(typeName)).GetField("fld2"u8).Offset.AsInt;
++        }
++
+         [Fact]
+         public void TestInstanceLayoutDoubleBool()
+         {
+diff --git a/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/CoreTestAssembly/InstanceFieldLayout.cs b/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/CoreTestAssembly/InstanceFieldLayout.cs
+index 6b6ec56a878..281f61988f8 100644
+--- a/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/CoreTestAssembly/InstanceFieldLayout.cs
++++ b/src/coreclr/tools/aot/ILCompiler.TypeSystem.Tests/CoreTestAssembly/InstanceFieldLayout.cs
+@@ -123,6 +123,36 @@ ref struct ByRefStruct
+         public ref int R;
+ #pragma warning restore CS9265
+     }
++
++    [StructLayout(LayoutKind.Explicit)]
++    public struct ReferenceAndLong
++    {
++        [FieldOffset(0)]
++        public object O;
++        [FieldOffset(8)]
++        public long L;
++    }
++
++    public class ClassWithReferenceAndLong
++    {
++        public object fld1;
++        public ReferenceAndLong fld2;
++    }
++
++    [StructLayout(LayoutKind.Explicit)]
++    public struct ReferenceAndInt128
++    {
++        [FieldOffset(0)]
++        public object O;
++        [FieldOffset(16)]
++        public Int128 I;
++    }
++
++    public class ClassWithReferenceAndInt128
++    {
++        public object fld1;
++        public ReferenceAndInt128 fld2;
++    }
+ }
+ 
+ namespace Sequential
+diff --git a/src/tests/readytorun/fieldlayout/fieldlayouttests.cs b/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
+index 3cfbf367141..a822934bfbe 100644
+--- a/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
++++ b/src/tests/readytorun/fieldlayout/fieldlayouttests.cs
+@@ -11,6 +11,7 @@ public class Test
+     public static void TestEntryPoint()
+     {
+         AutoStructWithInt128InDerivedClassTest.Test();
++        ExplicitLayoutWithReferencesTest.Test();
+         ContainsGCPointersFieldsTest.Test();
+ //        ExplicitTest.Test(); // Explicit layout is known to not quite match the runtime, and if enabled this set of tests will fail.
+         SequentialTest.Test();
+@@ -55,6 +56,93 @@ public static void Test()
+     }
+ }
+ 
++// The runtime makes the size of an explicit layout type with GC pointers a multiple of the pointer size, and aligns
++// a field of such a struct type to the pointer size, also if the struct contains a type with a larger alignment.
++// The field offsets compiled into R2R code must match the offsets the runtime uses (observed via reflection).
++class ExplicitLayoutWithReferencesTest
++{
++    [StructLayout(LayoutKind.Explicit, Pack = 1)]
++    public struct PackedStruct
++    {
++        [FieldOffset(0)] public object Reference;
++        [FieldOffset(8)] public byte Value;
++    }
++
++    public class ClassWithPackedStruct
++    {
++        public PackedStruct Struct;
++        public byte Value;
++        public PackedStruct Struct2;
++    }
++
++    [StructLayout(LayoutKind.Explicit)]
++    public struct StructWithInt128
++    {
++        [FieldOffset(0)] public object Reference;
++        [FieldOffset(16)] public Int128 Value;
++    }
++
++    public class ClassWithInt128Struct
++    {
++        public object Reference;
++        public StructWithInt128 Struct;
++    }
++
++    [StructLayout(LayoutKind.Explicit)]
++    public struct NestedStructWithInt128
++    {
++        [FieldOffset(0)] public object Reference;
++        [FieldOffset(8)] public StructWithInt128 Struct;
++    }
++
++    public class ClassWithNestedStruct
++    {
++        public NestedStructWithInt128 Struct;
++        public NestedStructWithInt128 Struct2;
++    }
++
++    [StructLayout(LayoutKind.Explicit)]
++    public class ExplicitBase
++    {
++        [FieldOffset(0)] public object Reference;
++        [FieldOffset(8)] public byte Value;
++    }
++
++    public class DerivedFromExplicitBase : ExplicitBase
++    {
++        public byte DerivedValue;
++    }
++
++    public static void Test()
++    {
++        ClassWithPackedStruct c = new ClassWithPackedStruct();
++        c.Struct.Value = 1;
++        c.Value = 2;
++        c.Struct2.Value = 3;
++        Assert.Equal((byte)1, ((PackedStruct)GetField(c, nameof(c.Struct))).Value);
++        Assert.Equal((byte)2, GetField(c, nameof(c.Value)));
++        Assert.Equal((byte)3, ((PackedStruct)GetField(c, nameof(c.Struct2))).Value);
++
++        ClassWithInt128Struct withInt128 = new ClassWithInt128Struct();
++        withInt128.Struct.Value = 6;
++        Assert.Equal((Int128)6, ((StructWithInt128)GetField(withInt128, nameof(withInt128.Struct))).Value);
++
++        ClassWithNestedStruct withNested = new ClassWithNestedStruct();
++        withNested.Struct.Struct.Value = 7;
++        withNested.Struct2.Struct.Value = 8;
++        Assert.Equal((Int128)7, ((NestedStructWithInt128)GetField(withNested, nameof(withNested.Struct))).Struct.Value);
++        Assert.Equal((Int128)8, ((NestedStructWithInt128)GetField(withNested, nameof(withNested.Struct2))).Struct.Value);
++
++        DerivedFromExplicitBase derived = new DerivedFromExplicitBase();
++        derived.Value = 4;
++        derived.DerivedValue = 5;
++        Assert.Equal((byte)4, GetField(derived, nameof(derived.Value)));
++        Assert.Equal((byte)5, GetField(derived, nameof(derived.DerivedValue)));
++    }
++
++    private static object GetField(object obj, string name) => obj.GetType().GetField(name)!.GetValue(obj)!;
++}
++
+ class EnumAlignmentTest
+ {
+     static EnumAlignment.LongIntEnumStruct _fld1;
+-- 
+2.54.0 (Apple Git-157)
+

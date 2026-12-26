@@ -23,7 +23,7 @@ out = pathlib.Path(a.out).resolve() / a.phase
 logs, work = out / "logs", pathlib.Path(tempfile.mkdtemp())
 logs.mkdir(parents=True, exist_ok=True)
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
-base.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0", DOTNET_GCHeapHardLimit="0x80000000")
+base.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0", DOTNET_GCHeapHardLimit="0x80000000", DOTNET_TieredCompilation="0")
 if arch == "x86":
     base["DOTNET_GCHeapHardLimit"] = "0x40000000"
 dotnet = repo / ".dotnet" / f"dotnet{exe}"

@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net12.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><PublishAot>true</PublishAot><RuntimeIdentifier>linux-x64</RuntimeIdentifier><InvariantGlobalization>true</InvariantGlobalization><NoWarn>$(NoWarn);IL3050;IL2026;IL3054</NoWarn></PropertyGroup></Project>
