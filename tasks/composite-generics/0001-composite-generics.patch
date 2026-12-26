@@ -1,4 +1,4 @@
-From 77573d3573dd9cbd94f86714d0b0fcc85720181d Mon Sep 17 00:00:00 2001
+From b06cab92e97bc6b180c0d2611f8943cf5008b719 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Fix crash when a composite image contains unrelated generics
 
 RegisterUnrelatedR2RModule registered the info of the composite image,
@@ -6,8 +6,8 @@ which has no module. Register its first component instead.
 ---
  src/coreclr/vm/readytoruninfo.cpp             | 43 ++++++++++---------
  .../CompositeUnrelatedGenerics.cs             | 24 +++++++++++
- .../CompositeUnrelatedGenerics.csproj         | 19 ++++++++
- 3 files changed, 65 insertions(+), 21 deletions(-)
+ .../CompositeUnrelatedGenerics.csproj         | 20 +++++++++
+ 3 files changed, 66 insertions(+), 21 deletions(-)
  create mode 100644 src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.cs
  create mode 100644 src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj
 
@@ -101,10 +101,10 @@ index 00000000000..6c83837626d
 +}
 diff --git a/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj b/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj
 new file mode 100644
-index 00000000000..cd4ff5d68db
+index 00000000000..7c36f207886
 --- /dev/null
 +++ b/src/tests/readytorun/CompositeUnrelatedGenerics/CompositeUnrelatedGenerics.csproj
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,20 @@
 +<Project Sdk="Microsoft.NET.Sdk">
 +  <PropertyGroup>
 +    <!-- Needed for CLRTestTargetUnsupported -->
@@ -115,7 +115,8 @@ index 00000000000..cd4ff5d68db
 +
 +    <!-- This is an explicit crossgen test, it always uses a composite image -->
 +    <AlwaysUseCrossGen2>true</AlwaysUseCrossGen2>
-+    <CrossGen2TestExtraArguments>$(CrossGen2TestExtraArguments) --opt-cross-module:* --non-local-generics-module:*</CrossGen2TestExtraArguments>
++    <!-- Don't use "*" for the modules, the script loses such arguments on Unix -->
++    <CrossGen2TestExtraArguments>$(CrossGen2TestExtraArguments) --opt-cross-module:System.Private.CoreLib --non-local-generics-module:$(MSBuildProjectName)</CrossGen2TestExtraArguments>
 +  </PropertyGroup>
 +  <ItemGroup>
 +    <Compile Include="$(MSBuildProjectName).cs" />
