@@ -1,7 +1,4 @@
 [
-  {"task": "overflow-no-managed-frame", "arch": "x64", "os": "windows-2022"},
-  {"task": "tailcall-localloc", "arch": "x64", "os": "windows-2022"},
-  {"task": "tailcall-localloc", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "cc-batch", "arch": "x64", "os": "windows-2022"},
-  {"task": "cc-batch", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "async-catch-result", "arch": "x64", "os": "windows-2022"},
+  {"task": "explicit-layout-size", "arch": "x64", "os": "windows-2022"}
 ]
