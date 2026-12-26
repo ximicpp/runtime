@@ -296,5 +296,7 @@
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
     "release": "clr",
     "after": "RESULT: all"
-  }
+  },
+  "r46-main-build": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "c623110855ba883b43c253139e6eb16bd5fc8168", "release": "clr+clr.interpjit", "configuration": "Checked", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"},
+  "r46-1101-build": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "9129c693b3e5ee5ee55ecff1508b30e725a605d9", "release": "clr+clr.interpjit", "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"}
 }

@@ -1,4 +1,4 @@
 [
-  {"task": "cc-service", "arch": "x64", "os": "windows-2022"},
-  {"task": "cc-service", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "r46-main-build", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-1101-build", "arch": "x64", "os": "windows-2022"}
 ]
