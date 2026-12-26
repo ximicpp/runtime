@@ -73,6 +73,8 @@ CHECKED = ["new", "new-background"]
 if a.lookahead:
     MODES["new-lookahead"] = {**MODES["new-background"], "DOTNET_InterpLookahead": "2"}
     CHECKED.append("new-lookahead")
+    # Compile-ahead without the optimizer in the background, only for --wait-repeat
+    MODES["new-ahead-only"] = {**MODES["new-background"], "DOTNET_InterpTieredCompilation": "0", "DOTNET_InterpLookahead": "2"}
 if a.without_optimizer:
     CHECKED = ["old"]
 REFERENCE = "jit" if a.without_optimizer else "old"
@@ -253,7 +255,7 @@ for name, dll in programs.items():
                 log.unlink()
     if last in ("GenericVirtualMethod", "ResolvedFromDifferentContext", "AssemblyOnDisk") and a.wait_repeat:
         # The loops of these tests wait UNLOAD_WAIT milliseconds, see the patch
-        for mode in ("old", "jit") if a.main else ("old", "new", "new-background", "new-lookahead"):
+        for mode in ("old", "jit") if a.main else ("old", "new", "new-background", "new-ahead-only", "new-lookahead"):
             for wait in ("0", "30"):
                 with ThreadPoolExecutor(os.cpu_count()) as pool:
                     results = list(pool.map(lambda i: run(f"{name}.wait{wait}-{i}", dll, mode, {"UNLOAD_WAIT": wait}), range(a.wait_repeat)))
