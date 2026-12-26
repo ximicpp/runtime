@@ -1,4 +1,7 @@
 [
-  {"task": "filter-overflow", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "filter-overflow", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "overflow-no-managed-frame", "arch": "x64", "os": "windows-2022"},
+  {"task": "tailcall-localloc", "arch": "x64", "os": "windows-2022"},
+  {"task": "tailcall-localloc", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "cc-batch", "arch": "x64", "os": "windows-2022"},
+  {"task": "cc-batch", "arch": "x64", "os": "ubuntu-24.04"}
 ]
