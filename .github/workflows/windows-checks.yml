@@ -26,14 +26,41 @@ jobs:
       jobs: ${{ steps.read.outputs.jobs }}
       linux: ${{ steps.read.outputs.linux }}
       macos: ${{ steps.read.outputs.macos }}
+      machines: ${{ steps.read.outputs.machines }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - id: read
         run: |
-          echo "jobs=$(jq -c 'map(select(.os | startswith("windows")))' jobs.json)" >> "$GITHUB_OUTPUT"
-          echo "linux=$(jq -c 'map(select(.os | startswith("ubuntu")))' jobs.json)" >> "$GITHUB_OUTPUT"
-          echo "macos=$(jq -c 'map(select(.os | startswith("macos")))' jobs.json)" >> "$GITHUB_OUTPUT"
+          echo "jobs=$(jq -c 'map(select(.task != "machine" and (.os | startswith("windows"))))' jobs.json)" >> "$GITHUB_OUTPUT"
+          echo "linux=$(jq -c 'map(select(.task != "machine" and (.os | startswith("ubuntu"))))' jobs.json)" >> "$GITHUB_OUTPUT"
+          echo "macos=$(jq -c 'map(select(.task != "machine" and (.os | startswith("macos"))))' jobs.json)" >> "$GITHUB_OUTPUT"
+          echo "machines=$(jq -c 'map(select(.task == "machine"))' jobs.json)" >> "$GITHUB_OUTPUT"
+
+  # Only shows whether there is a free machine of this kind and what it has
+  machine:
+    needs: list
+    if: ${{ needs.list.outputs.machines != '[]' }}
+    name: machine ${{ matrix.job.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.list.outputs.machines) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 5
+    steps:
+      - if: runner.os == 'macOS'
+        run: |
+          uname -m; sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; df -h /System/Volumes/Data; ls -d /Applications/Xcode*.app; xcrun clang --version
+          cmake --version | head -1; ninja --version
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors, Architecture
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, BuildNumber, OSArchitecture, TotalVisibleMemorySize
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\*\cdb.exe' -ErrorAction SilentlyContinue | ForEach-Object FullName
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -products * -property installationPath
 
   check:
     needs: list

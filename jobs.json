@@ -1,4 +1,5 @@
 [
-  {"task": "r46-main-build", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-1101-build", "arch": "x64", "os": "windows-2022"}
+  {"task": "machine", "arch": "x64", "os": "macos-15-intel"},
+  {"task": "machine", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "machine", "arch": "x64", "os": "windows-2022"}
 ]
