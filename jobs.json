@@ -1,4 +1,4 @@
 [
-  {"task": "async-catch-result", "arch": "x64", "os": "windows-2022"},
-  {"task": "explicit-layout-size", "arch": "x64", "os": "windows-2022"}
+  {"task": "async-return-buffer", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-main-fast-checked", "arch": "x64", "os": "windows-2022"}
 ]
