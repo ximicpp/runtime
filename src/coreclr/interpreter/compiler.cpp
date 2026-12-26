@@ -4918,7 +4918,8 @@ void InterpCompiler::EmitDup()
     {
         AddIns(InterpGetMovForType(interpType, false));
         m_pLastNewIns->SetSVar(svar);
-        PushInterpType(interpType, m_pVars[svar].clsHnd);
+        // The type on the stack can differ from the type of the variable, see BashStackTypeToI_ForConvert
+        PushStackType(m_pStackPointer[-1].GetStackType(), m_pVars[svar].clsHnd);
         m_pLastNewIns->SetDVar(m_pStackPointer[-1].var);
     }
 }
