@@ -187,13 +187,16 @@
     <Compile Include="..\Regression_ro_2\Runtime_135522.cs" />
     <Compile Include="JitBlue\Runtime_134067\Runtime_134067.cs" />
     <Compile Include="JitBlue\Runtime_134067\Runtime_134067_GCInfo.cs" />
-    <Compile Include="JitBlue\Runtime_135815\Runtime_135815.cs" />
     <Compile Include="..\Regression_ro_2\Runtime_138604.cs" />
     <Compile Include="..\Regression_ro_2\Runtime_133861.cs" />
     <Compile Include="..\Regression_ro_2\Runtime_138344.cs" />
     <Compile Include="..\Regression_ro_2\Runtime_133757.cs" />
     <Compile Include="JitBlue\Runtime_138258\Runtime_138258.cs" />
     <Compile Include="..\Regression_ro_2\Runtime_137902.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134457.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_134476.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_137662.cs" />
+    <Compile Include="..\Regression_ro_2\Runtime_137664.cs" />
   </ItemGroup>
   <Import Project="$(TestSourceDir)MergedTestRunner.targets" />
 </Project>
