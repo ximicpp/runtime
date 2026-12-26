@@ -13,6 +13,7 @@ p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
+p.add_argument("--without-optimizer", action="store_true", help="only run the tests as interpreted code without the optimizer. Those that pass as compiled code have to pass")
 p.add_argument("--jit-too", default="", help="this test must also pass as compiled code")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
@@ -64,6 +65,9 @@ CHECKED = ["new", "new-background"]
 if a.lookahead:
     MODES["new-lookahead"] = {**MODES["new-background"], "DOTNET_InterpLookahead": "2"}
     CHECKED.append("new-lookahead")
+if a.without_optimizer:
+    CHECKED = ["old"]
+REFERENCE = "jit" if a.without_optimizer else "old"
 work = out / "work"
 work.mkdir()
 
@@ -143,8 +147,8 @@ def one(item):
     name, dll = item
     few = own_tests(name)
     found = {}
-    for mode in (*CHECKED, "old", "jit"):
-        if few or mode.startswith("new") or not all(found[m][0] for m in CHECKED):
+    for mode in dict.fromkeys((*CHECKED, "old", "jit")):
+        if few or mode in CHECKED or not all(found[m][0] for m in CHECKED):
             found[mode] = run(name, dll, mode)[:4]
     own = variables(dll) if few else {}
     if own:
@@ -173,7 +177,7 @@ with ThreadPoolExecutor(a.jobs) as pool:
     for future in as_completed([pool.submit(one, item) for item in sorted(programs.items(), key=order)]):
         name, found = future.result()
         print("done", name, *(f"{mode} {found[mode][1]} {found[mode][3]}s" for mode in MODES if mode in found), flush=True)
-        reference = found.get("old", (True,))[0]
+        reference = found.get(REFERENCE, (True,))[0]
         for mode in CHECKED:
             if mode in found:
                 count += 1
@@ -190,7 +194,7 @@ with ThreadPoolExecutor(a.jobs) as pool:
             if not found["project"][0]:
                 print("FAIL", name, "project", *found["project"][1:4], flush=True)
                 failures.append(f"{name}/project")
-        if own_tests(name) or "old" in found or order((name, None))[0] < len(FIRST):
+        if own_tests(name) or not all(x[0] for x in found.values()) or order((name, None))[0] < len(FIRST):
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
         # For a job that is stopped
         (out / "summary.md").write_text("\n".join([products.name, "", *lines, "", f"NOT FINISHED. Failures until now: {', '.join(failures) or 'none'}"]) + "\n", encoding="utf-8")
@@ -214,7 +218,7 @@ for name, dll in programs.items():
 for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too)):
     if wanted and wanted not in {n.split(".")[-1] for n in programs}:
         failures.append(f"{wanted} was not built")
-lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test without the bytecode of the JIT too and are not counted as failures"]
+lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test {"as compiled code" if a.without_optimizer else "without the bytecode of the JIT"} too and are not counted as failures"]
 
 if any(map(own_tests, programs)) and not a.skip_il:
     # All IL tests below src/tests/JIT, because the optimizer has to accept IL that no C# compiler writes
