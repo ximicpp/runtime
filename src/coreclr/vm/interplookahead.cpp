@@ -809,6 +809,7 @@ void InterpreterLookahead::WorkerMain(LPVOID)
             InterlockedIncrement(&s_aborted);
         }
         EX_END_CATCH
+        _ASSERTE(t_recursionDepth == 0);
 
         CrstHolder lock(&s_lock);
         pMethod->state = LookaheadMethod::Compiled;
