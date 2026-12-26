@@ -210,6 +210,7 @@
   "async-catch-result": {"tests": [{"dirs": ["async/gc-after-catch"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "tailcall-localloc": {"tests": [{"dirs": ["JIT/interpreter/TailCallLocalloc"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "mcj-both": {"source": "https://github.com/ximicpp/runtime.git", "base": "9e1f34896f56037c52c040d31e80c594945c7b0f", "tests": [{"dirs": ["baseservices/TieredCompilation"], "standalone": true}], "before": "RESULT: all 10 checks pass", "after": "RESULT: all 18 checks pass"},
+  "cc-service": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "lookahead-apps": {"base": "6187f102561d44f43e3e5aec855c8add871d4c2a", "release": "clr.runtime+clr.corelib+clr.nativecorelib+clr.tools", "after": "RESULT: all"},
   "lookahead-time": {
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
