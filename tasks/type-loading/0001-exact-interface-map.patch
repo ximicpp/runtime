@@ -1,0 +1,103 @@
+
+LoadExactInterfaceMap first collects the exact interfaces from the parent and
+the declared interfaces. It falls back to a slower, metadata-based way if it
+finds an interface twice. But compilers list inherited interfaces as well
+(List<T> : IList<T>, ICollection<T>, IEnumerable<T>, ...), so that happened for
+nearly every generic class.
+
+Only duplicates that the instantiation has created need the slow way. There are
+none if the number of different exact interfaces is the number of interfaces in
+the generic layout: each entry of that layout has one exact interface, so no two
+of them became the same.
+
+Linux x64, instructions to load a new struct type (ValueTuple`3) and the type
+over it, with everything they need:
+Dictionary`2 768K -> 697K, List`1 558K -> 515K.
+---
+ src/coreclr/vm/methodtablebuilder.cpp | 30 ++++++++++++++++++++++--------
+ 1 file changed, 22 insertions(+), 8 deletions(-)
+
+diff --git a/src/coreclr/vm/methodtablebuilder.cpp b/src/coreclr/vm/methodtablebuilder.cpp
+index 4c8dbe8b0f8..b5244647895 100644
+--- a/src/coreclr/vm/methodtablebuilder.cpp
++++ b/src/coreclr/vm/methodtablebuilder.cpp
+@@ -10230,10 +10230,13 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+     // (a) For interfaces inherited from an instantiated parent class, just copy down from exact parent
+     // (b) Grab newly declared interfaces by loading and then copying down all their inherited parents
+     // (c) But check for any exact duplicates along the way
+-    // (d) If no duplicates then we can use the computed interface map we've created
+-    // (e) If duplicates found then use the slow metadata-based technique code:#LoadExactInterfaceMap_Algorithm2
++    // (d) If no duplicates, or only the duplicates that the generic layout has too, then we can use the computed
++    //     interface map we've created
++    // (e) If other duplicates found then use the slow metadata-based technique code:#LoadExactInterfaceMap_Algorithm2
+     DWORD nInterfacesCount = pMT->GetNumInterfaces();
+-    MethodTable **pExactMTs = (MethodTable**) _alloca(sizeof(MethodTable *) * nInterfacesCount);
++    // One more than the interface map has, so that nAssigned differs from nInterfacesCount if there are too many.
++    DWORD nExactMTsCount = nInterfacesCount + 1;
++    MethodTable **pExactMTs = (MethodTable**) _alloca(sizeof(MethodTable *) * nExactMTsCount);
+     BOOL duplicates;
+     bool retry = false;
+ 
+@@ -10256,7 +10259,7 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+             MethodTable::InterfaceMapIterator parentIt = pParentMT->IterateInterfaceMap();
+             while (parentIt.Next())
+             {
+-                duplicates |= InsertMethodTable(parentIt.GetInterface(pParentMT, CLASS_LOAD_EXACTPARENTS), pExactMTs, nInterfacesCount, &nAssigned);
++                duplicates |= InsertMethodTable(parentIt.GetInterface(pParentMT, CLASS_LOAD_EXACTPARENTS), pExactMTs, nExactMTsCount, &nAssigned);
+             }
+         }
+         InterfaceImplEnum ie(pMT->GetModule(), pMT->GetCl(), NULL);
+@@ -10281,7 +10284,7 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+                 break;
+             }
+ 
+-            duplicates |= InsertMethodTable(pNewIntfMT, pExactMTs, nInterfacesCount, &nAssigned);
++            duplicates |= InsertMethodTable(pNewIntfMT, pExactMTs, nExactMTsCount, &nAssigned);
+ 
+             // We have a special algorithm for interface maps in CoreLib, which doesn't expand interfaces, and assumes no ambiguous
+             // duplicates. Code related to this is marked with #SpecialCorelibInterfaceExpansionAlgorithm
+@@ -10292,7 +10295,7 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+                 {
+                     if (retryWithExactInterfaces)
+                     {
+-                        duplicates |= InsertMethodTable(intIt.GetInterface(pNewIntfMT, CLASS_LOAD_EXACTPARENTS), pExactMTs, nInterfacesCount, &nAssigned);
++                        duplicates |= InsertMethodTable(intIt.GetInterface(pNewIntfMT, CLASS_LOAD_EXACTPARENTS), pExactMTs, nExactMTsCount, &nAssigned);
+                     }
+                     else
+                     {
+@@ -10426,7 +10429,7 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+                             _ASSERTE(pItfToInsert->IsSpecialMarkerTypeForGenericCasting());
+                         }
+ 
+-                        duplicates |= InsertMethodTable(pItfToInsert, pExactMTs, nInterfacesCount, &nAssigned);
++                        duplicates |= InsertMethodTable(pItfToInsert, pExactMTs, nExactMTsCount, &nAssigned);
+                     }
+                 }
+             }
+@@ -10446,6 +10449,17 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+     {
+         pMT->GetAssembly()->ThrowTypeLoadException(pMT->GetMDImport(), pMT->GetCl(), IDS_CLASSLOAD_BADFORMAT);
+     }
++
++    // Compilers list the inherited interfaces of a type as well (class C<T> : IList<T>, ICollection<T>, IEnumerable<T>),
++    // so most types find interfaces again that the generic layout of the interface map has also found again.
++    // Every interface of the generic layout has one exact interface. If there are as many different exact interfaces
++    // as interfaces in the map, then the instantiation has made no two of them the same, and the order is the same too.
++    // This needs the exact interfaces, a special marker type isn't one.
++    if (retryWithExactInterfaces && (nAssigned == nInterfacesCount))
++    {
++        duplicates = FALSE;
++    }
++
+ #ifdef _DEBUG
+     if (!pMT->GetModule()->IsSystem())
+     {
+@@ -10463,7 +10477,7 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+     // duplicates. Code related to this is marked with #SpecialCorelibInterfaceExpansionAlgorithm
+     _ASSERTE(!duplicates || !(pMT->GetModule()->IsSystem() && (pMT->IsValueType() || pMT->IsInterface())));
+ 
+-    CONSISTENCY_CHECK(duplicates || (nAssigned == pMT->GetNumInterfaces()));
++    CONSISTENCY_CHECK(duplicates || (nAssigned >= pMT->GetNumInterfaces()));
+     if (duplicates || (nAssigned != pMT->GetNumInterfaces()))
+     {
+         //#LoadExactInterfaceMap_Algorithm2

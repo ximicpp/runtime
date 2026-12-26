@@ -1,0 +1,103 @@
+
+The typical instantiation is always built before the other instantiations of a
+generic type. Don't repeat checks that only depend on the metadata:
+
+- MethodImpl declarations and bodies, unless the type has covariant overrides
+- flags and signatures of methods in ValidateMethods
+- the length of the names of virtual methods
+
+Also read the name of a method for its MethodDesc only if it is used, which is
+the case for delegates.
+
+Linux x64, instructions to load a new struct type (ValueTuple`3) and the type
+over it, with everything they need:
+Dictionary`2 768K -> 704K, List`1 558K -> 512K.
+---
+ src/coreclr/vm/methodtablebuilder.cpp | 43 +++++++++++++++++++++++++++++++----
+ 1 file changed, 38 insertions(+), 5 deletions(-)
+
+diff --git a/src/coreclr/vm/methodtablebuilder.cpp b/src/coreclr/vm/methodtablebuilder.cpp
+index 4c8dbe8b0f8..dbeb6a0ad6a 100644
+--- a/src/coreclr/vm/methodtablebuilder.cpp
++++ b/src/coreclr/vm/methodtablebuilder.cpp
+@@ -2272,6 +2272,11 @@ MethodTableBuilder::EnumerateMethodImpls()
+         bmtMetaData.pMethodDeclSubsts = new (GetStackingAllocator())
+             Substitution[bmtMethod.dwNumberMethodImpls];
+ 
++        // The checks below only depend on the metadata, and the typical instantiation has already passed them. Other
++        // instantiations only need to repeat them to find the MethodImpls with a covariant return type.
++        bool fSkipChecks = !bmtGenerics->IsTypicalTypeDefinition() &&
++            !bmtGenerics->GetTypicalMethodTable()->GetClass()->HasCovariantOverride();
++
+         // These are used for verification
+         maxRidMD = pMDInternalImport->GetCountWithTokenKind(mdtMethodDef);
+         maxRidMR = pMDInternalImport->GetCountWithTokenKind(mdtMemberRef);
+@@ -2315,6 +2320,18 @@ MethodTableBuilder::EnumerateMethodImpls()
+             }
+             CONSISTENCY_CHECK(theBody == bmtMetaData.rgMethodImplTokens[i].methodBody);
+ 
++            if (fSkipChecks)
++            {
++                if (TypeFromToken(theDecl) != mdtMethodDef)
++                {
++                    IfFailThrow(pMDInternalImport->GetParentToken(theDecl, &tkParent));
++                    theDeclSubst = Substitution(tkParent, GetModule(), NULL);
++                }
++
++                bmtMetaData.pMethodDeclSubsts[i] = theDeclSubst;
++                continue;
++            }
++
+             //
+             // Now that the tokens of Decl and Body are obtained, do the MD validation
+             //
+@@ -3071,8 +3088,12 @@ MethodTableBuilder::EnumerateClassMethods()
+         }
+ #endif
+ 
++        // The names of other virtual methods are only read to check their length, which the typical instantiation has
++        // already done.
+         bool isVtblGap = false;
+-        if (IsMdRTSpecialName(dwMemberAttrs) || IsMdVirtual(dwMemberAttrs) || IsDelegate())
++        if (IsMdRTSpecialName(dwMemberAttrs) ||
++            (IsMdVirtual(dwMemberAttrs) && bmtGenerics->IsTypicalTypeDefinition()) ||
++            IsDelegate())
+         {
+             if (FAILED(pMDInternalImport->GetNameOfMethodDef(tok, (LPCSTR *)&strMethodName)))
+             {
+@@ -5461,6 +5482,13 @@ MethodTableBuilder::ValidateMethods()
+     DeclaredMethodIterator it(*this);
+     while (it.Next())
+     {
++        if (!bmtGenerics->IsTypicalTypeDefinition() && !IsMdRTSpecialName(it.Attrs()))
++        {
++            // The checks below only depend on the metadata, and the typical instantiation has already passed them.
++            // Other instantiations only need to find their constructors.
++            continue;
++        }
++
+         if (IsMdRTSpecialName(it.Attrs()))
+         {
+             if (IsMdVirtual(it.Attrs()))
+@@ -5626,12 +5654,17 @@ MethodTableBuilder::InitNewMethodDesc(
+     // Now we know the classification we can allocate the correct type of
+     // method desc and perform any classification specific initialization.
+ 
+-    LPCSTR pName = pMethod->GetMethodSignature().GetName();
+-    if (pName == NULL)
++    // The name is only used for the methods of delegates. The typical instantiation reads all names, to check the metadata.
++    LPCSTR pName = NULL;
++    if (bmtGenerics->IsTypicalTypeDefinition() || (pMethod->GetMethodType() == mcEEImpl))
+     {
+-        if (FAILED(GetMDImport()->GetNameOfMethodDef(pMethod->GetMethodSignature().GetToken(), &pName)))
++        pName = pMethod->GetMethodSignature().GetName();
++        if (pName == NULL)
+         {
+-            BuildMethodTableThrowException(IDS_CLASSLOAD_BADFORMAT);
++            if (FAILED(GetMDImport()->GetNameOfMethodDef(pMethod->GetMethodSignature().GetToken(), &pName)))
++            {
++                BuildMethodTableThrowException(IDS_CLASSLOAD_BADFORMAT);
++            }
+         }
+     }
+ 

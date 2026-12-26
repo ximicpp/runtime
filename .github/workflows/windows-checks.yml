@@ -45,7 +45,7 @@ jobs:
       matrix:
         job: ${{ fromJSON(needs.list.outputs.jobs) }}
     runs-on: ${{ matrix.job.os }}
-    timeout-minutes: 150
+    timeout-minutes: 270
     defaults:
       run:
         shell: cmd
@@ -73,7 +73,7 @@ jobs:
       - name: Build with the fix
         run: python run.py build-after %TASK%
       - name: Check with the fix
-        timeout-minutes: 115
+        timeout-minutes: 200
         run: python run.py check-after %TASK%
       - name: Result
         if: always()

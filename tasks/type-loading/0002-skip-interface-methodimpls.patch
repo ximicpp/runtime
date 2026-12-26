@@ -1,0 +1,56 @@
+
+Release builds use the DispatchMap of the typical instantiation for the other
+instantiations of a class (#130530). ProcessMethodImpls still looked up the
+declaration of each MethodImpl for them. For interface methods the only result
+is an entry in the DispatchMap that is thrown away, so skip them.
+
+If the typical instantiation has a MethodImpl for a method of a parent class,
+all of them are still processed. Debug builds still process all of them because
+they compare the DispatchMaps.
+
+Linux x64, instructions to load a new struct type (ValueTuple`3) and the type
+over it, with everything they need:
+Dictionary`2 768K -> 602K, List`1 558K -> 470K,
+KeyValuePair`2 159K -> 136K.
+---
+ src/coreclr/vm/methodtablebuilder.cpp | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/coreclr/vm/methodtablebuilder.cpp b/src/coreclr/vm/methodtablebuilder.cpp
+index 4c8dbe8b0f8..cf400ac06aa 100644
+--- a/src/coreclr/vm/methodtablebuilder.cpp
++++ b/src/coreclr/vm/methodtablebuilder.cpp
+@@ -6187,6 +6187,21 @@ MethodTableBuilder::ProcessMethodImpls()
+     if (bmtMethod.dwNumberMethodImpls == 0)
+         return;
+ 
++    // On a class, a MethodImpl for an interface method only adds an entry to the DispatchMap. If the DispatchMap of the
++    // typical instantiation is used (see code:GetTypicalMethodTableForDispatchMapReuse), there is no need to find the
++    // interface method again.
++    bool fSkipInterfaceMethodImpls = false;
++#ifndef _DEBUG
++    // Debug builds always build the DispatchMap to validate the one of the typical instantiation.
++    MethodTable *pUnusedTypicalMTForDispatchMap = NULL;
++    if (GetTypicalMethodTableForDispatchMapReuse(&pUnusedTypicalMTForDispatchMap) != DispatchMapReuseKind::BuildNormally)
++    {
++        // This flag is set if any MethodImpl of the typical instantiation is for a method of a parent class. Without it, all
++        // of them are for interface methods or for methods of this type.
++        fSkipInterfaceMethodImpls = !bmtGenerics->GetTypicalMethodTable()->GetClass()->HasVTableMethodImpl();
++    }
++#endif // !_DEBUG
++
+     HRESULT hr = S_OK;
+ 
+     DeclaredMethodIterator it(*this);
+@@ -6229,6 +6244,11 @@ MethodTableBuilder::ProcessMethodImpls()
+                         }
+                     }
+ 
++                    if (fSkipInterfaceMethodImpls && (GetCl() != tkParent))
++                    {
++                        continue;
++                    }
++
+                     if (GetCl() == tkParent)
+                     {   // The DECL has been declared within the class that we're currently building.
+                         hr = S_OK;

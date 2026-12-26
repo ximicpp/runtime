@@ -75,7 +75,8 @@ def build_tests():
             run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests["dirs"]), *settings.get("test_arguments", []), env=environment)
             continue
         directories = [a for d in tests["dirs"] for a in (kind, d.replace("/", "\\"))]
-        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, env=environment)
+        priority = ("priority", "1") if "-priority1" in settings.get("test_arguments", []) else ()
+        run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, *priority, env=environment)
     disk("with the tests")
 
 
