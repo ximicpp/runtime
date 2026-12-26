@@ -256,10 +256,18 @@ for name, dll in programs.items():
         for mode in ("old", "jit") if a.main else ("old", "new", "new-background", "new-lookahead"):
             for wait in ("0", "30"):
                 with ThreadPoolExecutor(os.cpu_count()) as pool:
-                    results = list(pool.map(lambda i: run(f"{name}.wait{wait}-{i}", dll, mode, {"UNLOAD_WAIT": wait})[:3], range(a.wait_repeat)))
+                    results = list(pool.map(lambda i: run(f"{name}.wait{wait}-{i}", dll, mode, {"UNLOAD_WAIT": wait}), range(a.wait_repeat)))
                 wrong = Counter(x[1] for x in results if not x[0])
                 notes.append(f"- {last} {mode}, wait of {wait} ms: {sum(wrong.values())} of {len(results)} runs fail {dict(wrong) or ''}")
                 print(notes[-1], flush=True)
+                # What the patched test says about the file, and the assertion that an exception in its finally block could hide
+                reports = Counter(l.strip() for x in results for l in x[4].splitlines() if l.startswith("REPORT: ") or "Could not unload" in l)
+                for text, number in sorted(reports.items()):
+                    notes[-1] += f"\n    - {number} x {text}"
+                if reports:
+                    print(notes[-1], flush=True)
+                for example in [x[4] for x in results if not x[0]][:2]:
+                    print("--- example", example[-3000:], "---", sep="\n", flush=True)
                 if wait == "30":
                     count += 1
                     if wrong:
