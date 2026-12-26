@@ -1,6 +1,6 @@
 [
-  {"task": "interp-fixed-on-disk-ahead-1", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-on-disk-ahead-2", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-on-disk-ahead-3", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-on-disk-off", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "interp-fixed-on-disk-lookahead-1", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-fixed-on-disk-lookahead-2", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-fixed-on-disk-lookahead-x64", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "interp-fixed-on-disk-ahead-x64", "arch": "x64", "os": "ubuntu-24.04"}
 ]
