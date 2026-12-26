@@ -1,0 +1,26 @@
+From 83f3b5c228809c0b8f93dd31244332055e1aa141 Mon Sep 17 00:00:00 2001
+Date: Fri, 25 Dec 2026 23:47:03 -0800
+Subject: [PATCH 2/2] Fix a signed/unsigned comparison in the interpreter JIT
+
+MSVC reports it as an error (C4018).
+---
+ src/coreclr/jit/fginline.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/coreclr/jit/fginline.cpp b/src/coreclr/jit/fginline.cpp
+index 7a89ee4231a..05b00606188 100644
+--- a/src/coreclr/jit/fginline.cpp
++++ b/src/coreclr/jit/fginline.cpp
+@@ -1278,7 +1278,8 @@ void Compiler::fgMorphCallInlineHelper(GenTreeCall* call, InlineResult* result,
+ #ifdef TARGET_INTERP
+     // The limits for full optimization are checked before inlining. Thousands of calls to small methods can make a
+     // method much larger than that.
+-    if (fgBBcount > (opts.compLargeMethod ? LARGE_METHOD_LIMIT_FACTOR : 1) * DEFAULT_MIN_OPTS_BB_COUNT)
++    const unsigned maxBlocks = (opts.compLargeMethod ? LARGE_METHOD_LIMIT_FACTOR : 1) * DEFAULT_MIN_OPTS_BB_COUNT;
++    if (fgBBcount > maxBlocks)
+     {
+         result->NoteFatal(InlineObservation::CALLSITE_TOO_MANY_BASIC_BLOCKS);
+         return;
+-- 
+2.54.0 (Apple Git-157)
+

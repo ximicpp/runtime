@@ -1,0 +1,373 @@
+From 496d88e30aa5adb5122021e9a26b80dfe26ad8dd Mon Sep 17 00:00:00 2001
+Date: Fri, 25 Dec 2026 23:04:08 -0800
+Subject: [PATCH 1/2] Don't move the arguments of an open virtual delegate call
+ to compiled code
+
+The delegate was removed from the arguments when the target of an open
+virtual delegate is compiled code. The GC still used the old places of the
+arguments until the call returned, so an object in a struct argument that is
+passed by reference was not updated.
+
+Call the shuffle thunk of the delegate instead, as for other open delegates.
+The same goes for an interpreted target when the frames take
+INTERP_FRAME_LIST_SIZE, because it is then called like compiled code. The
+call stub of the target is not needed before the call any more.
+---
+ src/coreclr/interpreter/compiler.cpp          | 17 ++----
+ src/coreclr/interpreter/inc/intops.def        |  4 +-
+ src/coreclr/jit/codegeninterp.cpp             | 20 ++++---
+ src/coreclr/vm/interpexec.cpp                 | 25 ++++-----
+ .../OpenVirtualDelegateGC.cs                  | 52 +++++++++++++++++++
+ .../OpenVirtualDelegateGC.csproj              | 18 +++++++
+ .../OpenVirtualDelegateGCTarget.cs            | 45 ++++++++++++++++
+ .../OpenVirtualDelegateGCTarget.csproj        |  9 ++++
+ .../OpenVirtualDelegateGC_Optimizer.csproj    | 22 ++++++++
+ 9 files changed, 170 insertions(+), 42 deletions(-)
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+ create mode 100644 src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+ create mode 100644 src/tests/JIT/interpreter/Optimizer/OpenVirtualDelegateGC_Optimizer.csproj
+
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e639f21595f..7c0397af83b 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -5832,29 +5832,18 @@ void InterpCompiler::EmitCall(CORINFO_RESOLVED_TOKEN* pConstrainedToken, bool re
+                 else if (opcode == INTOP_CALLDELEGATE || opcode == INTOP_CALLDELEGATE_TAIL)
+                 {
+                     int32_t sizeOfArgsUpto16ByteAlignment = 0;
+-                    int32_t targetArgsSize = 0;
+-                    bool found16ByteAligned = false;
+                     for (int argIndex = 1; argIndex < numArgs; argIndex++)
+                     {
+                         int32_t argAlignment = INTERP_STACK_SLOT_SIZE;
+                         int32_t size = GetInterpTypeStackSize(m_pVars[callArgs[argIndex]].clsHnd, m_pVars[callArgs[argIndex]].interpType, &argAlignment);
+                         size = ALIGN_UP_TO(size, INTERP_STACK_SLOT_SIZE);
+-                        if (!found16ByteAligned)
++                        if (argAlignment == INTERP_STACK_ALIGNMENT)
+                         {
+-                            if (argAlignment == INTERP_STACK_ALIGNMENT)
+-                            {
+-                                found16ByteAligned = true;
+-                            }
+-                            else
+-                            {
+-                                sizeOfArgsUpto16ByteAlignment += size;
+-                            }
++                            break;
+                         }
+-                        targetArgsSize = ALIGN_UP_TO(targetArgsSize, argAlignment);
+-                        targetArgsSize += size;
++                        sizeOfArgsUpto16ByteAlignment += size;
+                     }
+                     m_pLastNewIns->data[1] = sizeOfArgsUpto16ByteAlignment;
+-                    m_pLastNewIns->data[2] = targetArgsSize;
+                 }
+             }
+             break;
+diff --git a/src/coreclr/interpreter/inc/intops.def b/src/coreclr/interpreter/inc/intops.def
+index 0657655b7ee..b6f17001830 100644
+--- a/src/coreclr/interpreter/inc/intops.def
++++ b/src/coreclr/interpreter/inc/intops.def
+@@ -397,8 +397,8 @@ OPDEF(INTOP_LDFLDA, "ldflda", 4, 1, 1, InterpOpInt)
+ // Calls
+ OPDEF(INTOP_CALL, "call", 4, 1, 1, InterpOpMethodHandle)
+ OPDEF(INTOP_CALL_NULLCHECK, "call.nullcheck", 4, 1, 1, InterpOpMethodHandle)
+-OPDEF(INTOP_CALLDELEGATE, "call.delegate", 6, 1, 1, InterpOpMethodHandle)
+-OPDEF(INTOP_CALLDELEGATE_TAIL, "call.delegate.tail", 6, 1, 1, InterpOpMethodHandle)
++OPDEF(INTOP_CALLDELEGATE, "call.delegate", 5, 1, 1, InterpOpMethodHandle)
++OPDEF(INTOP_CALLDELEGATE_TAIL, "call.delegate.tail", 5, 1, 1, InterpOpMethodHandle)
+ OPDEF(INTOP_CALLI, "calli", 6, 1, 2, InterpOpLdPtr)
+ OPDEF(INTOP_CALLVIRT, "callvirt", 5, 1, 1, InterpOpMethodHandle)
+ OPDEF(INTOP_CALL_PINVOKE, "call.pinvoke", 6, 1, 1, InterpOpMethodHandle) // inlined (no marshaling wrapper) pinvokes only
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 7b4485d6604..f482cdd8fad 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -2650,10 +2650,10 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+     }
+ 
+     int32_t next = m_callArgs;
+-    // The arguments without the first one, for delegates: their size, and the size of those before the first argument
+-    // that is aligned to INTERP_STACK_ALIGNMENT
+-    int32_t targetArgsSize      = 0;
+-    int32_t sizeBeforeAlignment = -1;
++    // For delegates: the size of the arguments after the first one, up to the first argument that is aligned to
++    // INTERP_STACK_ALIGNMENT
++    int32_t sizeBeforeAlignment = 0;
++    bool    foundAligned        = false;
+     for (CallArg& arg : call->gtArgs.Args())
+     {
+         switch (arg.GetWellKnownArg())
+@@ -2670,14 +2670,13 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+         ClassLayout* layout = varTypeIsStruct(arg.GetSignatureType()) ? arg.GetSignatureLayout() : nullptr;
+         bool         first  = (next == m_callArgs);
+         EmitArg(PlaceArg(&next, layout), arg);
+-        if (!first)
++        if (!first && !foundAligned)
+         {
+-            if ((sizeBeforeAlignment < 0) &&
+-                (InterpClassifier::ArgAlignment(m_compiler, layout) == INTERP_STACK_ALIGNMENT))
++            foundAligned = (InterpClassifier::ArgAlignment(m_compiler, layout) == INTERP_STACK_ALIGNMENT);
++            if (!foundAligned)
+             {
+-                sizeBeforeAlignment = targetArgsSize;
++                PlaceArg(&sizeBeforeAlignment, layout);
+             }
+-            PlaceArg(&targetArgsSize, layout);
+         }
+     }
+     m_maxCallArgs = max(m_maxCallArgs, next - m_callArgs);
+@@ -2705,8 +2704,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+     }
+     else if (call->IsDelegateInvoke())
+     {
+-        Emit(INTOP_CALLDELEGATE, dst, m_callArgs, DataItem(call->gtCallMethHnd),
+-             (sizeBeforeAlignment >= 0) ? sizeBeforeAlignment : targetArgsSize, targetArgsSize);
++        Emit(INTOP_CALLDELEGATE, dst, m_callArgs, DataItem(call->gtCallMethHnd), sizeBeforeAlignment);
+     }
+     else if (call->IsVirtualVtable())
+     {
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 8839706cdca..21e9f4fd664 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -3657,7 +3657,7 @@ INTOP_LABEL(CALLI_OR_TAIL)
+                         {
+                             targetMethod = pCacheEntry->pTargetMD;
+                             LOCAL_VAR(callArgsOffset, Object*) = OBJECTREFToObject(pDelegate->GetTarget());
+-                            ip += 6;
++                            ip += 5;
+                             INTOP_GOTO(CALL_INTERP_METHOD);
+                         }
+                     }
+@@ -3677,7 +3677,6 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+                     // Argument sizes used for open virtual delegate dispatch to remove the delegate object
+                     // from the argument list while preserving 16-byte alignment for V128 arguments.
+                     int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
+-                    int32_t targetArgsSize = ip[5];
+ 
+                     // The optimizing compiler may allocate the delegate in the frame, so it is not always an object on the heap.
+                     DelegateObject* delegateObj = LOCAL_VAR(callArgsOffset, DelegateObject*);
+@@ -3721,31 +3720,27 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+                         }
+ 
+                         // Not before the null checks above: they throw at ip.
+-                        ip += 6;
++                        ip += 5;
+ 
+                         PTR_InterpByteCodeStart targetIp;
+                         if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
+                         {
+                             targetIp = PrepareInterpreterCode(targetMethod, pFrame, pInterpreterFrame, ip);
+                         }
+-                        if ((targetIp != NULL) || isOpenVirtual)
++                        // Compiled code is called through the shuffle thunk below, and so is an interpreted method when the frames
++                        // take INTERP_FRAME_LIST_SIZE. The caller reports the arguments at their old places until the call returns,
++                        // so they must not move.
++                        if ((targetIp != NULL) && (LIKELY((TADDR)pFrame > frameListEnd) || frameNeedsTailcallUpdate))
+                         {
+-                            // Nothing triggers a GC between ShiftDelegateCallArgs and the call, because the code and the call
+-                            // stub are ready. The arguments are not reported to the GC once they are shifted.
+-#ifndef TARGET_WASMARCH
+-                            if (((targetIp == NULL) || UNLIKELY((TADDR)pFrame <= frameListEnd)) && (targetMethod->GetCalliCookie() == NULL))
+-                            {
+-                                pFrame->ip = ip;
+-                                InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
+-                            }
+-#endif // !TARGET_WASMARCH
+-                            ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, (targetIp != NULL) ? targetIp->Method->argsSize : targetArgsSize);
++                            // Nothing triggers a GC between ShiftDelegateCallArgs and the call, because the code is ready. The
++                            // target reports the arguments at their new places.
++                            ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetIp->Method->argsSize);
+                             INTOP_GOTO(CALL_OR_TAILCALL_INTERP_METHOD);
+                         }
+                     }
+                     else
+                     {
+-                        ip += 6;
++                        ip += 5;
+                     }
+ 
+                     // Re-read the delegate from its slot: PrepareInterpreterCode above can trigger a GC.
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+new file mode 100644
+index 00000000000..04509233482
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+@@ -0,0 +1,52 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.Intrinsics;
++using Xunit;
++
++// Interpreted code calls compiled code through open virtual delegates. A GC during the call moves the object in the struct argument.
++public class OpenVirtualDelegateGC
++{
++    private static readonly object[] s_garbage = new object[100];
++    private static object s_object;
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        Target target = new();
++        StructDelegate structDelegate = typeof(TargetBase).GetMethod("StructMethod").CreateDelegate<StructDelegate>();
++        VectorDelegate vectorDelegate = typeof(TargetBase).GetMethod("VectorMethod").CreateDelegate<VectorDelegate>();
++
++        for (int i = 0; i < 10; i++)
++        {
++            object result = CallTarget(structDelegate, target, CreateStruct());
++            Assert.Same(s_object, result);
++
++            result = CallVectorTarget(vectorDelegate, target, CreateStruct());
++            Assert.Same(s_object, result);
++        }
++    }
++
++    // DOTNET_Interpreter has this name
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CallTarget(StructDelegate structDelegate, Target target, LargeStruct largeStruct) =>
++        structDelegate(target, 1, largeStruct, "text");
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CallVectorTarget(VectorDelegate vectorDelegate, Target target, LargeStruct largeStruct) =>
++        vectorDelegate(target, 1, largeStruct, Vector128.Create(6, 7, 8, 9), "text");
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static LargeStruct CreateStruct()
++    {
++        // The GC moves the object to the place of the garbage before it
++        for (int i = 0; i < s_garbage.Length; i++)
++            s_garbage[i] = new byte[100];
++
++        s_object = new byte[100];
++        Array.Clear(s_garbage);
++        return new LargeStruct { Value1 = 2, Value2 = 3, Value3 = 4, Value4 = 5, Object = s_object };
++    }
++}
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+new file mode 100644
+index 00000000000..346fd52a7a9
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+@@ -0,0 +1,18 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>true</Optimize>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="CallTarget" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGC.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="OpenVirtualDelegateGCTarget.csproj" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+new file mode 100644
+index 00000000000..8e3df19de6a
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+@@ -0,0 +1,45 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.Intrinsics;
++
++// In its own assembly, because the interpreter is used for all methods of the assembly that has the method in DOTNET_Interpreter
++public struct LargeStruct
++{
++    public long Value1;
++    public long Value2;
++    public long Value3;
++    public long Value4;
++    public object Object;
++}
++
++public delegate object StructDelegate(TargetBase target, int value, LargeStruct largeStruct, string text);
++public delegate object VectorDelegate(TargetBase target, int value, LargeStruct largeStruct, Vector128<int> vector, string text);
++
++public abstract class TargetBase
++{
++    public abstract object StructMethod(int value, LargeStruct largeStruct, string text);
++    public abstract object VectorMethod(int value, LargeStruct largeStruct, Vector128<int> vector, string text);
++}
++
++public class Target : TargetBase
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override object StructMethod(int value, LargeStruct largeStruct, string text)
++    {
++        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++        return IsExpected(value, largeStruct, text) ? largeStruct.Object : null;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override object VectorMethod(int value, LargeStruct largeStruct, Vector128<int> vector, string text)
++    {
++        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++        return IsExpected(value, largeStruct, text) && vector == Vector128.Create(6, 7, 8, 9) ? largeStruct.Object : null;
++    }
++
++    private static bool IsExpected(int value, LargeStruct largeStruct, string text) =>
++        value == 1 && largeStruct.Value1 == 2 && largeStruct.Value2 == 3 && largeStruct.Value3 == 4 && largeStruct.Value4 == 5 && text == "text";
++}
+diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+new file mode 100644
+index 00000000000..1f67d1cfa0d
+--- /dev/null
++++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+@@ -0,0 +1,9 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGCTarget.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/Optimizer/OpenVirtualDelegateGC_Optimizer.csproj b/src/tests/JIT/interpreter/Optimizer/OpenVirtualDelegateGC_Optimizer.csproj
+new file mode 100644
+index 00000000000..96e774c7d91
+--- /dev/null
++++ b/src/tests/JIT/interpreter/Optimizer/OpenVirtualDelegateGC_Optimizer.csproj
+@@ -0,0 +1,22 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <DisableProjectBuild Condition="'$(TargetArchitecture)' != 'x64' and '$(TargetArchitecture)' != 'arm64'">true</DisableProjectBuild>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <!-- Interpret this assembly and compile the target. Methods are optimized on their first call. -->
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="CallTarget" />
++    <CLRTestEnvironmentVariable Include="DOTNET_InterpTieredCompilation" Value="2" />
++    <CLRTestEnvironmentVariable Include="DOTNET_InterpTieringThreshold" Value="1" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="../OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs" />
++    <ProjectReference Include="../OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+
+

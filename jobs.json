@@ -1,5 +1,4 @@
 [
-  {"task": "lto-intel-cases", "arch": "x64", "os": "macos-15-intel"},
-  {"task": "lto-intel-overflow", "arch": "x64", "os": "macos-15-intel"},
-  {"task": "lto-intel-tests", "arch": "x64", "os": "macos-15-intel"}
+  {"task": "r46-main-next-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-main-next-checked", "arch": "x64", "os": "windows-2022"}
 ]

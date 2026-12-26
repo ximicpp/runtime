@@ -159,6 +159,8 @@ elif step in ("check-before", "check-after"):
     check(step[6:])
 elif step == "result":
     ok, text = True, [f"## {task}, {system} {arch}", ""]
+    # The copy of the runtime that a task compares with is too large for the results
+    shutil.rmtree(results / "Core_Root_main", ignore_errors=True)
     phases = ("after",) if "release" in settings else ("before", "after")
     for phase in phases:
         file = results / f"{phase}.txt"
