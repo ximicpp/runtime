@@ -1,3 +1,3 @@
 [
-  {"task": "lto-intel-tests", "arch": "x64", "os": "macos-15-intel"}
+  {"task": "filter-slots-gc", "arch": "x64", "os": "ubuntu-24.04"}
 ]
