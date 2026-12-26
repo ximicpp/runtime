@@ -257,7 +257,7 @@ if "tests" in parts:
     git("checkout", "-q", "HEAD", "--", "eng", "src")
     directories = "baseservices/exceptions baseservices/threading baseservices/compilerservices GC/API GC/Features Interop/PInvoke Interop/UnmanagedCallersOnly Exceptions Loader/AssemblyDependencyResolver".split()
     directories = [d for d in directories if (repo / "src/tests" / d).is_dir()]
-    subprocess.run(["src/tests/build.sh", arch, "release", *(f"-dir:{d}" for d in directories)], cwd=repo, env={**os.environ, "BuildAllTestsAsStandalone": "true"}, check=True)
+    subprocess.run(["src/tests/build.sh", arch, "release", *(f"-tree:{d}" for d in directories)], cwd=repo, env={**os.environ, "BuildAllTestsAsStandalone": "true"}, check=True)
     layout = repo / f"artifacts/tests/coreclr/osx.{arch}.Release"
     core = {}
     for r in pair:
@@ -266,6 +266,8 @@ if "tests" in parts:
         [((core[r] / n).unlink(missing_ok=True), shutil.copy2(roots[r] / n, core[r] / n)) for n in
          ("libcoreclr.dylib", "libclrjit.dylib", "libclrgc.dylib", "libclrgcexp.dylib", "libSystem.Native.dylib", "corerun") if (roots[r] / n).exists()]
     scripts = sorted(f for f in layout.rglob("*.sh") if "Core_Root" not in f.parts and f.with_suffix(".dll").exists())
+    if len(scripts) < 100:
+        problems.append(f"only {len(scripts)} tests of the repository were built")
 
     def test(script, r):
         try:
