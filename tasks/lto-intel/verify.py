@@ -13,6 +13,8 @@ p.add_argument("--phase", required=True)
 p.add_argument("--out", required=True)
 p.add_argument("--core-root")
 p.add_argument("--tests")
+p.add_argument("--trees", default="baseservices,Exceptions,GC/API,GC/Features,GC/Coverage,Interop,Loader,async,reflection,Regressions,tracing")
+p.add_argument("--least", type=int, default=300, help="the tests that must pass at least")
 p.add_argument("--parts", default="cases,dumps,single,stress,overflow", help="also: tests")
 p.add_argument("--minutes", type=int, default=45, help="time for the checks")
 p.add_argument("--roots", nargs=2, help="use these two directories (without, with LTO) and build nothing")
@@ -255,9 +257,8 @@ if "small" in parts:
 
 if "tests" in parts:
     git("checkout", "-q", "HEAD", "--", "eng", "src")
-    directories = "baseservices/exceptions baseservices/threading baseservices/compilerservices GC/API GC/Features Interop/PInvoke Interop/UnmanagedCallersOnly Exceptions Loader/AssemblyDependencyResolver".split()
-    directories = [d for d in directories if (repo / "src/tests" / d).is_dir()]
-    subprocess.run(["src/tests/build.sh", arch, "release", *(f"-tree:{d}" for d in directories)], cwd=repo, env={**os.environ, "BuildAllTestsAsStandalone": "true"}, check=True)
+    trees = [t for t in a.trees.split(",") if (repo / "src/tests" / t).is_dir()]
+    subprocess.run(["src/tests/build.sh", arch, "release", *(f"-tree:{t}" for t in trees)], cwd=repo, env={**os.environ, "BuildAllTestsAsStandalone": "true"}, check=True)
     layout = repo / f"artifacts/tests/coreclr/osx.{arch}.Release"
     core = {}
     for r in pair:
@@ -266,8 +267,6 @@ if "tests" in parts:
         [((core[r] / n).unlink(missing_ok=True), shutil.copy2(roots[r] / n, core[r] / n)) for n in
          ("libcoreclr.dylib", "libclrjit.dylib", "libclrgc.dylib", "libclrgcexp.dylib", "libSystem.Native.dylib", "corerun") if (roots[r] / n).exists()]
     scripts = sorted(f for f in layout.rglob("*.sh") if "Core_Root" not in f.parts and f.with_suffix(".dll").exists())
-    if len(scripts) < 100:
-        problems.append(f"only {len(scripts)} tests of the repository were built")
 
     def test(script, r):
         try:
@@ -279,6 +278,9 @@ if "tests" in parts:
     for r in pair:
         with ThreadPoolExecutor(3) as pool:
             codes[r] = list(pool.map(lambda f: "not run" if time.time() > deadline else test(f, r), scripts))
+    ran = min(sum(c in (0, 100) for c in codes[r]) for r in pair)
+    if ran < a.least:
+        problems.append(f"only {ran} tests passed, at least {a.least} expected")
     different = [(f, x, y) for f, x, y in zip(scripts, codes["base"], codes["lto"]) if x != y]
     # Tests that depend on timing: look at each one again, alone
     again = [(f, [test(f, "base") for _ in range(3)], [test(f, "lto") for _ in range(3)]) for f, x, y in different if "not run" not in (x, y)]
