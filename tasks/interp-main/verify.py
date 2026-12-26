@@ -240,6 +240,8 @@ if a.hunt:
                     # Not the known late unload, so the whole output is needed
                     print(f"=== OTHER FAILURE {mode} run {i}{' on two processors' if PREFIX else ''}, {seconds} s, {len(text)} characters", text[:20000], "=== end of the output", sep="\n", flush=True)
                     (out / f"failed-{mode}-{i}.txt").write_text(text, encoding="utf-8")
+                    # No other run is active now, so what is left belongs to the failed ones
+                    print("=== left in the temp directory", *sorted(f"{x} {x.lstat().st_size}" for d in pathlib.Path(base.get("TMPDIR", "/tmp")).glob("AssemblyOnDisk-*") for x in (d, *d.rglob("*"))), "===", sep="\n", flush=True)
                     failures.append(f"{mode} run {i}")
                 if code not in ("100", "101"):
                     print(f"=== CRASH {mode} run {i}{' on two processors' if PREFIX else ''}, exit code {code} {message}", text[-2500:], sep="\n", flush=True)
