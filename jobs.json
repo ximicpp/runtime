@@ -1,5 +1,5 @@
 [
+  {"task": "interp-main-hunt-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
   {"task": "interp-final-hunt-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-final-hunt-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-main-hunt-release", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "interp-final-hunt-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]
