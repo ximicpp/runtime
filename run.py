@@ -72,9 +72,10 @@ def build_tests():
         environment = {"BuildAllTestsAsStandalone": "true"} if tests.get("standalone") else None
         kind = "tree" if tests.get("tree") else "dir"
         if UNIX:
-            run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests["dirs"]), *settings.get("test_arguments", []), env=environment)
+            run("src/tests/build.sh", arch, "checked", *(f"-{kind}:{d}" for d in tests.get("dirs", [])), *(f"-test:{f}" for f in tests.get("projects", [])), *settings.get("test_arguments", []), env=environment)
             continue
-        directories = [a for d in tests["dirs"] for a in (kind, d.replace("/", "\\"))]
+        directories = [a for d in tests.get("dirs", []) for a in (kind, d.replace("/", "\\"))]
+        directories += [a for f in tests.get("projects", []) for a in ("test", f.replace("/", "\\"))]
         priority = ("priority", "1") if "-priority1" in settings.get("test_arguments", []) else ()
         run("cmd", "/d", "/c", "src\\tests\\build.cmd", arch, "checked", *directories, *priority, env=environment)
     disk("with the tests")
@@ -127,6 +128,11 @@ if step == "source":
         run("git", "apply", "--index", *patches)
         run("git", "-c", "user.name=check", "-c", "user.email=check@localhost", "commit", "-q", "-m", "patched")
     run("git", "show", "--stat", "--format=")
+    if "tree" in settings:
+        tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+        if tree != settings["tree"]:
+            sys.exit(f"The tree is {tree}, not {settings['tree']}")
+        print("tree", tree)
     disk("with the sources")
 elif step in ("build-before", "check-before") and "release" in settings:
     print("Nothing to do, this task has only one build")
