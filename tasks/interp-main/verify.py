@@ -21,6 +21,8 @@ p.add_argument("--without-optimizer", action="store_true", help="only run the te
 p.add_argument("--jit-too", default="", help="this test must also pass as compiled code")
 p.add_argument("--main", action="store_true", help="a build of main, it has no optimizer")
 p.add_argument("--wait-repeat", type=int, default=0, metavar="TIMES", help="run the unload tests more often, without and with a longer wait")
+p.add_argument("--wait-modes", default="old,new,new-background,new-ahead-only,new-lookahead", help="only these modes in --wait-repeat")
+p.add_argument("--waits", default="0,30", help="only these waits in --wait-repeat")
 p.add_argument("--all-modes", action="store_true", help="run every test in every mode, not only the tests of the interpreter")
 p.add_argument("--ahead-repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often, with methods that are compiled ahead")
 a = p.parse_args()
@@ -85,6 +87,22 @@ REFERENCE = "jit" if a.without_optimizer else "old"
 
 
 PREFIX = []
+
+
+def kinds(results, title):
+    """Why every failed run failed: the exception and the first line of the test in its stack. Shows a whole output of each kind"""
+    found, lines = Counter(), []
+    for code, text in results:
+        problem = next((re.sub(r"Context \d+ did", "Context N did", l.strip())[:160] for l in text.splitlines() if re.match(r"\S*(Exception|Error)\b.*", l) or "Fatal error" in l), "no exception")
+        problem = re.sub(r"Values differ.*", "Values differ", problem)
+        place = next((m[1] for m in re.finditer(r"[\\/]src[\\/]tests[\\/].*?([^\\/:]+\.cs:line \d+)", text)), "no place")
+        kind = f"exit code {code}, {problem}, {place}"
+        found[kind] += 1
+        if found[kind] == 1:
+            print(f"=== FIRST OF ITS KIND {title}: {kind}", text[:20000], "=== end of the output", sep="\n", flush=True)
+    for kind, number in found.most_common():
+        lines.append(f"\n    - KIND {number} x {kind}")
+    return "".join(lines)
 
 
 def run(name, dll, mode, extra={}, arguments=()):
@@ -225,7 +243,7 @@ if a.hunt:
     shown, notes = 0, []
     for mode, part in (("old", 1),) if a.main else [(m, 1) for m in a.hunt_modes.split(",")] if a.hunt_modes else (("new-lookahead", 1), ("new-ahead-only", 2), ("new-background", 2), ("new", 8), ("old", 8)):
         times = int(a.hunt[1]) // part
-        codes, reports, start = Counter(), Counter(), time.time()
+        codes, reports, start, bad = Counter(), Counter(), time.time(), []
         for first in range(0, times, 400):
             # A third of the runs share two processors, so the process more often ends while a thread still compiles
             PREFIX[:] = ["taskset", "-c", "0,1"] if first // 400 % 3 == 2 else []
@@ -233,6 +251,8 @@ if a.hunt:
                 results = list(pool.map(lambda i: (i, *run(f"hunt-{i}", dll, mode, {"UNLOAD_WAIT": a.hunt_wait, "UNLOAD_ABORT": "1"})), range(first, min(first + 400, times))))
             for i, ok, code, message, seconds, text in results:
                 codes[code] += 1
+                if not ok:
+                    bad.append((code, text))
                 reports.update(l.strip() for l in text.splitlines() if l.startswith("REPORT: ") and "deleted at once" not in l)
                 if code == "101" and "RETRY LOOP" in text and sum(codes.values()) - codes["100"] <= 20:
                     print(f"=== example {mode} run {i}{' on two processors' if PREFIX else ''}", text[-1500:], sep="\n", flush=True)
@@ -263,7 +283,7 @@ if a.hunt:
                 log.unlink()
         count += 1
         crashes = {k: v for k, v in codes.items() if k not in ("100", "101")}
-        notes.append(f"- {a.hunt[0]} {mode}: {times} runs in {time.time() - start:.0f} s, exit codes {dict(codes)}" + "".join(f"\n    - {n} x {t}" for t, n in sorted(reports.items())))
+        notes.append(f"- {a.hunt[0]} {mode}: {times} runs in {time.time() - start:.0f} s, exit codes {dict(codes)}" + "".join(f"\n    - {n} x {t}" for t, n in sorted(reports.items())) + kinds(bad, f"{a.hunt[0]} {mode}"))
         print(notes[-1], flush=True)
         if crashes:
             failures.append(f"{mode} crashes {crashes}")
@@ -384,8 +404,8 @@ for name, dll in programs.items():
                 log.unlink()
     if last in ("GenericVirtualMethod", "ResolvedFromDifferentContext", "AssemblyOnDisk", "collectible-alc") and a.wait_repeat:
         # The loops of these tests wait UNLOAD_WAIT milliseconds, see the patch
-        for mode in ("old", "jit") if a.main else ("old", "new", "new-background", "new-ahead-only", "new-lookahead"):
-            for wait in ("0", "30"):
+        for mode in ("old", "jit") if a.main else a.wait_modes.split(","):
+            for wait in a.waits.split(","):
                 with ThreadPoolExecutor(os.cpu_count()) as pool:
                     results = list(pool.map(lambda i: run(f"{name}.wait{wait}-{i}", dll, mode, {"UNLOAD_WAIT": wait}), range(a.wait_repeat)))
                 wrong = Counter(x[1] for x in results if not x[0])
@@ -395,7 +415,8 @@ for name, dll in programs.items():
                 reports = Counter(l.strip() for x in results for l in x[4].splitlines() if l.startswith("REPORT: ") or "Could not unload" in l)
                 for text, number in sorted(reports.items()):
                     notes[-1] += f"\n    - {number} x {text}"
-                if reports:
+                notes[-1] += kinds([(x[1], x[4]) for x in results if not x[0]], f"{last} {mode}")
+                if reports or wrong:
                     print(notes[-1], flush=True)
                 for example in [x[4] for x in results if not x[0]][:2]:
                     print("--- example", example[-3000:], "---", sep="\n", flush=True)
