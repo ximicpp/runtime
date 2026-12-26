@@ -1,6 +1,6 @@
-From f9c698e29ff2c7dbd8b438b78232ae4e92cf56b2 Mon Sep 17 00:00:00 2001
+From e1839d6711e47431201fdd98167a3c54c50a9d67 Mon Sep 17 00:00:00 2001
 From: ximicpp <5916921+ximicpp@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 20:26:40 -0800
+Date: Fri, 25 Dec 2026 21:43:18 -0800
 Subject: [PATCH] [clr-interp] Keep the result of a resumed async method that
  catches an exception
 
@@ -11,9 +11,9 @@ are popped, so the next compacting GC moved the object without updating the
 pointer. Protect it in an outer function, whose frame is above.
 ---
  src/coreclr/vm/interpexec.cpp                 |  32 ++++--
- .../async/gc-after-catch/gc-after-catch.cs    | 103 ++++++++++++++++++
+ .../async/gc-after-catch/gc-after-catch.cs    | 104 ++++++++++++++++++
  .../gc-after-catch/gc-after-catch.csproj      |   5 +
- 3 files changed, 133 insertions(+), 7 deletions(-)
+ 3 files changed, 134 insertions(+), 7 deletions(-)
  create mode 100644 src/tests/async/gc-after-catch/gc-after-catch.cs
  create mode 100644 src/tests/async/gc-after-catch/gc-after-catch.csproj
 
@@ -87,10 +87,10 @@ index 9b622a675b6..d3f40623217 100644
  {
 diff --git a/src/tests/async/gc-after-catch/gc-after-catch.cs b/src/tests/async/gc-after-catch/gc-after-catch.cs
 new file mode 100644
-index 00000000000..42c7aedec11
+index 00000000000..6246865c732
 --- /dev/null
 +++ b/src/tests/async/gc-after-catch/gc-after-catch.cs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,104 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -192,6 +192,7 @@ index 00000000000..42c7aedec11
 +    }
 +
 +    [Fact]
++    [SkipOnCoreClr("Allocates too many objects for GC stress.", RuntimeTestModes.AnyGCStress)]
 +    public static void TestEntryPoint() => Run().GetAwaiter().GetResult();
 +}
 diff --git a/src/tests/async/gc-after-catch/gc-after-catch.csproj b/src/tests/async/gc-after-catch/gc-after-catch.csproj

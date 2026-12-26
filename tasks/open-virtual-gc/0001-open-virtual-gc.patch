@@ -1,4 +1,4 @@
-From e231e0fd31b23d6f4388ca18de9d296d4d264ce9 Mon Sep 17 00:00:00 2001
+From 5fcbedf882ebf259ad617d4c99db8c8ef997e69c Mon Sep 17 00:00:00 2001
 Subject: [PATCH] [clr-interp] Create the call stub before the arguments of an
  open virtual delegate move
 
@@ -40,7 +40,7 @@ index 9b622a675b6..3b15f692932 100644
                              goto CALL_INTERP_METHOD;
 diff --git a/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
 new file mode 100644
-index 00000000000..506679899b7
+index 00000000000..5a686cbd480
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
 @@ -0,0 +1,88 @@
@@ -88,7 +88,7 @@ index 00000000000..506679899b7
 +                for (int j = 0; j < 10 && s_callsFinished <= i; j++)
 +                    GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
 +            }
-+        });
++        }) { IsBackground = true };
 +        thread.Start();
 +
 +        int failed = 0;

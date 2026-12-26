@@ -4,3 +4,4 @@
   {"task": "tailcall-localloc", "arch": "x64", "os": "windows-2022"},
   {"task": "tailcall-localloc", "arch": "x64", "os": "ubuntu-24.04"}
 ]
+

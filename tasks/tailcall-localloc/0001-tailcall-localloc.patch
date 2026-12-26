@@ -1,6 +1,6 @@
-From f523bfb90cad0e774765ec131135d443f8679302 Mon Sep 17 00:00:00 2001
+From 63c230954897533ea3a98f2b208f2c5f83b1da0b Mon Sep 17 00:00:00 2001
 From: ximicpp <5916921+ximicpp@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 20:46:03 -0800
+Date: Fri, 25 Dec 2026 21:43:17 -0800
 Subject: [PATCH] [clr-interp] Free localloc memory at an explicit tail call
 
 The called method reuses the frame, but it only frees localloc memory if it
@@ -9,18 +9,27 @@ uses localloc itself, so the memory of the caller stayed allocated.
 Also use memmove for the arguments, because they can overlap with the start
 of the frame, where they are moved to.
 ---
- src/coreclr/vm/interpexec.cpp                 |  7 +-
- .../TailCallLocalloc/TailCallLocalloc.il      | 90 +++++++++++++++++++
- .../TailCallLocalloc/TailCallLocalloc.ilproj  | 14 +++
- 3 files changed, 108 insertions(+), 3 deletions(-)
+ src/coreclr/vm/interpexec.cpp                 |  15 +-
+ .../TailCallLocalloc/TailCallLocalloc.il      | 153 ++++++++++++++++++
+ .../TailCallLocalloc/TailCallLocalloc.ilproj  |  14 ++
+ 3 files changed, 176 insertions(+), 6 deletions(-)
  create mode 100644 src/tests/JIT/interpreter/TailCallLocalloc/TailCallLocalloc.il
  create mode 100644 src/tests/JIT/interpreter/TailCallLocalloc/TailCallLocalloc.ilproj
 
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 9b622a675b6..4761a5927a8 100644
+index 9b622a675b6..afccbe28ea9 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
-@@ -1474,10 +1474,11 @@ static void UpdateFrameForTailCall(InterpMethodContextFrame *pFrame, PTR_InterpB
+@@ -1469,15 +1469,19 @@ static MethodDesc* ResolveOpenVirtualDelegateTarget(DELEGATEREF delegateObj, Obj
+     return ResolveVirtualCallTarget(pDeclMD, pThisObj, pThisObj->GetMethodTable());
+ }
+ 
+-static void UpdateFrameForTailCall(InterpMethodContextFrame *pFrame, PTR_InterpByteCodeStart targetIp, int8_t *callArgsAddress)
++static void UpdateFrameForTailCall(InterpThreadContext *pThreadContext, InterpMethodContextFrame *pFrame, PTR_InterpByteCodeStart targetIp, int8_t *callArgsAddress)
+ {
++    // Free the memory that this method allocated with localloc
++    pThreadContext->frameDataAllocator.PopInfo(pFrame);
++
      InterpMethod *pTargetMethod = targetIp->Method;
      // Move args from callArgsOffset to start of stack frame.
      _ASSERTE(pTargetMethod->CheckIntegrity());
@@ -34,21 +43,31 @@ index 9b622a675b6..4761a5927a8 100644
      // Reuse current stack frame. We discard the call insn's returnOffset because it's not important and tail calls are
      //  required to be followed by a ret, so we know nothing is going to read from stack[returnOffset] after the call.
      pFrame->ReInit(pFrame->pParent, targetIp, pFrame->pRetVal, pFrame->pStack);
-@@ -3817,7 +3818,7 @@ CALL_INTERP_METHOD:
+@@ -3673,7 +3677,7 @@ SWITCH_OPCODE:
+                             if (frameNeedsTailcallUpdate)
+                             {
+                                 ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, pTargetMethod->argsSize);
+-                                UpdateFrameForTailCall(pFrame, targetIp, LOCAL_VAR_ADDR(callArgsOffset, int8_t));
++                                UpdateFrameForTailCall(pThreadContext, pFrame, targetIp, LOCAL_VAR_ADDR(callArgsOffset, int8_t));
+                                 frameNeedsTailcallUpdate = false;
+                             }
+                             else
+@@ -3817,8 +3821,7 @@ CALL_INTERP_METHOD:
  #if defined(TARGET_BROWSER) && defined(PERFTRACING_DISABLE_THREADS)
                          BrowserProfiler_OnMethodLeave(pMethod->methodHnd);
  #endif
 -                        InterpMethod* pTargetMethod = targetIp->Method;
-+                        pThreadContext->frameDataAllocator.PopInfo(pFrame); // the memory of localloc
-                         UpdateFrameForTailCall(pFrame, targetIp, callArgsAddress);
+-                        UpdateFrameForTailCall(pFrame, targetIp, callArgsAddress);
++                        UpdateFrameForTailCall(pThreadContext, pFrame, targetIp, callArgsAddress);
                          frameNeedsTailcallUpdate = false;
                      }
+                     else
 diff --git a/src/tests/JIT/interpreter/TailCallLocalloc/TailCallLocalloc.il b/src/tests/JIT/interpreter/TailCallLocalloc/TailCallLocalloc.il
 new file mode 100644
-index 00000000000..c8f0891f807
+index 00000000000..c90029f37fb
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/TailCallLocalloc/TailCallLocalloc.il
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,153 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -64,6 +83,7 @@ index 00000000000..c8f0891f807
 +{
 +    .field private static native uint s_lowest
 +    .field private static native uint s_highest
++    .field private static class [System.Runtime]System.Func`2<int32, int32> s_addOne
 +
 +    .method private static int32 AddOne(int32 x) cil managed noinlining
 +    {
@@ -104,19 +124,30 @@ index 00000000000..c8f0891f807
 +        ret
 +    }
 +
-+    .method public hidebysig static int32 Main() cil managed
++    .method private static int32 AllocateAndCallDelegate(int32 x) cil managed noinlining
 +    {
-+        .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = (
-+            01 00 00 00
-+        )
-+        .entrypoint
++        .maxstack 2
++        ldc.i4 0x10000
++        conv.u
++        localloc
++        call void TailCallLocalloc::Record(native uint)
++        ldsfld class [System.Runtime]System.Func`2<int32, int32> TailCallLocalloc::s_addOne
++        ldarg.0
++        tail. callvirt instance !1 class [System.Runtime]System.Func`2<int32, int32>::Invoke(!0)
++        ret
++    }
++
++    // 2,000 blocks of 64 KB, 125 MB in total
++    .method private static void CallMethods() cil managed noinlining
++    {
 +        .maxstack 2
 +        .locals init (int32 i)
 +        ldc.i4.m1
 +        conv.i
 +        stsfld native uint TailCallLocalloc::s_lowest
-+
-+        // 2,000 blocks of 64 KB, 125 MB in total
++        ldc.i4.0
++        conv.i
++        stsfld native uint TailCallLocalloc::s_highest
 +    Loop:
 +        ldloc.0
 +        call int32 TailCallLocalloc::Allocate(int32)
@@ -124,16 +155,67 @@ index 00000000000..c8f0891f807
 +        ldloc.0
 +        ldc.i4 2000
 +        blt.s Loop
++        ret
++    }
 +
-+        // The blocks use the same memory again, or at least memory nearby
++    // 2,000 blocks of 64 KB, 125 MB in total
++    .method private static void CallDelegates() cil managed noinlining
++    {
++        .maxstack 2
++        .locals init (int32 i)
++        ldc.i4.m1
++        conv.i
++        stsfld native uint TailCallLocalloc::s_lowest
++        ldc.i4.0
++        conv.i
++        stsfld native uint TailCallLocalloc::s_highest
++    Loop:
++        ldloc.0
++        call int32 TailCallLocalloc::AllocateAndCallDelegate(int32)
++        stloc.0
++        ldloc.0
++        ldc.i4 2000
++        blt.s Loop
++        ret
++    }
++
++    // The blocks use the same memory again, or at least memory nearby
++    .method private static bool IsMemoryReused() cil managed noinlining
++    {
++        .maxstack 2
 +        ldsfld native uint TailCallLocalloc::s_highest
 +        ldsfld native uint TailCallLocalloc::s_lowest
 +        sub
 +        ldc.i4 0x2000000
 +        conv.u
-+        blt.un.s Pass
++        clt.un
++        ret
++    }
++
++    .method public hidebysig static int32 Main() cil managed
++    {
++        .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = (
++            01 00 00 00
++        )
++        .entrypoint
++        .maxstack 2
++        call void TailCallLocalloc::CallMethods()
++        call bool TailCallLocalloc::IsMemoryReused()
++        brtrue.s Delegates
 +        ldc.i4.1
 +        ret
++
++    Delegates:
++        ldnull
++        ldftn int32 TailCallLocalloc::AddOne(int32)
++        newobj instance void class [System.Runtime]System.Func`2<int32, int32>::.ctor(object, native int)
++        stsfld class [System.Runtime]System.Func`2<int32, int32> TailCallLocalloc::s_addOne
++        call void TailCallLocalloc::CallDelegates()
++        call bool TailCallLocalloc::IsMemoryReused()
++        brtrue.s Pass
++        ldc.i4.2
++        ret
++
 +    Pass:
 +        ldc.i4.s 100
 +        ret

@@ -1,6 +1,6 @@
-From 6a85e1834c4aa264902b4354b9f7cadea86d9d4d Mon Sep 17 00:00:00 2001
+From a4ae24169979769bed3433c3e43ca56d671991c2 Mon Sep 17 00:00:00 2001
 From: ximicpp <5916921+ximicpp@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 20:51:55 -0800
+Date: Fri, 25 Dec 2026 21:43:19 -0800
 Subject: [PATCH] Fix a crash in the event rundown while collectible assemblies
  unload
 
@@ -9,10 +9,10 @@ collectible loader allocators of its code heaps alive and skips the ones that
 are already being unloaded, so m_delayUnload is not needed anymore.
 ---
  src/coreclr/vm/codeman.cpp                    | 62 ++++++++------
- src/coreclr/vm/codeman.h                      | 13 ++-
+ src/coreclr/vm/codeman.h                      | 15 +++-
  .../eventpipe/rundownunload/rundownunload.cs  | 80 +++++++++++++++++++
  .../rundownunload/rundownunload.csproj        | 18 +++++
- 4 files changed, 145 insertions(+), 28 deletions(-)
+ 4 files changed, 146 insertions(+), 29 deletions(-)
  create mode 100644 src/tests/tracing/eventpipe/rundownunload/rundownunload.cs
  create mode 100644 src/tests/tracing/eventpipe/rundownunload/rundownunload.csproj
 
@@ -105,7 +105,7 @@ index 641e3d4ac6e..5f8a11753af 100644
  
      ExecutableAllocator::ResetLazyPreferredRangeHint();
 diff --git a/src/coreclr/vm/codeman.h b/src/coreclr/vm/codeman.h
-index 643efbe033d..9d31a38a6a3 100644
+index 643efbe033d..9bcd39f1ec1 100644
 --- a/src/coreclr/vm/codeman.h
 +++ b/src/coreclr/vm/codeman.h
 @@ -1894,6 +1894,16 @@ class CodeHeapIterator final
@@ -120,7 +120,7 @@ index 643efbe033d..9d31a38a6a3 100644
 +    public:
 +        HeapListStates() = default;
 +        HeapListStates(HeapListStates&&) = default;
-+        HeapListStates& operator=(HeapListStates&&) = default;
++        HeapListStates& operator=(HeapListStates&&) = delete;
 +        ~HeapListStates();
      };
  
@@ -134,6 +134,15 @@ index 643efbe033d..9d31a38a6a3 100644
      int32_t m_HeapsIndexNext;
      HeapList* m_pIteratorHeap;
      TADDR m_iteratorHeapEnd;
+@@ -1934,7 +1944,7 @@ public:
+     CodeHeapIterator(CodeHeapIterator const&) = delete;
+     CodeHeapIterator& operator=(CodeHeapIterator const&) = delete;
+     CodeHeapIterator(CodeHeapIterator&&) = default;
+-    CodeHeapIterator& operator=(CodeHeapIterator&&) = default;
++    CodeHeapIterator& operator=(CodeHeapIterator&&) = delete;
+ 
+     bool Next();
+ 
 @@ -2113,7 +2123,6 @@ private:
      // must hold critical section to access this structure.
      CUnorderedArray<DomainCodeHeapList*, 5> m_DomainCodeHeaps;
@@ -144,7 +153,7 @@ index 643efbe033d..9d31a38a6a3 100644
      Crst m_CodeHeapLock;
 diff --git a/src/tests/tracing/eventpipe/rundownunload/rundownunload.cs b/src/tests/tracing/eventpipe/rundownunload/rundownunload.cs
 new file mode 100644
-index 00000000000..aaa2c852827
+index 00000000000..e5231026432
 --- /dev/null
 +++ b/src/tests/tracing/eventpipe/rundownunload/rundownunload.cs
 @@ -0,0 +1,80 @@
@@ -172,9 +181,9 @@ index 00000000000..aaa2c852827
 +        private const int SessionCount = 50;
 +        private const long JitKeyword = 0x10;
 +
-+        [ActiveIssue("https://github.com/dotnet/runtime/issues/83051: not supported in net8", typeof(Utilities), nameof(Utilities.IsNativeAot))]
++        [ActiveIssue("Diagnostic IPC is not supported on these platforms.", TestPlatforms.Browser | TestPlatforms.Wasi | TestPlatforms.iOS | TestPlatforms.tvOS | TestPlatforms.MacCatalyst)]
 +        [SkipOnCoreClr("Tracing tests routinely time out with JIT stress and GC stress.", RuntimeTestModes.AnyGCStress | RuntimeTestModes.AnyJitStress)]
-+        [Fact]
++        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsCollectibleAssembliesSupported))]
 +        public static void TestEntryPoint()
 +        {
 +            using CancellationTokenSource stop = new();
