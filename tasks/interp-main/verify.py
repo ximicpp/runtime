@@ -253,7 +253,7 @@ for name, dll in programs.items():
         for log in out.glob(f"{name}.ahead*.log"):
             if len(wrong) == 0:
                 log.unlink()
-    if last in ("GenericVirtualMethod", "ResolvedFromDifferentContext", "AssemblyOnDisk") and a.wait_repeat:
+    if last in ("GenericVirtualMethod", "ResolvedFromDifferentContext", "AssemblyOnDisk", "collectible-alc") and a.wait_repeat:
         # The loops of these tests wait UNLOAD_WAIT milliseconds, see the patch
         for mode in ("old", "jit") if a.main else ("old", "new", "new-background", "new-ahead-only", "new-lookahead"):
             for wait in ("0", "30"):

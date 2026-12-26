@@ -141,3 +141,50 @@ index a623b40..1c53f9b 100644
              }
  
              if (assemblyRef.IsAlive)
+diff --git a/src/tests/async/collectible-alc/collectible-alc.cs b/src/tests/async/collectible-alc/collectible-alc.cs
+index 66eb116..e8c8124 100644
+--- a/src/tests/async/collectible-alc/collectible-alc.cs
++++ b/src/tests/async/collectible-alc/collectible-alc.cs
+@@ -23,6 +23,8 @@ public class Async2CollectibleAlc
+             GC.WaitForPendingFinalizers();
+         }
+ 
++        CollectMore(wr);
++
+         Assert.False(wr.IsAlive);
+     }
+ 
+@@ -45,6 +47,8 @@ public class Async2CollectibleAlc
+             GC.WaitForPendingFinalizers();
+         }
+ 
++        CollectMore(collectibleType);
++
+         Assert.False(collectibleType.IsAlive);
+     }
+ 
+@@ -125,6 +129,24 @@ public class Async2CollectibleAlc
+         return typeof(T).Name;
+     }
+ 
++    // Does the object go away with more collections?
++    private static void CollectMore(WeakReference reference)
++    {
++        string? wait = Environment.GetEnvironmentVariable("UNLOAD_WAIT");
++        if (string.IsNullOrEmpty(wait) || wait == "0" || !reference.IsAlive)
++        {
++            return;
++        }
++        int more = 0;
++        for (; reference.IsAlive && more < 200; more++)
++        {
++            System.Threading.Thread.Sleep(int.Parse(wait));
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++        Console.WriteLine(reference.IsAlive ? "REPORT: STILL ALIVE after 200 more collections" : $"REPORT: alive after the loop, gone after {more} more collections");
++    }
++
+     // Task[] to work around a compiler bug
+     private static async Task<string> FooAsync(Task[] t)
+     {
