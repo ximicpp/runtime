@@ -1,4 +1,6 @@
 [
-  {"task": "interp-fixed-libs-2", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-main-libs-2", "arch": "x64", "os": "windows-2025-vs2026"}
+  {"task": "interp-fixed-on-disk-1", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-fixed-on-disk-2", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-fixed-on-disk-3", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-fixed-async-unload", "arch": "x64", "os": "windows-2025-vs2026"}
 ]
