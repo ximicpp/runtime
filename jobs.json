@@ -1,4 +1,6 @@
 [
-  {"task": "r46-main-next-release", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-main-next-checked", "arch": "x64", "os": "windows-2022"}
+  {"task": "pr-139796", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "pr-139796", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "pr-139796", "arch": "x64", "os": "windows-2022"},
+  {"task": "pr-139796", "arch": "arm64", "os": "windows-11-arm"}
 ]
