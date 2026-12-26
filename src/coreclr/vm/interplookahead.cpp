@@ -11,6 +11,7 @@
 
 int InterpreterLookahead::s_maxWorkers = 0;
 thread_local bool InterpreterLookahead::t_isWorker = false;
+thread_local unsigned InterpreterLookahead::t_recursionDepth = 0;
 
 // A background thread exits when it has had nothing to do for this long
 static const DWORD WorkerTimeoutMs = 4000;
@@ -516,13 +517,21 @@ void InterpreterLookahead::StaticInitialize()
 #endif // FEATURE_MULTITHREADING
 }
 
-void InterpreterLookahead::AbortIfWorkerLacksStack()
+InterpreterLookahead::RecursionHolder::RecursionHolder()
 {
     STATIC_CONTRACT_THROWS;
 
-    if (t_isWorker && ((UINT_PTR)GetCurrentSP() < GetThread()->GetCachedStackSufficientExecutionLimit()))
+    const unsigned MaxDepth = 32;
+    const UINT_PTR StackPerLevel = sizeof(void*) * 4 * 1024; // for the exceptions on Windows, a generous estimate
+
+    if (t_isWorker)
     {
-        ThrowHR(E_ABORT);
+        if ((t_recursionDepth >= MaxDepth) ||
+            ((UINT_PTR)GetCurrentSP() < GetThread()->GetCachedStackSufficientExecutionLimit() + t_recursionDepth * StackPerLevel))
+        {
+            ThrowHR(E_ABORT);
+        }
+        t_recursionDepth++;
     }
 }
 

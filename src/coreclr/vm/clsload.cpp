@@ -3155,7 +3155,7 @@ ClassLoader::LoadTypeHandleForTypeKey_Body(
     }
 
 #ifdef FEATURE_INTERPRETER
-    InterpreterLookahead::AbortIfWorkerLacksStack(); // this can load many base classes and types of fields
+    InterpreterLookahead::RecursionHolder recursion; // this can load many base classes and types of fields
 #endif
 
     ReleaseHolder<PendingTypeLoadTable::Entry> pLoadingEntry;
