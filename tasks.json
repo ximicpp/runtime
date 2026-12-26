@@ -199,6 +199,7 @@
   "async-versions": {"base": "ee358105ac01d75539f3b08a5afd8230664af4ff", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["async/async-versions"], "standalone": true}], "after": "RESULT: original: invalid program; corrected: pass"},
   "aspnet-start": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "type-loading": {"base": "fbef21b333ace758a94592b5347367da462baf37", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["Loader", "reflection", "JIT/Generics", "Regressions/coreclr", "baseservices/typeequivalence", "baseservices/compilerservices"], "tree": true, "standalone": true}], "test_arguments": ["-priority1"], "after": "RESULT: all"},
+  "delay-limit": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "lookahead-apps": {"base": "6187f102561d44f43e3e5aec855c8add871d4c2a", "release": "clr.runtime+clr.corelib+clr.nativecorelib+clr.tools", "after": "RESULT: all"},
   "lookahead-time": {
     "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
