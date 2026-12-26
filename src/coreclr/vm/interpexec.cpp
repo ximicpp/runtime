@@ -4668,13 +4668,13 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                         uintptr_t context = LOCAL_VAR(ip[2], uintptr_t);
                         ip += ipAdjust;
                         Object* chainedContinuationObj = OBJECTREFToObject(chainedContinuation);
-                        *pDest = ObjectToOBJECTREF((Object*)Call_HELPER_FTN_P_PPIP(helperFtnGeneric, chainedContinuationObj, pContinuationType, pAsyncSuspendData->keepAliveOffset, (void*)context));
+                        *pDest = (Object*)Call_HELPER_FTN_P_PPIP(helperFtnGeneric, chainedContinuationObj, pContinuationType, pAsyncSuspendData->keepAliveOffset, (void*)context);
                     }
                     else
                     {
                         ip += ipAdjust;
                         Object* chainedContinuationObj = OBJECTREFToObject(chainedContinuation);
-                        *pDest = ObjectToOBJECTREF((Object*)Call_HELPER_FTN_P_PP(helperFtn, chainedContinuationObj, pContinuationType));
+                        *pDest = (Object*)Call_HELPER_FTN_P_PP(helperFtn, chainedContinuationObj, pContinuationType);
                     }
                     INTOP_NEXT;
                 }
