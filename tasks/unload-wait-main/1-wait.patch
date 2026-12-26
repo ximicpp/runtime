@@ -1,3 +1,21 @@
+diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
+index 0b75b8d..a8984dc 100644
+--- a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
++++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
+@@ -65,6 +65,13 @@ public class Program
+                 });
+ 
+             assemblyContext.Unload();
++            int wait = int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0");
++            if (wait > 0)
++            {
++                Thread.Sleep(wait);
++                GC.Collect();
++                GC.WaitForPendingFinalizers();
++            }
+         }
+         finally
+         {
 diff --git a/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs b/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
 index 786d4cc..6e29ded 100644
 --- a/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
