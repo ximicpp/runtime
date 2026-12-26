@@ -12,6 +12,7 @@ p.add_argument("--timeout", type=int, default=300)
 p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
+p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
 p.add_argument("--jit-too", default="", help="this test must also pass as compiled code")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
@@ -59,6 +60,10 @@ KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a meth
 # A test of the optimizer expects that this assembly is excluded
 NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1", "DOTNET_InterpTieringExcludeAssemblies": "InterpreterOptimizerExcludedLib"}
 MODES = {"jit": {}, "old": OLD, "new": NEW, "new-background": {**NEW, "DOTNET_InterpTieredCompilation": "1"}, "project": {}}
+CHECKED = ["new", "new-background"]
+if a.lookahead:
+    MODES["new-lookahead"] = {**MODES["new-background"], "DOTNET_InterpLookahead": "2"}
+    CHECKED.append("new-lookahead")
 work = out / "work"
 work.mkdir()
 
@@ -80,7 +85,7 @@ def run(name, dll, mode, extra={}):
             code = "timeout"
     text = log.read_text(errors="replace")
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
-    if code != 100 and mode in ("new", "new-background", "project"):
+    if code != 100 and mode in (*CHECKED, "project"):
         print(f"--- {name} {mode}, exit code {code}, end of the output:", *(l[:300] for l in text.splitlines()[-20:]), "---", sep="\n", flush=True)
     if code == 100 and not extra:
         log.unlink()
@@ -138,8 +143,8 @@ def one(item):
     name, dll = item
     few = own_tests(name)
     found = {}
-    for mode in ("new", "new-background", "old", "jit"):
-        if few or mode.startswith("new") or not (found["new"][0] and found["new-background"][0]):
+    for mode in (*CHECKED, "old", "jit"):
+        if few or mode.startswith("new") or not all(found[m][0] for m in CHECKED):
             found[mode] = run(name, dll, mode)[:4]
     own = variables(dll) if few else {}
     if own:
@@ -169,13 +174,13 @@ with ThreadPoolExecutor(a.jobs) as pool:
         name, found = future.result()
         print("done", name, *(f"{mode} {found[mode][1]} {found[mode][3]}s" for mode in MODES if mode in found), flush=True)
         reference = found.get("old", (True,))[0]
-        for mode in ("new", "new-background"):
+        for mode in CHECKED:
             if mode in found:
                 count += 1
                 if not found[mode][0]:
                     print("FAIL" if reference else "    fails with both", name, mode, *found[mode][1:4], flush=True)
                     both += not reference
-                    reason = KNOWN.get((name.split(".")[-1], mode))
+                    reason = KNOWN.get((name.split(".")[-1], mode.replace("lookahead", "background")))
                     if reference and reason:
                         lines.insert(table, f"- known: {name} {mode}. {reason}\n")
                     elif reference:

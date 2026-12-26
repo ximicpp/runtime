@@ -1,4 +1,5 @@
 [
-  {"task": "cc-variants", "arch": "x64", "os": "windows-2022"},
-  {"task": "explicit-layout-nativeaot", "arch": "x64", "os": "windows-2022"}
+  {"task": "r46-main-all-directed", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-main-all-regression", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-main-all-methodical", "arch": "x64", "os": "windows-2022"}
 ]
