@@ -1,0 +1,138 @@
+Subject: [PATCH] Fix wrong interfaces of a type whose first load failed
+
+LoadExactInterfaceMap first tries to use special marker types for the
+interfaces of value types and interfaces. If that isn't possible, it sets
+MayHaveOpenInterfacesInInterfaceMap and starts again with the exact interfaces.
+
+If the second pass throws, the type stays at its load level with the flag set.
+The next attempt to load it started with marker types again, but the flag says
+that they are real interfaces. So a type that can't be loaded was loaded on the
+second attempt, and its interfaces were the generic definitions, for example
+I1<T> instead of I1<int>.
+
+It also happens if an assembly is missing at first and found later:
+
+    interface I0<T> { }
+    interface I1<T> : I0<List<T>> { }
+    interface I2<T, U> { }
+    struct S : I1<S>, I2<S, TypeInMissingAssembly> { }
+
+A cast of S to I1<S> then threw an InvalidCastException.
+
+Use the exact interfaces from the start if the flag is already set.
+---
+ src/coreclr/vm/methodtablebuilder.cpp              |  4 +-
+ .../classloader/InterfaceFolding/LoadTwice.il      | 78 ++++++++++++++++++++++
+ .../classloader/InterfaceFolding/LoadTwice.ilproj  |  5 ++
+ 3 files changed, 86 insertions(+), 1 deletion(-)
+
+diff --git a/src/coreclr/vm/methodtablebuilder.cpp b/src/coreclr/vm/methodtablebuilder.cpp
+index 4c8dbe8b0f8..17a4e99849a 100644
+--- a/src/coreclr/vm/methodtablebuilder.cpp
++++ b/src/coreclr/vm/methodtablebuilder.cpp
+@@ -10239,7 +10239,9 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+ 
+     // Always use exact loading behavior with normal classes or shared generics, as they have to deal with inheritance, and the
+     // inexact matching logic for classes would be more complex to write.
+-    bool retryWithExactInterfaces = !(pMT->IsValueType() || pMT->IsInterface()) || pMT->IsSharedByGenericInstantiations();
++    // MayHaveOpenInterfacesInInterfaceMap is already set if this type has been here before and its load failed after the retry.
++    bool retryWithExactInterfaces = !(pMT->IsValueType() || pMT->IsInterface()) || pMT->IsSharedByGenericInstantiations() ||
++                                    pMT->GetAuxiliaryData()->MayHaveOpenInterfacesInInterfaceMap();
+     if (retryWithExactInterfaces)
+     {
+         pMT->GetAuxiliaryDataForWrite()->SetMayHaveOpenInterfacesInInterfaceMap();
+diff --git a/src/tests/Loader/classloader/InterfaceFolding/LoadTwice.il b/src/tests/Loader/classloader/InterfaceFolding/LoadTwice.il
+new file mode 100644
+index 00000000000..32f292940e1
+--- /dev/null
++++ b/src/tests/Loader/classloader/InterfaceFolding/LoadTwice.il
+@@ -0,0 +1,78 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// I3<int32, int32> can't be loaded, because I1<!1, !0> and I1<!1, !1> are the same interface for it.
++// The second attempt has to fail as well. It must not return a type with a wrong list of interfaces.
++
++.assembly extern System.Runtime { .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A ) }
++.assembly extern System.Console { .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A ) }
++.assembly extern xunit.core {}
++.assembly LoadTwice {}
++
++.class interface public abstract auto ansi I1`2<T, U>
++{
++}
++
++.class interface public abstract auto ansi I2`2<T, U>
++       implements class I1`2<!1, !1>
++{
++}
++
++.class interface public abstract auto ansi I3`2<T, U>
++       implements class I1`2<!1, !0>, class I2`2<!1, !1>
++{
++}
++
++.class public auto ansi beforefieldinit LoadTwice
++       extends [System.Runtime]System.Object
++{
++  .method private hidebysig static void Load() cil managed noinlining
++  {
++    .maxstack 1
++    ldtoken    class I3`2<int32, int32>
++    call       class [System.Runtime]System.Type [System.Runtime]System.Type::GetTypeFromHandle(valuetype [System.Runtime]System.RuntimeTypeHandle)
++    call       void [System.Console]System.Console::WriteLine(object)
++    ret
++  }
++
++  .method private hidebysig static bool LoadFails() cil managed noinlining
++  {
++    .maxstack 1
++    .locals init (bool V_0)
++    .try
++    {
++      call       void LoadTwice::Load()
++      ldc.i4.0
++      stloc.0
++      leave.s    DONE
++    }
++    catch [System.Runtime]System.TypeLoadException
++    {
++      pop
++      ldc.i4.1
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  .method public hidebysig static int32 Main() cil managed
++  {
++    .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = ( 01 00 00 00 )
++    .entrypoint
++    .maxstack 1
++    call       bool LoadTwice::LoadFails()
++    brfalse.s  FAILED
++    call       bool LoadTwice::LoadFails()
++    brfalse.s  FAILED
++    ldc.i4.s   100
++    ret
++    FAILED:
++    ldstr      "I3`2<int32, int32> was loaded"
++    call       void [System.Console]System.Console::WriteLine(string)
++    ldc.i4.s   101
++    ret
++  }
++}
+diff --git a/src/tests/Loader/classloader/InterfaceFolding/LoadTwice.ilproj b/src/tests/Loader/classloader/InterfaceFolding/LoadTwice.ilproj
+new file mode 100644
+index 00000000000..2b4b963767b
+--- /dev/null
++++ b/src/tests/Loader/classloader/InterfaceFolding/LoadTwice.ilproj
+@@ -0,0 +1,5 @@
++<Project Sdk="Microsoft.NET.Sdk.IL">
++  <ItemGroup>
++    <Compile Include="LoadTwice.il" />
++  </ItemGroup>
++</Project>

@@ -1,3 +1,4 @@
+Subject: [PATCH] Skip interface MethodImpls if the DispatchMap is reused
 
 Release builds use the DispatchMap of the typical instantiation for the other
 instantiations of a class (#130530). ProcessMethodImpls still looked up the

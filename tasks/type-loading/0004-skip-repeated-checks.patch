@@ -1,3 +1,4 @@
+Subject: [PATCH] Check the metadata of generic types only once
 
 The typical instantiation is always built before the other instantiations of a
 generic type. Don't repeat checks that only depend on the metadata:

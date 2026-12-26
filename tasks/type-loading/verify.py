@@ -197,7 +197,7 @@ def one(name, configuration):
 show(f"\n{len(programs)} official tests: " + ", ".join(f"{d} {sum(n.startswith(d) for n in programs)}" for d in ("Loader", "reflection", "JIT", "Regressions", "baseservices")) + "\n")
 if len(programs) < a.least:
     failures.append(f"only {len(programs)} tests")
-both, done = {c: [] for c in configurations}, 0
+both, done, repaired = {c: [] for c in configurations}, 0, set()
 # Tests that need several GB run alone
 large = [n for n in sorted(programs) if any(x in n.lower() for x in ("22348", "largearray", "delete_next_card_table"))]
 every = [[(n, c) for c in configurations[::-1] for n in names] for names in ([n for n in sorted(programs) if n not in large], large)]
@@ -212,12 +212,22 @@ with ThreadPoolExecutor(3) as pool, ThreadPoolExecutor(1) as alone:
         if not again:
             continue
         new = patched[0] != 100 and again[1] > again[0]
-        show(f"- {'**new failure**' if new else 'not stable'}: {configuration} {name}: main {main[0]}, patched {patched[0]}, then main failed {again[0]} and patched {again[1]} of 10 times")
+        fixed = again[0] == 10 and again[1] == 0
+        if fixed:
+            repaired.add((name.split(".")[-1], configuration))
+        show(f"- {'**new failure**' if new else 'fixed by the patches' if fixed else 'not stable'}: {configuration} {name}: main {main[0]}, patched {patched[0]}, then main failed {again[0]} and patched {again[1]} of 10 times")
         print("--- main", main[1][-1500:], "--- patched", patched[1][-3000:], "---", sep="\n", flush=True)
         if new:
             failures.append(f"{configuration} {name}")
 for configuration, names in both.items():
     show(f"- {configuration}: {len(programs)} tests, {len(names)} fail with main and with the patches: {', '.join(names) or 'none'}")
+# The new tests: LoadTwice fails with main, SharedInstantiation passes with main as well
+for configuration in configurations:
+    names = [n.split(".")[-1] for n in programs]
+    if "LoadTwice" not in names or ("LoadTwice", configuration) not in repaired:
+        failures.append(f"{configuration} LoadTwice is not fixed")
+    if "SharedInstantiation" not in names or "SharedInstantiation" in both[configuration]:
+        failures.append(f"{configuration} SharedInstantiation doesn't pass")
 if len(both[configurations[0]]) > len(programs) / 10:
     failures.append("many tests fail with main")
 result = f"RESULT: all {count} checks pass" if not failures else f"RESULT: {len(failures)} of {count} checks fail: " + ", ".join(failures[:20])

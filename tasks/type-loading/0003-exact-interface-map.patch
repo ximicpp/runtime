@@ -1,3 +1,4 @@
+Subject: [PATCH] Avoid the slow way to build exact interface maps
 
 LoadExactInterfaceMap first collects the exact interfaces from the parent and
 the declared interfaces. It falls back to a slower, metadata-based way if it
@@ -10,15 +11,21 @@ none if the number of different exact interfaces is the number of interfaces in
 the generic layout: each entry of that layout has one exact interface, so no two
 of them became the same.
 
+Shared instantiations still use the slow way. I1<string, __Canon> is loaded as
+I1<__Canon, __Canon>, so its map can have interfaces that aren't in the generic
+layout, and the number can fit by accident. The new test covers that.
+
 Linux x64, instructions to load a new struct type (ValueTuple`3) and the type
 over it, with everything they need:
-Dictionary`2 768K -> 697K, List`1 558K -> 515K.
+Dictionary`2 766K -> 695K, List`1 558K -> 515K.
 ---
- src/coreclr/vm/methodtablebuilder.cpp | 30 ++++++++++++++++++++++--------
- 1 file changed, 22 insertions(+), 8 deletions(-)
+ src/coreclr/vm/methodtablebuilder.cpp              | 34 +++++++--
+ .../InterfaceFolding/SharedInstantiation.cs        | 88 ++++++++++++++++++++++
+ .../InterfaceFolding/SharedInstantiation.csproj    |  5 ++
+ 3 files changed, 119 insertions(+), 8 deletions(-)
 
 diff --git a/src/coreclr/vm/methodtablebuilder.cpp b/src/coreclr/vm/methodtablebuilder.cpp
-index 4c8dbe8b0f8..b5244647895 100644
+index 4c8dbe8b0f8..5c48db887ca 100644
 --- a/src/coreclr/vm/methodtablebuilder.cpp
 +++ b/src/coreclr/vm/methodtablebuilder.cpp
 @@ -10230,10 +10230,13 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
@@ -74,7 +81,7 @@ index 4c8dbe8b0f8..b5244647895 100644
                      }
                  }
              }
-@@ -10446,6 +10449,17 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+@@ -10446,6 +10449,21 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
      {
          pMT->GetAssembly()->ThrowTypeLoadException(pMT->GetMDImport(), pMT->GetCl(), IDS_CLASSLOAD_BADFORMAT);
      }
@@ -83,8 +90,12 @@ index 4c8dbe8b0f8..b5244647895 100644
 +    // so most types find interfaces again that the generic layout of the interface map has also found again.
 +    // Every interface of the generic layout has one exact interface. If there are as many different exact interfaces
 +    // as interfaces in the map, then the instantiation has made no two of them the same, and the order is the same too.
-+    // This needs the exact interfaces, a special marker type isn't one.
-+    if (retryWithExactInterfaces && (nAssigned == nInterfacesCount))
++    //
++    // This isn't true for:
++    // - Special marker types, they aren't the exact interfaces.
++    // - Shared instantiations. I1<string, __Canon> is loaded as I1<__Canon, __Canon>. If I1<A, B> has the interface I2<A>,
++    //   then it brings I2<__Canon>, which isn't in the generic layout. It can make up for an interface that is missing.
++    if (retryWithExactInterfaces && !pMT->IsSharedByGenericInstantiations() && (nAssigned == nInterfacesCount))
 +    {
 +        duplicates = FALSE;
 +    }
@@ -92,7 +103,7 @@ index 4c8dbe8b0f8..b5244647895 100644
  #ifdef _DEBUG
      if (!pMT->GetModule()->IsSystem())
      {
-@@ -10463,7 +10477,7 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
+@@ -10463,7 +10481,7 @@ MethodTableBuilder::LoadExactInterfaceMap(MethodTable *pMT)
      // duplicates. Code related to this is marked with #SpecialCorelibInterfaceExpansionAlgorithm
      _ASSERTE(!duplicates || !(pMT->GetModule()->IsSystem() && (pMT->IsValueType() || pMT->IsInterface())));
  
@@ -101,3 +112,108 @@ index 4c8dbe8b0f8..b5244647895 100644
      if (duplicates || (nAssigned != pMT->GetNumInterfaces()))
      {
          //#LoadExactInterfaceMap_Algorithm2
+diff --git a/src/tests/Loader/classloader/InterfaceFolding/SharedInstantiation.cs b/src/tests/Loader/classloader/InterfaceFolding/SharedInstantiation.cs
+new file mode 100644
+index 00000000000..a982c5f943d
+--- /dev/null
++++ b/src/tests/Loader/classloader/InterfaceFolding/SharedInstantiation.cs
+@@ -0,0 +1,88 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// The interface map of a shared instantiation, for example Derived<__Canon, __Canon>, has the interfaces in the order of the
++// generic definition. Here two things happen at once:
++// - I1<T> of Base and I1<U> of Derived are the same type in the shared instantiation
++// - I3<string, U> is loaded as I3<__Canon, __Canon>, so its map has I2<__Canon> instead of I2<string>
++// The JIT looks up the target of an interface call on a sealed type in the interface map of the shared instantiation.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public interface I1<T>
++{
++    string M1();
++    string M2() => "I1.M2";
++}
++
++public interface I2<T>
++{
++    string M3() => "I2.M3 " + typeof(T).Name;
++}
++
++public interface I3<A, B> : I2<A>
++{
++    string M4();
++    string M5();
++}
++
++public class Base<T> : I1<T>
++{
++    string I1<T>.M1() => "Base.M1";
++}
++
++public sealed class Derived<T, U> : Base<T>, I1<U>, I3<string, U>
++{
++    string I1<U>.M1() => "Derived.M1";
++    string I1<U>.M2() => "Derived.M2";
++    string I3<string, U>.M4() => "Derived.M4";
++    string I3<string, U>.M5() => "Derived.M5";
++}
++
++public class SharedInstantiation
++{
++    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
++    private static string BaseM1<T, U>(Derived<T, U> d) => ((I1<T>)d).M1();
++
++    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
++    private static string M1<T, U>(Derived<T, U> d) => ((I1<U>)d).M1();
++
++    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
++    private static string M2<T, U>(Derived<T, U> d) => ((I1<U>)d).M2();
++
++    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
++    private static string M3<T, U>(Derived<T, U> d) => ((I2<string>)d).M3();
++
++    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
++    private static string M4<T, U>(Derived<T, U> d) => ((I3<string, U>)d).M4();
++
++    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
++    private static string M5<T, U>(Derived<T, U> d) => ((I3<string, U>)d).M5();
++
++    [Fact]
++    public static void DifferentArguments()
++    {
++        var d = new Derived<object, string>();
++        Assert.Equal("Base.M1", BaseM1(d));
++        Assert.Equal("Derived.M1", M1(d));
++        Assert.Equal("Derived.M2", M2(d));
++        Assert.Equal("I2.M3 String", M3(d));
++        Assert.Equal("Derived.M4", M4(d));
++        Assert.Equal("Derived.M5", M5(d));
++    }
++
++    [Fact]
++    public static void SameArguments()
++    {
++        // I1<T> and I1<U> are the same interface here, the implementation of Derived wins
++        var d = new Derived<string, string>();
++        Assert.Equal("Derived.M1", BaseM1(d));
++        Assert.Equal("Derived.M1", M1(d));
++        Assert.Equal("Derived.M2", M2(d));
++        Assert.Equal("I2.M3 String", M3(d));
++        Assert.Equal("Derived.M4", M4(d));
++        Assert.Equal("Derived.M5", M5(d));
++    }
++}
+diff --git a/src/tests/Loader/classloader/InterfaceFolding/SharedInstantiation.csproj b/src/tests/Loader/classloader/InterfaceFolding/SharedInstantiation.csproj
+new file mode 100644
+index 00000000000..fb03f1b09ea
+--- /dev/null
++++ b/src/tests/Loader/classloader/InterfaceFolding/SharedInstantiation.csproj
+@@ -0,0 +1,5 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <ItemGroup>
++    <Compile Include="SharedInstantiation.cs" />
++  </ItemGroup>
++</Project>
