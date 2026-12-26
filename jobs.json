@@ -1,4 +1,4 @@
 [
-  {"task": "sequential-base-class-2", "arch": "x86", "os": "windows-2022"},
-  {"task": "sequential-base-class-2", "arch": "x64", "os": "windows-2022"}
+  {"task": "rundown-unload", "arch": "x64", "os": "windows-2022"},
+  {"task": "rundown-unload", "arch": "x64", "os": "ubuntu-24.04"}
 ]

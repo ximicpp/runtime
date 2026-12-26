@@ -204,7 +204,7 @@
   "open-virtual-gc": {"tests": [{"dirs": ["JIT/interpreter/OpenVirtualDelegateGC", "JIT/interpreter/OpenVirtualDelegateRace"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "cc-batch": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "overflow-no-managed-frame": {"tests": [{"dirs": ["baseservices/exceptions/stackoverflow"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
-  "rundown-unload": {"tests": [{"dirs": ["tracing/eventpipe/rundownunload"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
+  "rundown-unload": {"base": "923a5eb6078868b2f311649d36b88fc83b73862d", "tests": [{"dirs": ["tracing/eventpipe/rundownunload"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "explicit-layout-size": {"base": "923a5eb6078868b2f311649d36b88fc83b73862d", "after_build": "clr.tools", "tests": [{"dirs": ["readytorun/fieldlayout"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "mcj-own-contexts-3": {"source": "https://github.com/ximicpp/runtime.git", "base": "5dacebcbb7b5aecc42b3b0959a5070be7c6587d3", "script": "mcj-own-contexts-2", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["baseservices/TieredCompilation"], "standalone": true}], "after": "RESULT: all 10 checks pass"},
   "async-catch-result": {"tests": [{"dirs": ["async/gc-after-catch"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
