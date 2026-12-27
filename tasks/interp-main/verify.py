@@ -39,6 +39,7 @@ p.add_argument("--gc-simulator", action="store_true", help="also run the GC simu
 p.add_argument("--crash-dumps", default="", metavar="TEST", help="Windows: only repeat this test and show the native stacks of its crashes")
 p.add_argument("--settings", default="background:1000", metavar="LIST", help="the settings for --crash-dumps, each NAME:TIMES, separated by commas")
 p.add_argument("--second", default="", metavar="CORE_ROOT", help="another build, for the settings that start with release/")
+p.add_argument("--second-host", default="", metavar="DIR", help="use the corerun of this other build for the settings that start with release/, with the same runtime")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
 p.add_argument("--memory", type=float, default=0, metavar="GB", help="Linux: show the memory of each test and stop a test that needs more than this")
@@ -80,6 +81,10 @@ if (products / OPTIMIZER).exists():
     shutil.copy2(products / OPTIMIZER, core_root / OPTIMIZER)
 corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
 second = pathlib.Path(a.second) / corerun.name
+if a.second_host:
+    second = core_root / "corerun-release.exe"
+    shutil.copy2(next(pathlib.Path(a.second_host).rglob("corerun.exe")), second)
+    print("two hosts for the same runtime:", {f.name: f.stat().st_size for f in (corerun, second)}, flush=True)
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 if a.long_gc:
@@ -580,7 +585,7 @@ def crash_dumps(test, settings):
         good, bad = sorted(x[3] for x in results if x[0]), sorted(x[3] for x in results if not x[0])
         print("seconds of the runs that pass, shortest, middle, longest:", good[:1], good[len(good) // 2:len(good) // 2 + 1], good[-1:], "- of the others:", bad[:100], flush=True)
         count += 1
-        lines.append(f"- {'Release, ' if other else ''}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
+        lines.append(f"- {('Release corerun, ' if a.second_host else 'Release, ') if other else ''}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
         print(lines[-1], flush=True)
         if target_name == "HostBusy":
             ends = Counter(next((l for l in x[4].splitlines() if l.startswith("end ")), "no line") for x in results)
