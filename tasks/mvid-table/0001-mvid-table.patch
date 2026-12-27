@@ -1,0 +1,277 @@
+diff --git a/src/coreclr/vm/readytoruninfo.cpp b/src/coreclr/vm/readytoruninfo.cpp
+index 1dec0670835..e1f7cca0e42 100644
+--- a/src/coreclr/vm/readytoruninfo.cpp
++++ b/src/coreclr/vm/readytoruninfo.cpp
+@@ -887,7 +887,7 @@ ReadyToRunInfo::ReadyToRunInfo(Module * pModule, LoaderAllocator* pLoaderAllocat
+ 
+                 while (pNativeMDImport->EnumNext(&assemblyEnum, &assemblyRef))
+                 {
+-                    const GUID *componentMvid = &componentMvids[manifestAssemblyCount];
++                    const GUID *componentMvid = &componentMvids[manifestAssemblyCount++];
+ 
+                     if (IsEqualGUID(*componentMvid, emptyGuid))
+                     {
+@@ -899,7 +899,6 @@ ReadyToRunInfo::ReadyToRunInfo(Module * pModule, LoaderAllocator* pLoaderAllocat
+                     IfFailThrow(pNativeMDImport->GetAssemblyRefProps(assemblyRef, NULL, NULL, &assemblyName, NULL, NULL, NULL, NULL));
+ 
+                     binder->DeclareDependencyOnMvid(assemblyName, *componentMvid, pNativeImage != NULL, pModule != NULL ? pModule->GetSimpleName() : pNativeImage->GetFileName());
+-                    manifestAssemblyCount++;
+                 }
+             }
+         }
+diff --git a/src/tests/readytorun/mvid-check-versioning/bubble.cs b/src/tests/readytorun/mvid-check-versioning/bubble.cs
+new file mode 100644
+index 00000000000..5670bd1842f
+--- /dev/null
++++ b/src/tests/readytorun/mvid-check-versioning/bubble.cs
+@@ -0,0 +1,11 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++public static class InsideBubble
++{
++#if V2
++    public static int GetVersion() => 2;
++#else
++    public static int GetVersion() => 1;
++#endif
++}
+diff --git a/src/tests/readytorun/mvid-check-versioning/bubblev1/bubble.csproj b/src/tests/readytorun/mvid-check-versioning/bubblev1/bubble.csproj
+new file mode 100644
+index 00000000000..8fa80c9e7ee
+--- /dev/null
++++ b/src/tests/readytorun/mvid-check-versioning/bubblev1/bubble.csproj
+@@ -0,0 +1,10 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <AssemblyName>InsideBubble</AssemblyName>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="../bubble.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/readytorun/mvid-check-versioning/bubblev2/bubble.csproj b/src/tests/readytorun/mvid-check-versioning/bubblev2/bubble.csproj
+new file mode 100644
+index 00000000000..706c2db8149
+--- /dev/null
++++ b/src/tests/readytorun/mvid-check-versioning/bubblev2/bubble.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <AssemblyName>InsideBubble</AssemblyName>
++    <DefineConstants>$(DefineConstants);V2</DefineConstants>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="../bubble.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.cs b/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.cs
+new file mode 100644
+index 00000000000..f5b4305d09e
+--- /dev/null
++++ b/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.cs
+@@ -0,0 +1,53 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Runtime.CompilerServices;
++
++// This assembly is compiled with V1 of InsideBubble.dll in its version bubble and runs with V2. The runtime must notice that
++// when it loads InsideBubble.dll, and end the process, because the code of V1 may be inlined here. The image also refers to
++// OutsideBubble.dll, which is not in the version bubble. It has an empty MVID in the table that the runtime checks.
++public class MvidCheckVersioning
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int CallOutside() => OutsideBubble.Twice(21);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int CallInside() => InsideBubble.GetVersion();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static string GetInsideAssemblyName() => typeof(InsideBubble).Assembly.GetName().Name;
++
++    public static int Main(string[] args)
++    {
++        if (args.Length > 0)
++        {
++            Console.WriteLine($"{CallOutside()} {CallInside()} {GetInsideAssemblyName()}");
++            return 0;
++        }
++
++        var startInfo = new ProcessStartInfo(Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), "corerun"))
++        {
++            RedirectStandardError = true,
++        };
++        startInfo.ArgumentList.Add(typeof(MvidCheckVersioning).Assembly.Location);
++        startInfo.ArgumentList.Add("load");
++        // The check needs the ReadyToRun image
++        startInfo.Environment["DOTNET_ReadyToRun"] = "1";
++        // The process is expected to fail
++        startInfo.Environment.Remove("DOTNET_DbgEnableMiniDump");
++        startInfo.Environment.Remove("DOTNET_EnableCrashReport");
++
++        using Process process = Process.Start(startInfo);
++        string error = process.StandardError.ReadToEnd();
++        process.WaitForExit();
++        Console.WriteLine($"Exit code {process.ExitCode}");
++        Console.WriteLine(error);
++
++        bool passed = process.ExitCode != 0 && error.Contains("MVID mismatch") && error.Contains("'InsideBubble'");
++        Console.WriteLine(passed ? "PASSED" : "FAILED");
++        return passed ? 100 : 1;
++    }
++}
+diff --git a/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.csproj b/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.csproj
+new file mode 100644
+index 00000000000..ec5e7888dc2
+--- /dev/null
++++ b/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.csproj
+@@ -0,0 +1,99 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <CrossGenTest>false</CrossGenTest>
++    <IlasmRoundTripIncompatible>true</IlasmRoundTripIncompatible>
++    <!-- This test launches crossgen2, skip when sanitizers are enabled. -->
++    <CLRTestTargetUnsupported Condition="'$(EnableNativeSanitizers)' != ''">true</CLRTestTargetUnsupported>
++    <CLRTestTargetUnsupported Condition="'$(TargetsWasmArch)' == 'true'">true</CLRTestTargetUnsupported>
++  </PropertyGroup>
++  <ItemGroup>
++    <ProjectReference Include="bubblev1/bubble.csproj" />
++    <ProjectReference Include="bubblev2/bubble.csproj" ReferenceOutputAssembly="false" />
++    <ProjectReference Include="outside/outside.csproj" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++  </ItemGroup>
++  <PropertyGroup>
++    <CLRTestBatchPreCommands><![CDATA[
++$(CLRTestBatchPreCommands)
++
++REM Suppress some DOTNET variables for the duration of Crossgen2 execution
++setlocal
++set "DOTNET_GCName="
++set "DOTNET_GCStress="
++set "DOTNET_HeapVerify="
++set "DOTNET_ReadyToRun="
++
++md IL_DLLS 2>NUL
++if not exist IL_DLLS\mvid-check-versioning.dll (
++    copy /y mvid-check-versioning.dll IL_DLLS\mvid-check-versioning.dll
++)
++if not exist IL_DLLS\mvid-check-versioning.dll (
++    echo FAILED to copy mvid-check-versioning.dll to IL_DLLS
++    exit /b 1
++)
++
++REM Compile with V1 of InsideBubble.dll in the version bubble, and with cross-module inlining from OutsideBubble.dll
++%Core_Root%\crossgen2\crossgen2.exe -O --inputbubble --inputbubbleref:%25CD%\bubblev1\InsideBubble.dll --opt-cross-module:OutsideBubble -r:%Core_Root%\*.dll -r:%25CD%\bubblev1\InsideBubble.dll -r:%25CD%\OutsideBubble.dll -o:mvid-check-versioning.dll IL_DLLS\mvid-check-versioning.dll
++
++set CrossGenStatus=!ERRORLEVEL!
++IF NOT !CrossGenStatus!==0 (
++    ECHO Crossgen of mvid-check-versioning.dll failed with exitcode - !CrossGenStatus!
++    Exit /b 1
++)
++
++REM Run with V2 of InsideBubble.dll
++copy /y bubblev2\InsideBubble.dll InsideBubble.dll
++
++endlocal
++]]></CLRTestBatchPreCommands>
++    <CLRTestBashPreCommands><![CDATA[
++$(CLRTestBashPreCommands)
++
++# Suppress some DOTNET variables for the duration of Crossgen2 execution
++export -n DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
++
++mkdir -p IL_DLLS
++
++if [ ! -f IL_DLLS/mvid-check-versioning.dll ]
++then
++  cp mvid-check-versioning.dll IL_DLLS/mvid-check-versioning.dll
++fi
++if [ ! -f IL_DLLS/mvid-check-versioning.dll ]
++then
++  echo Failed to copy mvid-check-versioning.dll to IL_DLLS
++  exit 1
++fi
++
++# Compile with V1 of InsideBubble.dll in the version bubble, and with cross-module inlining from OutsideBubble.dll
++"$CORE_ROOT"/crossgen2/crossgen2 -O --inputbubble --inputbubbleref:bubblev1/InsideBubble.dll --opt-cross-module:OutsideBubble -r:"$CORE_ROOT"/*.dll -r:bubblev1/InsideBubble.dll -r:OutsideBubble.dll -o:mvid-check-versioning.dll IL_DLLS/mvid-check-versioning.dll
++
++__cgExitCode=$?
++if [ $__cgExitCode -ne 0 ]
++then
++  echo Crossgen of mvid-check-versioning.dll failed with exitcode: $__cgExitCode
++  exit 1
++fi
++
++# Run with V2 of InsideBubble.dll
++cp bubblev2/InsideBubble.dll InsideBubble.dll
++
++export DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
++]]></CLRTestBashPreCommands>
++  </PropertyGroup>
++
++  <Target Name="CopyAssembliesToOutputs" AfterTargets="Build" Condition="'$(CLRTestTargetUnsupported)' != 'true'">
++    <PropertyGroup>
++      <BubbleV1SourcePath>$(OutputPath)/../bubblev1/bubble/</BubbleV1SourcePath>
++      <BubbleV1TargetPath>$(OutputPath)/bubblev1</BubbleV1TargetPath>
++      <BubbleV2SourcePath>$(OutputPath)/../bubblev2/bubble/</BubbleV2SourcePath>
++      <BubbleV2TargetPath>$(OutputPath)/bubblev2</BubbleV2TargetPath>
++    </PropertyGroup>
++    <MakeDir Directories="$(BubbleV1TargetPath);$(BubbleV2TargetPath)" />
++    <Copy SourceFiles="$(BubbleV1SourcePath)InsideBubble.dll" DestinationFolder="$(BubbleV1TargetPath)" />
++    <Copy SourceFiles="$(BubbleV2SourcePath)InsideBubble.dll" DestinationFolder="$(BubbleV2TargetPath)" />
++  </Target>
++</Project>
+diff --git a/src/tests/readytorun/mvid-check-versioning/outside.cs b/src/tests/readytorun/mvid-check-versioning/outside.cs
+new file mode 100644
+index 00000000000..1557fab356b
+--- /dev/null
++++ b/src/tests/readytorun/mvid-check-versioning/outside.cs
+@@ -0,0 +1,7 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++public static class OutsideBubble
++{
++    public static int Twice(int value) => value * 2;
++}
+diff --git a/src/tests/readytorun/mvid-check-versioning/outside/outside.csproj b/src/tests/readytorun/mvid-check-versioning/outside/outside.csproj
+new file mode 100644
+index 00000000000..ef761fdfb7f
+--- /dev/null
++++ b/src/tests/readytorun/mvid-check-versioning/outside/outside.csproj
+@@ -0,0 +1,10 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <AssemblyName>OutsideBubble</AssemblyName>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="../outside.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/readytorun/readytorun.csproj b/src/tests/readytorun/readytorun.csproj
+index 55a0ca58005..de0b9dcecb4 100644
+--- a/src/tests/readytorun/readytorun.csproj
++++ b/src/tests/readytorun/readytorun.csproj
+@@ -5,6 +5,8 @@
+     <MergedWrapperProjectReference Remove="tests/testv2/*.??proj" />
+     <MergedWrapperProjectReference Remove="ilbody-implflags-versioning/helperv1/*.??proj" />
+     <MergedWrapperProjectReference Remove="ilbody-implflags-versioning/helperv2/*.??proj" />
++    <MergedWrapperProjectReference Remove="mvid-check-versioning/bubblev1/*.??proj" />
++    <MergedWrapperProjectReference Remove="mvid-check-versioning/bubblev2/*.??proj" />
+     <MergedWrapperProjectReference Remove="fieldbaseoffset-alignment/versioning/basev1/*.??proj" />
+     <MergedWrapperProjectReference Remove="fieldbaseoffset-alignment/versioning/basev2/*.??proj" />
+     <MergedWrapperProjectReference Remove="coreroot_determinism/**/*.??proj" />
