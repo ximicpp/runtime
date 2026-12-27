@@ -1,4 +1,9 @@
 [
-  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-15", "n": 3},
-  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-26", "n": 4}
+  {"task": "r47-core-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "r47-core-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "r47-core-checked-clang20", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "r47-core-checked", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "r47-core-release", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "r47-abi", "arch": "x64", "os": "windows-2022"},
+  {"task": "r47-interop", "arch": "x64", "os": "windows-2022"}
 ]

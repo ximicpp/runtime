@@ -43,6 +43,7 @@ p.add_argument("--second-host", default="", metavar="DIR", help="use the corerun
 p.add_argument("--beside", default="", metavar="CORE_ROOT", help="another build for the settings that start with main/, and with the corerun of --second-host for main-release/")
 p.add_argument("--compare", default="", metavar="TEST ARGUMENTS", help="only run this test with these arguments, at the same time with this build and the one of --beside, interpreted without the optimizer and compiled")
 p.add_argument("--rounds", type=int, default=0, help="for --compare: this many rounds of four interpreted runs, two with each build")
+p.add_argument("--extra-modes", default="", help="these modes too for every test, separated by commas: all is without tiering, everything interpreted and optimized before the first call")
 p.add_argument("--second-name", default="Release")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
@@ -123,6 +124,9 @@ if a.lookahead:
     CHECKED.append("new-lookahead")
     # Compile-ahead without the optimizer in the background, only for --wait-repeat
     MODES["new-ahead-only"] = {**MODES["new-background"], "DOTNET_InterpTieredCompilation": "0", "DOTNET_InterpLookahead": "2"}
+# Interpret the framework too
+MODES["all"] = {**MODES["new"], "DOTNET_InterpMode": "3"}
+CHECKED += [m for m in a.extra_modes.split(",") if m]
 if a.without_optimizer:
     CHECKED = ["old"]
 if a.first_call:
@@ -220,8 +224,11 @@ def run(name, dll, mode, extra={}, arguments=()):
                 # What does it wait for? Without stopping it as a debugger would
                 folder = f"{products};{program.parent};{program.parent / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
                 try:
-                    shown = subprocess.run([str(cdb), "-pv", "-p", str(process.pid), "-y", folder, "-lines", "-c", f"~*kn 80; .dump /ma /o {out / 'dumps' / (name[-60:].replace('/', '.') + '.hang.dump')}; q"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600).stdout
-                    print(f"=== HANG {name}", *(l[:240] for l in shown.splitlines()[:400]), "=== END", sep="\n", flush=True)
+                    shown = subprocess.run([str(cdb), "-pv", "-p", str(process.pid), "-y", folder, "-lines", "-c", f"!runaway 7; .time; ~*kn 80; .dump /ma /o {out / 'dumps' / (name[-60:].replace('/', '.') + '.hang.dump')}; q"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600).stdout
+                    time.sleep(30)
+                    again = subprocess.run([str(cdb), "-pv", "-p", str(process.pid), "-y", folder, "-lines", "-c", "!runaway 7; .time; ~*kn 80; q"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600).stdout
+                    shown += "\n=== 30 SECONDS LATER\n" + again
+                    print(f"=== HANG {name}", *(l[:240] for l in shown.splitlines()[:900]), "=== END", sep="\n", flush=True)
                 except subprocess.TimeoutExpired:
                     print("cdb did not end", flush=True)
             if WINDOWS:
