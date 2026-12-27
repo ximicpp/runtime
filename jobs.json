@@ -1,41 +1,36 @@
 [
  {
-  "task": "host-fix-linux",
-  "arch": "x64",
-  "os": "ubuntu-24.04"
- },
- {
-  "task": "host-fix-win-checked",
+  "task": "host-fix-cexit",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "host-fix-win",
+  "task": "eventlistener-two-start",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "host-fix-linux-checked",
+  "task": "eventlistener-two",
   "arch": "x64",
-  "os": "ubuntu-24.04"
+  "os": "windows-2022"
  },
  {
-  "task": "host-fix-linux-arm64",
+  "task": "eventlistener-two",
   "arch": "arm64",
   "os": "ubuntu-24.04-arm"
  },
  {
-  "task": "host-fix-win-arm64",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "host-fix-asan",
+  "task": "eventlistener-two-libs",
   "arch": "x64",
-  "os": "ubuntu-24.04"
+  "os": "windows-2022"
  },
  {
-  "task": "host-fix-mac",
+  "task": "macos-rwlock-libs",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ },
+ {
+  "task": "macos-rwlock-libs",
   "arch": "arm64",
   "os": "macos-15"
  }

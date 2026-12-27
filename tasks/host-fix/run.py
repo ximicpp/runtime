@@ -14,6 +14,7 @@ p.add_argument("--exit", type=int, default=0)
 p.add_argument("--codes", action="store_true")
 p.add_argument("--start", action="store_true", help="Windows: the trace file, errors at the start, a GUI app")
 p.add_argument("--sanitize", action="store_true")
+p.add_argument("--cexit", type=int, default=0, metavar="RUNS", help="the end with _cexit() instead of fflush(NULL), in the single-file host and in corerun")
 p.add_argument("--limit", type=int, default=45)
 a = p.parse_args()
 BEFORE = "6b98a2d054f2305d9ad46e13a4e4e9d3fa0b47ed"
@@ -128,7 +129,31 @@ def bundles(variant):
             apps[variant, target.name] = target / f"ExitCases{EXE}"
 
 
+def corerun_app(variant):
+    """corerun of this build in a folder of its own, with the libraries of the framework"""
+    target = work / variant / "corerun"
+    shutil.copytree(framework, target)
+    for f in product.iterdir():
+        if f.is_file() and f.suffix in (".dll", ".exe"):
+            shutil.copy2(f, target / f.name)
+    shutil.copy2(work / "HostAsk.dll", target)
+    say(f"- {variant}: corerun.exe, sha256 {digest(target / 'corerun.exe')}")
+    return target / "corerun.exe"
+
+
 bundles("after")
+if a.cexit:
+    apps["after", "corerun"] = corerun_app("after")
+    changed = {repo / FILES[1]: ("fflush(NULL);", "_cexit();"), repo / "src/coreclr/hosts/corerun/corerun.cpp": ("::fflush(nullptr);", "::_cexit();")}
+    for file, (old, new) in changed.items():
+        text = file.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            finish(f"RESULT: {old} is {text.count(old)} times in {file.name}", 1)
+        file.write_text(text.replace(old, new), encoding="utf-8")
+    print(subprocess.run(["git", "diff"], cwd=repo, capture_output=True, text=True).stdout, flush=True)
+    make("clr.native+host.native")
+    bundles("cexit")
+    apps["cexit", "corerun"] = corerun_app("cexit")
 if a.exit or a.codes or a.start or any(x.startswith("before") for x in a.ask):
     run("git", "fetch", "-q", "--depth", "1", "origin", BEFORE)
     run("git", "checkout", "-q", "FETCH_HEAD", "--", *FILES)
@@ -142,7 +167,7 @@ if a.sanitize:
     clean.update(ASAN_OPTIONS="detect_leaks=1:use_sigaltstack=0:handle_segv=0:allow_user_segv_handler=1:symbolize=1", ASAN_SYMBOLIZER_PATH=shutil.which("llvm-symbolizer") or "")
 OVERWRITE = {"MallocScribble": "1", "MallocPreScribble": "1"} if MAC else {} if WINDOWS else {"MALLOC_PERTURB_": "165"}
 symbols = [product / "PDB", product, product / "corehost", product / "corehost/PDB", *{f.parent for f in (repo / "artifacts/obj/coreclr").rglob("singlefilehost.pdb")}]
-evidence = Evidence(out, [s for s in symbols if s.exists()], program="HostAsk", reports=6, dumps=2) if WINDOWS else None
+evidence = Evidence(out, [s for s in symbols if s.exists()], program="HostAsk" if not a.cexit else "", reports=6, dumps=2) if WINDOWS else None
 if not WINDOWS and not MAC:
     subprocess.run("sudo apt-get install -y -q gdb > /dev/null; mkdir -p /tmp/hostcores; sudo sysctl -w kernel.core_pattern=/tmp/hostcores/core.%p; sudo sysctl -w kernel.yama.ptrace_scope=0", shell=True)
 stacks = collections.Counter()
@@ -202,15 +227,20 @@ name_of = lambda code: code if isinstance(code, str) else str(code) if -256 <= c
 # 1. Threads look up assemblies when Main has returned
 for plan in a.ask:
     variant, runs, memory = plan.split(":")
+    app = "corerun" if memory == "corerun" else "HostAsk"
     env, key = OVERWRITE if memory == "perturb" else {}, f"HostAsk {variant} {memory}"
     counts, lookups, sanitizer = collections.Counter(), 0, collections.Counter()
 
     def ask(i):
         ms, threads = (20, 50)[i % 2], (1, 4)[i // 2 % 2]
-        code, text, seconds = start(key, apps[variant, "HostAsk"], [ms, threads], env)
+        if counts["hangs", "seen"] >= 12:
+            return False
+        code, text, seconds = start(key, apps[variant, app], [*([apps[variant, app].parent / "HostAsk.dll"] if app == "corerun" else []), ms, threads], {**env, **({"CORE_ROOT": str(apps[variant, app].parent)} if app == "corerun" else {})})
         report = re.search(r"ERROR: \w+Sanitizer: (.*)", text)
         with lock:
             counts[f"{ms} ms, {threads} threads", name_of(code)] += 1
+            if code == "hang":
+                counts["hangs", "seen"] += 1
             if report:
                 sanitizer[re.sub(r"0x[0-9a-f]+", "X", report[1])[:90]] += 1
                 if sum(sanitizer.values()) <= 2:
@@ -222,6 +252,7 @@ for plan in a.ask:
     began = time.time()
     with ThreadPoolExecutor(4 if not MAC else 3) as pool:
         lookups = sum(pool.map(ask, range(int(runs))))
+    counts.pop(("hangs", "seen"), None)
     codes = collections.Counter()
     for (_, code), n in counts.items():
         codes[code] += n
