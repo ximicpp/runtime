@@ -1,5 +1,4 @@
 [
-  {"task": "r46-partial-compaction", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 1},
-  {"task": "r46-partial-compaction", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 2},
-  {"task": "r46-partial-compaction", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 3}
+  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-15", "n": 2},
+  {"task": "delegate-arguments-unix-x64-release", "arch": "x64", "os": "macos-15-intel", "n": 2}
 ]
