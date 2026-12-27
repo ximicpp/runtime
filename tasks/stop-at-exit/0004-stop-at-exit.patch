@@ -1,0 +1,133 @@
+diff --git a/src/coreclr/vm/ceemain.cpp b/src/coreclr/vm/ceemain.cpp
+index a9b05fff037..55239411b65 100644
+--- a/src/coreclr/vm/ceemain.cpp
++++ b/src/coreclr/vm/ceemain.cpp
+@@ -1354,6 +1354,14 @@ void STDMETHODCALLTYPE EEShutDownHelper(BOOL fIsDllUnloading)
+             FinalizerThread::RaiseShutdownEvents();
+         }
+ 
++#ifdef FEATURE_INTERPRETER
++        if (!IsAtProcessExit() && !g_fFastExitProcess)
++        {
++            // Before the debugger's lock is converted below, a compilation could need it
++            InterpreterTieringManager::Shutdown();
++        }
++#endif // FEATURE_INTERPRETER
++
+         // Ok.  Let's stop the EE.
+         if (!IsAtProcessExit())
+         {
+diff --git a/src/coreclr/vm/interptiering.cpp b/src/coreclr/vm/interptiering.cpp
+index 0fdce3ef0cb..dd84d5df41d 100644
+--- a/src/coreclr/vm/interptiering.cpp
++++ b/src/coreclr/vm/interptiering.cpp
+@@ -15,10 +15,16 @@ CLREventStatic InterpreterTieringManager::s_workAvailableEvent;
+ InterpreterTieringManager::WorkItem* InterpreterTieringManager::s_pFirst = NULL;
+ InterpreterTieringManager::WorkItem* InterpreterTieringManager::s_pLast = NULL;
+ bool InterpreterTieringManager::s_isWorkerRunning = false;
++bool InterpreterTieringManager::s_isShutDown = false;
++Thread* InterpreterTieringManager::s_pCompilingThread = NULL;
++CLREventStatic InterpreterTieringManager::s_compilationEndedEvent;
+ 
+ // The background worker exits when it has had nothing to do for this long
+ static const DWORD WorkerTimeoutMs = 4000;
+ 
++// The exit of the process waits at most this long for a compilation, which could need a lock of the exiting thread
++static const DWORD ShutdownTimeoutMs = 1000;
++
+ namespace
+ {
+     // Compiles a method that already has bytecode. UnsafeJitFunction replaces the bytecode behind the method's entry
+@@ -94,6 +100,7 @@ void InterpreterTieringManager::StaticInitialize()
+ 
+     s_lock.Init(CrstLeafLock);
+     s_workAvailableEvent.CreateAutoEvent(false);
++    s_compilationEndedEvent.CreateManualEvent(false);
+ }
+ 
+ bool InterpreterTieringManager::IsEligible(NativeCodeVersion codeVersion)
+@@ -198,7 +205,7 @@ void InterpreterTieringManager::Enqueue(MethodDesc* pMD)
+         }
+         s_pLast = pItem.Detach();
+ 
+-        if (!s_isWorkerRunning)
++        if (!s_isWorkerRunning && !s_isShutDown)
+         {
+             s_isWorkerRunning = true;
+             createWorker = true;
+@@ -294,9 +301,16 @@ InterpreterTieringManager::WorkItem* InterpreterTieringManager::TakeWork()
+     {
+         {
+             CrstHolder lock(&s_lock);
++            s_pCompilingThread = NULL;
++            if (s_isShutDown)
++            {
++                s_compilationEndedEvent.Set();
++            }
++
+             WorkItem* pItem = s_pFirst;
+-            if (pItem != NULL)
++            if ((pItem != NULL) && !s_isShutDown)
+             {
++                s_pCompilingThread = GetThread();
+                 s_pFirst = pItem->pNext;
+                 if (s_pFirst == NULL)
+                 {
+@@ -339,6 +353,33 @@ void InterpreterTieringManager::ProcessWorkItem(WorkItem* pItem)
+     }
+ }
+ 
++void InterpreterTieringManager::Shutdown()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_TRIGGERS;
++        MODE_ANY;
++    }
++    CONTRACTL_END;
++
++    if (s_mode != Mode::Background)
++    {
++        return;
++    }
++
++    GCX_PREEMP();
++    {
++        CrstHolder lock(&s_lock);
++        s_isShutDown = true;
++        if ((s_pCompilingThread == NULL) || (s_pCompilingThread == GetThreadNULLOk()))
++        {
++            return; // a compilation can also call managed code, which exits the process
++        }
++    }
++    s_compilationEndedEvent.Wait(ShutdownTimeoutMs, FALSE);
++}
++
+ void InterpreterTieringManager::Optimize(MethodDesc* pMD)
+ {
+     CONTRACTL
+diff --git a/src/coreclr/vm/interptiering.h b/src/coreclr/vm/interptiering.h
+index fec22a0de94..2b4727720fd 100644
+--- a/src/coreclr/vm/interptiering.h
++++ b/src/coreclr/vm/interptiering.h
+@@ -52,6 +52,9 @@ public:
+     // Called by the bytecode of a method when its count is reached. Returns true if the method has new bytecode already.
+     static bool OnMethodHot(InterpMethod* pMethod);
+ 
++    // Called when the process exits. Starts no more compilations in the background, and waits for the current one.
++    static void Shutdown();
++
+ private:
+     struct WorkItem
+     {
+@@ -75,6 +78,9 @@ private:
+     static WorkItem* s_pFirst;
+     static WorkItem* s_pLast;
+     static bool s_isWorkerRunning;
++    static bool s_isShutDown;
++    static Thread* s_pCompilingThread; // the background worker while it compiles, otherwise NULL
++    static CLREventStatic s_compilationEndedEvent; // set after s_isShutDown
+ };
+ 
+ #endif // FEATURE_INTERPRETER && !DACCESS_COMPILE

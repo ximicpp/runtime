@@ -442,6 +442,25 @@ def crash_dumps(test, settings):
     global count
     for setting in settings:
         title, times = setting.split(":")
+        if title.startswith("exit-"):
+            # The program ends in this way while the optimizer still has much to do
+            way = title[5:]
+            wanted = {"crash": "0xE0434352", "failfast": "0x80131623"}.get(way, "100")
+            busy_name, busy = next((n, d) for n, d in programs.items() if n.split(".")[-1] == "ExitBusy")
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                results = list(pool.map(lambda i: run(f"{busy_name}.{title}-{i}", busy, "new-background", {}, (way,)), range(int(times))))
+            wrong = Counter(x[1] if x[1] != wanted else "no 'end True'" for x in results if x[1] != wanted or "end True" not in x[4])
+            seconds = sorted(x[3] for x in results)
+            count += 1
+            lines.append(f"- ExitBusy {way}: {sum(wrong.values())} of {times} runs do not end with {wanted} {dict(wrong) or ''}, seconds: shortest {seconds[0]}, middle {seconds[len(seconds) // 2]}, longest {seconds[-1]}")
+            print(lines[-1], flush=True)
+            for x in [x for x in results if x[1] != wanted][:3]:
+                print("=== OUTPUT", x[1], x[4][-3000:], "=== END", sep="\n", flush=True)
+            if wrong:
+                failures.append(f"ExitBusy/{way}")
+            for file in [*out.glob(f"{busy_name}.{title}-*.log"), *dumps.glob("corerun*.dmp")]:
+                file.unlink()
+            continue
         mode, extra = variants[title]
         print("SETTING", title, {**MODES[mode], **extra, "DOTNET_DbgEnableMiniDump": "0"}, flush=True)
         started = time.time()

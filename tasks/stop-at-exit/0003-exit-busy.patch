@@ -1,0 +1,54 @@
+diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/ExitBusy/ExitBusy.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/ExitBusy/ExitBusy.cs
+new file mode 100644
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/ExitBusy/ExitBusy.cs
+@@ -0,0 +1,33 @@
++// ExitBusy MODE: the process ends in different ways while the optimizer still has many methods to compile
++using System; using System.Collections.Generic; using System.Linq; using System.Threading;
++struct S<T> { public T A; public long B; }
++class Fin { ~Fin() { Environment.Exit(100); } }
++static class P
++{
++    static long Work<T>(int depth)
++    {
++        var d = new Dictionary<int, S<T>>(); long sum = 0;
++        for (int i = 0; i < 12; i++) d[i] = new S<T> { B = i * depth };
++        foreach (var p in d.OrderBy(x => -x.Key)) { try { sum += p.Value.B; if (sum < 0) throw new Exception(); } finally { sum ^= p.Key; } }
++        return depth == 0 ? sum : sum + Work<S<T>>(depth - 1);
++    }
++    static int Main(string[] a)
++    {
++        string mode = a.Length > 0 ? a[0] : "return";
++        AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (mode == "event") Work<byte>(6); };
++        long s = Work<int>(25) + Work<string>(12);
++        if (a.Length > 1) Thread.Sleep(int.Parse(a[1]));
++        Console.WriteLine("end " + (s != 0));
++        switch (mode)
++        {
++            case "exit": Environment.Exit(100); break;
++            case "thread": new Thread(() => Environment.Exit(100)).Start(); Thread.Sleep(Timeout.Infinite); break;
++            case "finalizer": New(); while (true) { GC.Collect(); Thread.Sleep(1); }
++            case "two": for (int i = 0; i < 4; i++) new Thread(() => Environment.Exit(100)).Start(); Thread.Sleep(Timeout.Infinite); break;
++            case "crash": throw new InvalidOperationException("expected");
++            case "failfast": Environment.FailFast("expected"); break;
++        }
++        return 100;
++    }
++    static void New() => new Fin();
++}
+diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/ExitBusy/ExitBusy.csproj b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/ExitBusy/ExitBusy.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/ExitBusy/ExitBusy.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <CLRTestPriority>1</CLRTestPriority>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="ExitBusy.cs" />
++  </ItemGroup>
++</Project>

@@ -1,1 +1,1 @@
-[{"task": "read-dumps", "arch": "x64", "os": "windows-2022", "dumps": "52062424478", "of": "r46-exit-earlier-1"}]
+[{"task": "r46-stop-at-exit", "arch": "x64", "os": "windows-2022"}]

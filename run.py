@@ -31,11 +31,12 @@ def disk(when):
 
 
 def build(subset):
+    more = settings.get("arguments", "")
     if UNIX:
-        run("./build.sh", "-s", subset, "-rc", settings.get("runtime", "Checked"), "-lc", "Release", "-arch", arch)
+        run("./build.sh", "-s", subset, "-rc", settings.get("runtime", "Checked"), "-lc", "Release", "-arch", arch, *more.split())
         disk(f"after {subset}")
         return
-    arguments = f"/p:Subset={subset} /p:RuntimeConfiguration={settings.get('runtime', 'Checked')} /p:LibrariesConfiguration=Release /p:TargetArchitecture={arch}"
+    arguments = f"/p:Subset={subset} /p:RuntimeConfiguration={settings.get('runtime', 'Checked')} /p:LibrariesConfiguration=Release /p:TargetArchitecture={arch} {more}"
     run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
         f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build {arguments}; exit $LASTEXITCODE")
     disk(f"after {subset}")
@@ -261,7 +262,7 @@ elif step == "build-after" and "release" in settings:
 elif step == "build-before":
     # The new tests stay, only the runtime goes back
     run("git", "checkout", "HEAD~1" if settings.get("first") else base, "--", "src/coreclr")
-    build("clr+libs")
+    build(settings.get("before_build", "clr+libs"))
     build_tests()
     copy_runtime()
 elif step == "build-after":
