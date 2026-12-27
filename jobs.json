@@ -1,3 +1,5 @@
 [
-  {"task": "r46-patched-host", "arch": "x64", "os": "windows-2022", "keep": "patched-host"}
+  {"task": "r46-patched-swap", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52071534219", "beside": "patched-host", "n": 1},
+  {"task": "r46-patched-swap", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52071534219", "beside": "patched-host", "n": 2},
+  {"task": "r46-patched-swap", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52071534219", "beside": "patched-host", "n": 3}
 ]
