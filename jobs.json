@@ -1,1 +1,51 @@
-[{"task":"macos-rwlock","arch":"arm64","os":"macos-15"},{"task":"macos-rwlock","arch":"x64","os":"macos-15-intel"},{"task":"macos-rwlock-libs","arch":"arm64","os":"macos-15"}]
+[
+ {
+  "task": "dev-directed",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-regression",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-methodical-1",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-methodical-2",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-merged",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-opt",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-gc",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ }
+]
