@@ -1,12 +1,4 @@
 [
-  {"task": "r46-arm64-skipped", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "r46-x64-random", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-x64-unload", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-linux-methodical", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-regression", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-directed", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-random", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-unload", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-skipped", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-x64-skipped", "arch": "x64", "os": "windows-2022"}
+  {"task": "r46-linux-long-gc", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-clang20-folders-gc-simulator", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]

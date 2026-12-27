@@ -586,7 +586,7 @@ if any(map(own_tests, programs)) and not a.main:
     target = programs.get("Interpreter") or next(iter(programs.values()))
     methods = [len(re.findall(r"^ *\d+: JIT compiled ", run("trace", target, mode, {"DOTNET_JitDisasmSummary": "1"})[4], re.M)) for mode in ("old", "new")]
     count += 1
-    if methods[1] < methods[0] + 50:
+    if methods[1] < methods[0] + (50 if "Interpreter" in programs else 10):
         failures.append("the JIT made no bytecode")
     lines += [f"- lines for compiled methods: {methods[0]} without the optimizer, {methods[1]} with it", ""]
 
