@@ -1,24 +1,17 @@
 [
  {
-  "task": "r46-official-release",
-  "arch": "x64",
-  "os": "ubuntu-24.04",
-  "keep": "r46o"
- },
- {
-  "task": "r46-official-release",
+  "task": "handlers-section-mac",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm",
-  "keep": "r46o"
+  "os": "macos-15"
  },
  {
-  "task": "r46-official-release-lists",
-  "arch": "x64",
-  "os": "ubuntu-24.04"
- },
- {
-  "task": "r46-official-release-lists",
+  "task": "handlers-section-mac",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "xcode-27"
+ },
+ {
+  "task": "handlers-section-mac-tests",
+  "arch": "arm64",
+  "os": "macos-15"
  }
 ]

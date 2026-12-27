@@ -219,7 +219,8 @@ memory = {}
 
 
 def run(name, dll, mode, extra={}, arguments=()):
-    log = out / f"{name}.{mode}.log"
+    # A repeated run never overwrites the output of the first one
+    log = next(l for i in range(10**6) if not (l := out / (f"{name}.{mode}.log" if i == 0 else f"{name}.{mode}.again{i}.log")).exists())
     script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation", "DOTNET_JitDisasmSummary", "DOTNET_JitStdOutFile"} and not arguments and name_has_script(dll) else None
     program = next((p for h, p in hosts.items() if name.startswith(h.replace("/", "."))), corerun)
     command = [*PREFIX, str(program), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
@@ -978,7 +979,9 @@ def one(item):
         if every or mode in CHECKED or not all(found[m][0] for m in CHECKED):
             listing = out / f"{name}.{mode}.jit"
             # The JIT's list of a run with a switch in every loop, to count the versions that begin in a loop. Not with a compiling thread
-            found[mode] = run(name, dll, mode, {"DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(listing)} if a.osr_proof and mode == "osr7" else {})[:4]
+            # The default settings with what the project of the test needs, except for the settings that make the mode
+            needs = {k: v for k, v in variables(dll).items() if k not in MODES[mode] and not re.search("Threshold|Lookahead|OSR", k)} if few and mode == "default" else {}
+            found[mode] = run(name, dll, mode, {"DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(listing)} if a.osr_proof and mode == "osr7" else needs)[:4]
             if listing.exists():
                 osr_versions[name] = len(re.findall(r"JIT compiled .*\bOSR\b", listing.read_text(errors="replace")))
                 listing.unlink()
