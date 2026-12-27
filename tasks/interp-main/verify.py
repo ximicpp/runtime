@@ -258,6 +258,7 @@ def stress():
                 print(f"{m[0].name} was not compiled", (done.stdout + done.stderr)[-1500:], flush=True)
                 failures.append(f"{m[0].name} was not compiled")
     print(len(made), "programs compiled", flush=True)
+    fixed_programs(compile_cs, work)
     for name, number in parts:
         if name == "gcstress":
             random_programs(number, 5000000, ("new-gcstress", "new-background-gcstress"))
@@ -274,6 +275,27 @@ def stress():
             failures.append(f"stress {name}")
 
 
+def fixed_programs(compile_cs, work):
+    global count
+    # Exceptions, filters and finally blocks while the frames of the interpreter grow. Their output is fixed
+    for source in sorted((pathlib.Path(__file__).resolve().parent / "random/frames").glob("*.cs")):
+        dll = work / f"{source.stem}.dll"
+        built = compile_cs(source, dll, "exe")
+        if not dll.exists():
+            failures.append(f"{source.stem} was not compiled")
+            print((built.stdout + built.stderr)[-3000:], flush=True)
+            continue
+        found = {m: run(f"random-{source.stem}", dll, m, {"DOTNET_TieredCompilation": "0"} if m == "jit" else {"UNUSED": "1"}, ("24", "80"))[1::3] for m in ("jit", "old", "new", "new-background")}
+        for m, (code, text) in found.items():
+            count += 1
+            right = code == "100" and text.strip() and text == found["jit"][1]
+            lines.append(f"- {source.stem} 24 80, {m}: exit code {code}, {'as compiled' if right else 'DIFFERENT'}")
+            print(lines[-1], flush=True)
+            if not right:
+                failures.append(f"{source.stem}/{m}")
+                print("=== output", text[-6000:], "=== compiled", found["jit"][1][-3000:], sep="\n", flush=True)
+
+
 def random_programs(number, first, checked=("new", "new-background")):
     """Every line of a program is the result of one method. With the optimizer it has to be the one of the interpreter without it or the
     one of compiled code: these two differ in known cases, and a method that the JIT rejects runs without the optimizer"""
@@ -288,23 +310,8 @@ def random_programs(number, first, checked=("new", "new-background")):
         return
     reference = {"DOTNET_TieredCompilation": "0"}
     global count
-    # Exceptions, filters and finally blocks while the frames of the interpreter grow. Their output is fixed
-    for source in sorted((here / "frames").glob("*.cs")) if "new" in checked else ():
-        dll = work / f"{source.stem}.dll"
-        built = compile_cs(source, dll, "exe")
-        if not dll.exists():
-            failures.append(f"{source.stem} was not compiled")
-            print((built.stdout + built.stderr)[-3000:], flush=True)
-            continue
-        found = {m: run(f"random-{source.stem}", dll, m, reference if m == "jit" else {"UNUSED": "1"}, ("24", "80"))[1::3] for m in ("jit", "old", "new", "new-background")}
-        for m, (code, text) in found.items():
-            count += 1
-            right = code == "100" and text.strip() and text == found["jit"][1]
-            lines.append(f"- {source.stem} 24 80, {m}: exit code {code}, {'as compiled' if right else 'DIFFERENT'}")
-            print(lines[-1], flush=True)
-            if not right:
-                failures.append(f"{source.stem}/{m}")
-                print("=== output", text[-6000:], "=== compiled", found["jit"][1][-3000:], sep="\n", flush=True)
+    if "new" in checked:
+        fixed_programs(compile_cs, work)
 
     def one(i):
         seed, kind = first + i, ("csharp", "il1", "csharp", "il2")[i % 4]
@@ -388,6 +395,8 @@ if a.proof:
             ("compiled", "jit", {}), ("optimizer off", "old", {}), ("first call", "new", {}), ("first call, DOTNET_JitNoInline=1", "new", {"DOTNET_JitNoInline": "1"}),
             ("background, 1 call", "new-background", {}), ("default settings", "default", {}))}
 
+    (out / "work").mkdir()
+    fixed_programs(compiler(out / "work"), out / "work")
     chosen = {w: [n for n in programs if ("." + n).endswith("." + w)] for w in a.proof.split(",")}
     failures += [f"{w}: {len(n)} tests with this name" for w, n in chosen.items() if len(n) != 1]
     with ThreadPoolExecutor(a.jobs) as pool:
