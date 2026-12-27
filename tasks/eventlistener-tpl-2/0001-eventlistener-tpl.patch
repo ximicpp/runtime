@@ -16,7 +16,7 @@ index 97314f3c0bd..24626dafeee 100644
  #endif
 diff --git a/src/tests/tracing/eventlistener/EventListenerFirstTask.cs b/src/tests/tracing/eventlistener/EventListenerFirstTask.cs
 new file mode 100644
-index 00000000000..5cd9cc26db0
+index 00000000000..e5be1ce246f
 --- /dev/null
 +++ b/src/tests/tracing/eventlistener/EventListenerFirstTask.cs
 @@ -0,0 +1,67 @@
@@ -61,7 +61,7 @@ index 00000000000..5cd9cc26db0
 +        {
 +            while (!s_startTask)
 +            {
-+                Thread.SpinWait(1);
++                Thread.Sleep(1);
 +            }
 +
 +            Task.Factory.StartNew(() => { }).Wait();
