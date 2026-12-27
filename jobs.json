@@ -1,4 +1,8 @@
 [
-  {"task": "r46-linux-simulator-memory-1", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-simulator-memory-2", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "r46-exit-dump", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-exit-settings", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-exit-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-exit-earlier-1", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-exit-dump", "arch": "x64", "os": "windows-2025-vs2026"},
+  {"task": "r46-exit-earlier-2", "arch": "x64", "os": "windows-2022"}
 ]

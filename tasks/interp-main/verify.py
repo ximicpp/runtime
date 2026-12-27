@@ -36,6 +36,8 @@ p.add_argument("--proof", default="", metavar="TESTS", help="only run these test
 p.add_argument("--stress", default="", metavar="PARTS", help="only run these parts of stress.py with these numbers, for example callbounds:400,unload:1000,soak:60, or gcstress:100 for random programs with GCStress=3")
 p.add_argument("--long-gc", action="store_true", help="also run the GC tests that take long, their scripts skip them otherwise")
 p.add_argument("--gc-simulator", action="store_true", help="also run the GC simulator, its scripts skip it otherwise")
+p.add_argument("--crash-dumps", default="", metavar="TEST", help="Windows: only repeat this test and show the native stacks of its crashes")
+p.add_argument("--settings", default="background:1000", metavar="LIST", help="the settings for --crash-dumps, each NAME:TIMES, separated by commas")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
 p.add_argument("--memory", type=float, default=0, metavar="GB", help="Linux: show the memory of each test and stop a test that needs more than this")
@@ -413,6 +415,67 @@ def random_programs(number, first, checked=("new", "new-background")):
     lines.append(f"- {number} random programs with seeds from {first} on, results of methods: {dict(methods)}")
 
 
+def crash_dumps(test, settings):
+    """Windows: runs a test often, each setting is NAME:TIMES. Keeps full dumps of crashes and shows the native stacks of all threads"""
+    import ctypes
+    import winreg
+    dumps = out / "dumps"
+    dumps.mkdir()
+    # Error reporting writes the dumps. The programs inherit the error mode, and the machine's service can have turned the reports off
+    ctypes.windll.kernel32.SetErrorMode(0)
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\Windows Error Reporting", 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as key:
+        winreg.SetValueEx(key, "DontShowUI", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(key, "Disabled", 0, winreg.REG_DWORD, 0)
+        with winreg.CreateKeyEx(key, r"LocalDumps\corerun.exe", 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as local:
+            winreg.SetValueEx(local, "DumpFolder", 0, winreg.REG_EXPAND_SZ, str(dumps))
+            winreg.SetValueEx(local, "DumpType", 0, winreg.REG_DWORD, 2)
+            winreg.SetValueEx(local, "DumpCount", 0, winreg.REG_DWORD, 6)
+    kits = [pathlib.Path(p) / "Windows Kits/10/Debuggers" / arch / "cdb.exe" for p in (os.environ.get("ProgramFiles(x86)", "C:/"), os.environ.get("ProgramFiles", "C:/"))]
+    cdb = next((k for k in kits if k.exists()), None)
+    print("debugger:", cdb, flush=True)
+    symbols = f"{products};{products / 'PDB'};{core_root};{core_root / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
+    name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == test)
+    variants = {"background": ("new-background", {}), "background-noinline": ("new-background", {"DOTNET_JitNoInline": "1"}), "background-default-threshold": ("default", {}),
+                "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
+    global count
+    for setting in settings:
+        title, times = setting.split(":")
+        mode, extra = variants[title]
+        print("SETTING", title, {**MODES[mode], **extra, "DOTNET_DbgEnableMiniDump": "0"}, flush=True)
+        started = time.time()
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            results = list(pool.map(lambda i: run(f"{name}.{title}-{i}", dll, mode, extra), range(int(times))))
+        wrong = Counter(x[1] for x in results if not x[0])
+        count += 1
+        lines.append(f"- {test} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
+        print(lines[-1], flush=True)
+        if wrong:
+            failures.append(f"{test}/{title}")
+        for log in out.glob(f"{name}.{title}-*.log"):
+            log.unlink()
+        found = sorted(dumps.glob("corerun*.dmp"))
+        print("dumps:", [(d.name, d.stat().st_size >> 20) for d in found], flush=True)
+        for i, dump in enumerate(found):
+            if cdb and i < 5:
+                stacks = out / f"stacks-{title}-{i}.txt"
+                with open(stacks, "wb") as f:
+                    try:
+                        subprocess.run([str(cdb), "-z", str(dump), "-y", symbols, "-lines", "-c", ".echo === EXCEPTION; .exr -1; .ecxr; r; u @rip-20 L12; kn 80; .echo === ALL THREADS; ~*kn 80; .echo === MODULES; lm; q"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=600)
+                    except subprocess.TimeoutExpired:
+                        f.write(b"cdb: timeout")
+                print(f"=== STACKS {title} {i} {dump.name}", stacks.read_text(errors="replace")[:60000], "=== END", sep="\n", flush=True)
+            # Only the first two of each setting are kept, they are large
+            if i < 2:
+                dump.rename(dumps / f"{title}-{i}.dump")
+            else:
+                dump.unlink()
+        if wrong and not found:
+            print(subprocess.run(["wevtutil", "qe", "Application", "/q:*[System[(EventID=1000)]]", "/c:4", "/rd:true", "/f:text"], capture_output=True, text=True, errors="replace").stdout, flush=True)
+    for pdb in products.rglob("*.pdb"):
+        if pdb.stem in ("coreclr", "clrinterpreter", OPTIMIZER.split(".")[0]) and any(dumps.glob("*.dump")):
+            shutil.copy2(pdb, dumps / pdb.name)
+
+
 if a.abi:
     dll = next(d for n, d in programs.items() if n.split(".")[-1] == "pinvokes_do")
     kinds_ = ("pinvokes", "tailcalls", "instantiatingstubs", "unboxingstubs", "sharedgenericunboxingstubs")
@@ -456,6 +519,9 @@ if a.proof:
             for title in ("first call, DOTNET_JitNoInline=1", "default settings"):
                 if set(found[title]) != {"100"}:
                     failures.append(f"{name} {title}")
+    finish()
+if a.crash_dumps:
+    crash_dumps(a.crash_dumps, a.settings.split(","))
     finish()
 if a.stress:
     stress()
