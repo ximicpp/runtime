@@ -1,16 +1,10 @@
 [
-  {"task": "r47-regression-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-methodical-1-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-methodical-2-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-base-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-directed-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-loader-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-gc-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-opt-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-abi-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-interop-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-merged-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-programs-checked", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f", "second": "52082089954", "beside": "r46-release"},
-  {"task": "r47-profiler-repeat", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f", "second": "52063897098", "beside": "frozen"},
-  {"task": "r47-profiler-repeat-alone", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"}
+  {"task": "one-debugger-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-il-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-cs-1-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-cs-2-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-host-both", "arch": "x64", "os": "windows-2022"},
+  {"task": "one-host-both", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "one-host-only", "arch": "x64", "os": "windows-2022"},
+  {"task": "one-host-only", "arch": "arm64", "os": "windows-11-arm"}
 ]
