@@ -1,0 +1,211 @@
+diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
+index 0b34bdeaa91..62b7e8a5e92 100644
+--- a/src/coreclr/inc/clrconfigvalues.h
++++ b/src/coreclr/inc/clrconfigvalues.h
+@@ -491,6 +491,9 @@ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_BackgroundWorkerTimeoutMs, W("TC_Background
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_DelaySingleProcMultiplier, W("TC_DelaySingleProcMultiplier"), TC_DelaySingleProcMultiplier, "Multiplier for TC_CallCountingDelayMs that is applied on a single-processor machine or when the process is affinitized to a single processor.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_CallCounting, W("TC_CallCounting"), 1, "Enabled by default (only activates when TieredCompilation is also enabled). If disabled immediately backpatches prestub, and likely prevents any promotion to higher tiers")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_UseCallCountingStubs, W("TC_UseCallCountingStubs"), 1, "Uses call counting stubs for faster call counting.")
++RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_LockMode, W("TC_LockMode"), 0, "EXPERIMENT: 0 = keep the lock, 1 = release it and yield, 2 = 1 with a time budget, 3 = release it and spin, with a time budget")
++RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_LockBudgetUs, W("TC_LockBudgetUs"), 10000, "EXPERIMENT: time without the lock after which it is kept, in microseconds")
++RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_LockStat, W("TC_LockStat"), 0, "EXPERIMENT: print statistics")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_DeleteCallCountingStubsAfter, W("TC_DeleteCallCountingStubsAfter"), 0, "Deletes call counting stubs after this many have completed. Zero to disable deleting.")
+ #undef TC_BackgroundWorkerTimeoutMs
+ #undef TC_CallCountThreshold
+diff --git a/src/coreclr/vm/codeversion.cpp b/src/coreclr/vm/codeversion.cpp
+index 2a6d4b42f4e..3fb0dc1702a 100644
+--- a/src/coreclr/vm/codeversion.cpp
++++ b/src/coreclr/vm/codeversion.cpp
+@@ -2421,6 +2421,10 @@ void CodeVersionManager::ReportCodePublishError(Module* pModule, mdMethodDef met
+ 
+ CrstStatic CodeVersionManager::s_lock;
+ 
++#ifndef DACCESS_COMPILE
++Volatile<LONG> CodeVersionManager::s_lockWaiterCount = 0;
++#endif
++
+ #ifdef _DEBUG
+ bool CodeVersionManager::IsLockOwnedByCurrentThread()
+ {
+diff --git a/src/coreclr/vm/codeversion.h b/src/coreclr/vm/codeversion.h
+index 151cad59b1b..f27add765e4 100644
+--- a/src/coreclr/vm/codeversion.h
++++ b/src/coreclr/vm/codeversion.h
+@@ -678,7 +678,17 @@ private:
+     static CrstStatic s_lock;
+ 
+ #ifndef DACCESS_COMPILE
++    static Volatile<LONG> s_lockWaiterCount;
++
+ public:
++    // Whether other threads are trying to acquire the lock. The result may be out of date by the time it is used. This is for
++    // long operations that can release the lock in between.
++    static bool HasLockWaiters()
++    {
++        LIMITED_METHOD_CONTRACT;
++        return s_lockWaiterCount != 0;
++    }
++
+     static void StaticInitialize()
+     {
+         WRAPPER_NO_CONTRACT;
+@@ -700,12 +710,18 @@ public:
+     public:
+         LockHolder()
+         #ifndef DACCESS_COMPILE
+-            : CrstHolderWithState(&s_lock)
++            : CrstHolderWithState(&s_lock, FALSE)
+         #else
+             : CrstHolderWithState(nullptr)
+         #endif
+         {
+             WRAPPER_NO_CONTRACT;
++
++        #ifndef DACCESS_COMPILE
++            InterlockedIncrement(&s_lockWaiterCount);
++            Acquire();
++            InterlockedDecrement(&s_lockWaiterCount);
++        #endif
+         }
+ 
+         LockHolder(const LockHolder &) = delete;
+diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
+index 653acdbfa71..c71ab8cad6c 100644
+--- a/src/coreclr/vm/tieredcompilation.cpp
++++ b/src/coreclr/vm/tieredcompilation.cpp
+@@ -13,6 +13,7 @@
+ #include "log.h"
+ #include "threadsuspend.h"
+ #include "tieredcompilation.h"
++#include "minipal/log.h"
+ #include "minipal/time.h"
+ 
+ // TieredCompilationManager determines which methods should be recompiled and
+@@ -579,41 +580,100 @@ bool TieredCompilationManager::TryDeactivateTieringDelay()
+         COUNT_T methodCount = methodsPendingCounting->GetCount();
+         CodeVersionManager *codeVersionManager = GetAppDomain()->GetCodeVersionManager();
+ 
+-        MethodDescBackpatchInfoTracker::ConditionalLockHolder slotBackpatchLockHolder;
+-        CodeVersionManager::LockHolder codeVersioningLockHolder;
+-
+-        for (COUNT_T i = 0; i < methodCount; ++i)
++        // There may be thousands of methods after startup-like activity, and other threads need the code versioning lock too,
++        // for instance when a call count threshold is reached. Release the lock when another thread is waiting for it.
++
++        // EXPERIMENT
++        DWORD lockMode = CLRConfig::GetConfigValue(CLRConfig::INTERNAL_TC_LockMode);
++        int64_t ticksPerSecond = minipal_hires_tick_frequency();
++        int64_t budgetTicks = (int64_t)CLRConfig::GetConfigValue(CLRConfig::INTERNAL_TC_LockBudgetUs) * ticksPerSecond / 1000000;
++        int64_t spinTicks = 50 * ticksPerSecond / 1000000;
++        int64_t installStartTicks = minipal_hires_ticks();
++        int64_t outsideTicks = 0;
++        int64_t maxOutsideTicks = 0;
++        int releaseCount = 0;
++        bool mayRelease = lockMode != 0;
++
++        for (COUNT_T i = 0; i < methodCount; )
+         {
+-            MethodDesc *methodDesc = methods[i];
+-            _ASSERTE(codeVersionManager == methodDesc->GetCodeVersionManager());
+-            NativeCodeVersion activeCodeVersion =
+-                codeVersionManager->GetActiveILCodeVersion(methodDesc).GetActiveNativeCodeVersion(methodDesc);
+-            if (activeCodeVersion.IsNull())
++            int64_t releaseTicks = 0;
++            if (i != 0)
+             {
+-                continue;
++                // Give threads that are waiting for the lock a chance to take it
++                releaseTicks = minipal_hires_ticks();
++                if (lockMode == 3)
++                {
++                    while (CodeVersionManager::HasLockWaiters() && minipal_hires_ticks() - releaseTicks < spinTicks)
++                    {
++                        YieldProcessorNormalized();
++                    }
++                }
++                else
++                {
++                    minipal_sleep(0);
++                }
+             }
+ 
+-            PCODE codeEntryPoint = activeCodeVersion.GetNativeCode();
+-            if (codeEntryPoint == (PCODE)NULL)
+-            {
+-                // The active IL/native code version has changed since the method was queued, and the currently active version
+-                // doesn't have a code entry point yet
+-                continue;
+-            }
++            MethodDescBackpatchInfoTracker::ConditionalLockHolder slotBackpatchLockHolder;
++            CodeVersionManager::LockHolder codeVersioningLockHolder;
+ 
+-            EX_TRY
++            if (i != 0)
+             {
+-                bool wasSet = CallCountingManager::SetCodeEntryPoint(activeCodeVersion, codeEntryPoint, false, nullptr);
+-                _ASSERTE(wasSet);
++                int64_t ticks = minipal_hires_ticks() - releaseTicks;
++                outsideTicks += ticks;
++                if (ticks > maxOutsideTicks)
++                {
++                    maxOutsideTicks = ticks;
++                }
++                releaseCount++;
++                if (lockMode >= 2 && outsideTicks >= budgetTicks)
++                {
++                    mayRelease = false;
++                }
+             }
+-            EX_CATCH
++
++            // Process at least one method each time
++            do
+             {
+-                STRESS_LOG1(LF_TIEREDCOMPILATION, LL_WARNING, "TieredCompilationManager::DeactivateTieringDelay: "
+-                    "Exception in CallCountingManager::SetCodeEntryPoint, hr=0x%x\n",
+-                    GET_EXCEPTION()->GetHR());
+-                RethrowTerminalExceptions();
+-            }
+-            EX_END_CATCH
++                MethodDesc *methodDesc = methods[i++];
++                _ASSERTE(codeVersionManager == methodDesc->GetCodeVersionManager());
++                NativeCodeVersion activeCodeVersion =
++                    codeVersionManager->GetActiveILCodeVersion(methodDesc).GetActiveNativeCodeVersion(methodDesc);
++                if (activeCodeVersion.IsNull())
++                {
++                    continue;
++                }
++
++                PCODE codeEntryPoint = activeCodeVersion.GetNativeCode();
++                if (codeEntryPoint == (PCODE)NULL)
++                {
++                    // The active IL/native code version has changed since the method was queued, and the currently active version
++                    // doesn't have a code entry point yet
++                    continue;
++                }
++
++                EX_TRY
++                {
++                    bool wasSet = CallCountingManager::SetCodeEntryPoint(activeCodeVersion, codeEntryPoint, false, nullptr);
++                    _ASSERTE(wasSet);
++                }
++                EX_CATCH
++                {
++                    STRESS_LOG1(LF_TIEREDCOMPILATION, LL_WARNING, "TieredCompilationManager::DeactivateTieringDelay: "
++                        "Exception in CallCountingManager::SetCodeEntryPoint, hr=0x%x\n",
++                        GET_EXCEPTION()->GetHR());
++                    RethrowTerminalExceptions();
++                }
++                EX_END_CATCH
++            } while (i < methodCount && !(mayRelease && CodeVersionManager::HasLockWaiters()));
++        }
++
++        if (CLRConfig::GetConfigValue(CLRConfig::INTERNAL_TC_LockStat) != 0)
++        {
++            minipal_log_print_error("LOCKSTAT %u methods, %d releases, %lld us without the lock, longest %lld us, %lld us in total\n",
++                (unsigned)methodCount, releaseCount, (long long)(outsideTicks * 1000000 / ticksPerSecond),
++                (long long)(maxOutsideTicks * 1000000 / ticksPerSecond),
++                (long long)((minipal_hires_ticks() - installStartTicks) * 1000000 / ticksPerSecond));
+         }
+     }
+ 
