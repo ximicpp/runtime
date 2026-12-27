@@ -1,12 +1,11 @@
 [
  {
-  "task": "osr-loops2",
+  "task": "r47-exit-repeat",
   "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "osr-loops2",
-  "arch": "x64",
-  "os": "ubuntu-24.04"
+  "os": "windows-2022",
+  "prebuilt": "52094075051",
+  "build": "r47f",
+  "host": "52071534219",
+  "hostname": "patched-host"
  }
 ]
