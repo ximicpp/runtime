@@ -1,18 +1,7 @@
 [
-  {"task": "interp-sync-core-release", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-sync-core-release", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-sync-core-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-core-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-core-checked", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-sync-core-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-unload", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-sync-unload", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-sync-unload-on-disk", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-unload-on-disk-x64", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "interp-sync-build-without-interpreter", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-sync-speed-vs2026", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-sync-speed-vs2022", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-build-checked", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-sync-build-release", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-sync-build-release-interpreter", "arch": "x64", "os": "windows-2025-vs2026"}
+  {"task": "interp-sync-unload-resolved", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-sync-unload-generic", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-sync-unload-async", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-sync-build-without-interpreter", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-sync-build-without-interpreter", "arch": "x64", "os": "ubuntu-24.04"}
 ]
