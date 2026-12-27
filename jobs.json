@@ -1,3 +1,16 @@
 [
-  {"task": "cdac-tests", "arch": "x64", "os": "ubuntu-24.04", "n": 2}
+  {"task": "one-il-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "one"},
+  {"task": "one-cs-1-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "one"},
+  {"task": "one-cs-2-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "one"},
+  {"task": "r47-methodical-1-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-methodical-2-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-merged-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-loader-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-interop-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-directed-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-regression-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-base-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-gc-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-opt-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"},
+  {"task": "r47-abi-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52085944225", "build": "r47pr"}
 ]

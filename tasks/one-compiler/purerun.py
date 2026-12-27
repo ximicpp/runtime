@@ -73,7 +73,9 @@ def run(name, mode):
     with lock:
         if (name, mode) in done: return None
         done.add((name, mode))
-    args, own = tests[name]; work = tempfile.mkdtemp(prefix="pure"); log = logs / f"{name}.{mode}.log"; start = time.time()
+    args, own = tests[name]
+    if mode == "jit": own = {k: v for k, v in own.items() if not k.upper().startswith("DOTNET_INTERP")}  # else the program is interpreted
+    work = tempfile.mkdtemp(prefix="pure"); log = logs / f"{name}.{mode}.log"; start = time.time()
     env = {**clean, "CORE_ROOT": str(root), "CORE_LIBRARIES": str(root), "DOTNET_DbgEnableMiniDump": "0", **own, **MODES[mode]}
     with open(log, "wb") as f:
         q = subprocess.Popen([*a.runner.split(), str(corerun), *args], cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, **({} if WINDOWS else {"start_new_session": True}))
@@ -93,7 +95,8 @@ def one(x):
     if rc not in (None, "100"):
         for reference in ("jit", "old") if has_old else ("jit",): run(x[0], reference)
 
-work = [(n, m) for n in names for m in a.modes.split(",")]
+OWN = r"\.interpreter\..*(GcLifetime|InitialJoins|ModuleSelection|StrictInterpreter|InterpreterLookahead)$"  # these need their own settings
+work = [(n, m) for n in names for m in a.modes.split(",") if m == "own" or not re.search(OWN, n)]
 print(len(names), "tests,", len(work), "runs,", sum(x in done for x in work), "done before", flush=True)
 with ThreadPoolExecutor(a.jobs) as pool: list(pool.map(one, work))
 out.close()
