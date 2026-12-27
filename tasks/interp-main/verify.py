@@ -641,8 +641,8 @@ q
                     shown[130:end - 90] = [f"... {end - 220} lines left out"]
                 print(f"=== STACKS {title} {i} {dump.name}", *(l[:260] for l in shown[:700]), "=== END", sep="\n", flush=True)
             # Only the first two of each setting are kept, they are large
-            if i < 2:
-                dump.rename(dumps / f"{title}-{i}.dump")
+            if i < 2 and len(list(dumps.glob("*.dump"))) < 8:
+                dump.rename(dumps / f"{title}-round{count}-{i}.dump")
             else:
                 dump.unlink()
         if wrong:
