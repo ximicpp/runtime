@@ -1,1 +1,27 @@
-[{"task": "dev-all-checked-clang20", "arch": "arm64", "os": "ubuntu-24.04-arm", "keep": "dev"},{"task": "dev-all-checked", "arch": "x64", "os": "windows-2022", "keep": "dev"}]
+[
+ {
+  "task": "rwlock",
+  "arch": "arm64",
+  "os": "macos-15"
+ },
+ {
+  "task": "rwlock",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ },
+ {
+  "task": "rwlock",
+  "arch": "arm64",
+  "os": "macos-26"
+ },
+ {
+  "task": "rwlock",
+  "arch": "x64",
+  "os": "macos-26-intel"
+ },
+ {
+  "task": "rwlock",
+  "arch": "arm64",
+  "os": "xcode-27"
+ }
+]

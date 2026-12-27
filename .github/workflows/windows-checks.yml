@@ -36,7 +36,7 @@ jobs:
         run: |
           echo "jobs=$(jq -c 'map(select(.task != "machine" and (.os | startswith("windows"))))' jobs.json)" >> "$GITHUB_OUTPUT"
           echo "linux=$(jq -c 'map(select(.task != "machine" and (.os | startswith("ubuntu"))))' jobs.json)" >> "$GITHUB_OUTPUT"
-          echo "macos=$(jq -c 'map(select(.task != "machine" and (.os | startswith("macos"))))' jobs.json)" >> "$GITHUB_OUTPUT"
+          echo "macos=$(jq -c 'map(select(.task != "machine" and (.os | test("^(macos|xcode)"))))' jobs.json)" >> "$GITHUB_OUTPUT"
           echo "machines=$(jq -c 'map(select(.task == "machine"))' jobs.json)" >> "$GITHUB_OUTPUT"
 
   # Only shows whether there is a free machine of this kind and what it has
