@@ -67,8 +67,8 @@ def check_interpreter():
         text = "timeout"
     works = "Failed to load interpreter" in text
     print("INTERPRETER", "is in this runtime and is used" if works else f"NOT PROVED: {text[-600:]}", flush=True)
-    # Our own branches can load another library
-    if not works and "source" not in settings and arch != "x86":
+    # A build with one compiler loads another library
+    if not works and directory.name not in ("one-compiler", "standard-host") and arch != "x86":
         results.mkdir(parents=True, exist_ok=True)
         sys.exit("RESULT: the interpreter doesn't run in this build")
 

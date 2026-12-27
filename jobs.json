@@ -1,1 +1,1 @@
-[{"task": "indirect-calls", "arch": "arm64", "os": "ubuntu-24.04-arm"},{"task": "indirect-calls", "arch": "x64", "os": "windows-2022"}]
+[{"task": "rwlock", "arch": "arm64", "os": "macos-26"},{"task": "rwlock", "arch": "x64", "os": "macos-15-intel"},{"task": "delegate-arguments-crash", "arch": "x64", "os": "macos-15-intel"}]
