@@ -1,1 +1,12 @@
-[{"task":"macos-rwlock","arch":"arm64","os":"macos-26"},{"task":"rwlock-issue","arch":"arm64","os":"macos-26"}]
+[
+ {
+  "task": "alloc-unwind",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ },
+ {
+  "task": "alloc-unwind",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ }
+]
