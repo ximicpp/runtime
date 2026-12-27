@@ -1,47 +1,42 @@
 [
  {
-  "task": "final-official",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "final-official-lists",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "final-debug",
+  "task": "rwlock",
   "arch": "x64",
-  "os": "windows-2022"
+  "os": "macos-15-intel"
  },
  {
-  "task": "final-debug",
+  "task": "rwlock-issue",
   "arch": "arm64",
-  "os": "windows-11-arm"
+  "os": "macos-15"
  },
  {
-  "task": "final-debug",
+  "task": "rwlock-issue",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "macos-26"
  },
  {
-  "task": "final-debug-clang23",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "final-checked",
+  "task": "rwlock-issue",
   "arch": "x64",
-  "os": "windows-2022"
+  "os": "macos-26-intel"
  },
  {
-  "task": "final-checked",
+  "task": "rwlock-issue",
   "arch": "arm64",
-  "os": "windows-11-arm"
+  "os": "xcode-27"
  },
  {
-  "task": "final-checked",
+  "task": "macos-rwlock",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "macos-26"
+ },
+ {
+  "task": "macos-rwlock-libs",
+  "arch": "arm64",
+  "os": "macos-15"
+ },
+ {
+  "task": "macos-rwlock",
+  "arch": "x64",
+  "os": "macos-26-intel"
  }
 ]

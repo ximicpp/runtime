@@ -14,6 +14,25 @@ def show(line):
 
 for command in (["sw_vers"], ["uname", "-a"], ["sysctl", "-n", "machdep.cpu.brand_string", "hw.ncpu"], ["clang", "--version"]):
     show(f"$ {' '.join(command)}\n" + subprocess.run(command, capture_output=True, text=True).stdout.strip())
+# The short program of the issue text
+subprocess.run(["clang", "-O2", "-o", str(out / "issue"), str(here / "issue.c")], check=True)
+short = collections.Counter()
+for arguments in [[]] * 5 + [["nosignals"]] * 3:
+    try:
+        made = subprocess.run([str(out / "issue"), *arguments], capture_output=True, text=True, timeout=60)
+        code, output = made.returncode, (made.stdout + made.stderr).strip()
+    except subprocess.TimeoutExpired as e:
+        code, output = "timeout", str(e.stdout)
+    show(f"$ {' '.join(['./issue', *arguments])}\n{output}\nexit code {code}")
+    short[("without signals" if arguments else "with signals"), "stuck" if "stuck" in output else "ok" if "ok" in output else str(code)] += 1
+if "--issue-only" in sys.argv:
+    version = subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip()
+    result = f"RESULT: macOS {version} {subprocess.run(['uname', '-m'], capture_output=True, text=True).stdout.strip()}, issue.c: {dict(short)}"
+    print(result)
+    (out / "summary.md").write_text("\n".join(text) + "\n\n" + result + "\n")
+    (results / "after.txt").write_text(result + "\n")
+    sys.exit()
+print("issue.c:", dict(short), flush=True)
 for name, options in (("rw2", []), ("rw2o", ["-DOWN"])):
     subprocess.run(["clang", "-O2", *options, "-o", str(out / name), str(here / "rw2.c")], check=True)
 for i in range(3):
