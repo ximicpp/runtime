@@ -1,1 +1,1 @@
-[{"task":"macos-rwlock","arch":"x64","os":"macos-26-intel"},{"task":"macos-rwlock","arch":"arm64","os":"macos-26"},{"task":"rwlock-issue","arch":"arm64","os":"macos-26"}]
+[{"task":"dev3-core","arch":"arm64","os":"macos-15"},{"task":"calli-direct","arch":"arm64","os":"macos-15"}]
