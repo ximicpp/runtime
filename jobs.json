@@ -1,14 +1,17 @@
 [
  {
-  "task": "r47-hang-corelib",
-  "arch": "arm64",
-  "os": "windows-11-arm",
-  "second": "52094075051",
-  "beside": "r47f"
+  "task": "wasm-conditions-checked",
+  "arch": "x64",
+  "os": "windows-2022"
  },
  {
-  "task": "r46-hang-arm64",
-  "arch": "arm64",
-  "os": "windows-11-arm"
+  "task": "wasm-conditions-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "wasm-conditions-checked",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
  }
 ]
