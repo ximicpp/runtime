@@ -36,6 +36,9 @@ p.add_argument("--proof", default="", metavar="TESTS", help="only run these test
 p.add_argument("--stress", default="", metavar="PARTS", help="only run these parts of stress.py with these numbers, for example callbounds:400,unload:1000,soak:60, or gcstress:100 for random programs with GCStress=3")
 p.add_argument("--long-gc", action="store_true", help="also run the GC tests that take long, their scripts skip them otherwise")
 p.add_argument("--gc-simulator", action="store_true", help="also run the GC simulator, its scripts skip it otherwise")
+p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
+p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
+p.add_argument("--memory", type=float, default=0, metavar="GB", help="Linux: show the memory of each test and stop a test that needs more than this")
 p.add_argument("--part", default="0/1", metavar="N/ALL", help="only every ALL-th test, from the N-th on")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
@@ -145,6 +148,37 @@ def machine_state():
 skipped, excused_abi, direct = {}, [], set()
 
 
+def watch(process, title):
+    """Waits for the test and measures its largest program every second"""
+    start, top = time.time(), 0
+    try:
+        while True:
+            if time.time() - start > a.timeout:
+                raise subprocess.TimeoutExpired(title, a.timeout)
+            try:
+                return process.wait(1)
+            except subprocess.TimeoutExpired:
+                pass
+            now = 0
+            for d in pathlib.Path("/proc").glob("[0-9]*"):
+                try:
+                    if (d / "comm").read_text().strip() == "corerun" and os.getpgid(int(d.name)) == process.pid:
+                        now = max(now, int(re.search(r"VmRSS:\s+(\d+)", (d / "status").read_text())[1]) / 2**20)
+                except (OSError, TypeError):
+                    pass
+            top = max(top, now)
+            if now > a.memory:
+                os.killpg(process.pid, 9)
+                process.wait()
+                return "memory"
+    finally:
+        memory[title] = f"{top:.1f} GB, {time.time() - start:.0f} s"
+        print(f"memory {title}: {memory[title]}", flush=True)
+
+
+memory = {}
+
+
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
     script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation"} and not arguments else None
@@ -156,7 +190,7 @@ def run(name, dll, mode, extra={}, arguments=()):
     with open(log, "wb") as f:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
         try:
-            code = process.wait(a.timeout)
+            code = process.wait(a.timeout) if not a.memory else watch(process, f"{name} {mode}")
         except subprocess.TimeoutExpired:
             if WINDOWS:
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
@@ -164,7 +198,7 @@ def run(name, dll, mode, extra={}, arguments=()):
                 os.killpg(process.pid, 9)
             process.wait()
             code = "timeout"
-    if script and code != "timeout":
+    if script and code not in ("timeout", "memory"):
         # The script returns 0 or 1. The exit code of the test is in its output, some tests expect another one than 100
         text = log.read_text(errors="replace")
         actual, reason = re.findall(r"^Actual: *(-?\d+)", text, re.M), re.search(r"SKIPPING EXECUTION.*", text)
@@ -208,6 +242,8 @@ part, parts = map(int, a.part.split("/"))
 if parts > 1:
     print(len(programs), "tests in all parts", flush=True)
     programs = dict(sorted(programs.items())[part::parts])
+if a.only:
+    programs = {name: dll for name, dll in programs.items() if name.split(".")[-1] in a.only.split(",")}
 for dll in tests.rglob("Interpreter.dll"):
     if dll.parent.name == "InterpreterTester":
         programs["Interpreter"] = dll
@@ -602,7 +638,7 @@ if any(map(own_tests, programs)) and not a.main:
 def one(item):
     name, dll = item
     few = own_tests(name)
-    every = few or a.all_modes
+    every = few or a.all_modes or name.split(".")[-1] in a.every_mode_for.split(",")
     found = {}
     for mode in dict.fromkeys((*CHECKED, "old", "jit")):
         if every or mode in CHECKED or not all(found[m][0] for m in CHECKED):
@@ -627,6 +663,8 @@ FIRST = ("InterpreterOptimizer_Synchronous", "InterpreterOptimizer_Background", 
 
 def order(item):
     last = item[0].split(".")[-1]
+    if a.only:
+        return a.only.split(",").index(last) if last in a.only.split(",") else 0, item[0]
     return FIRST.index(last) if last in FIRST else len(FIRST) + (not own_tests(item[0])), item[0]
 
 
@@ -660,7 +698,7 @@ with ThreadPoolExecutor(a.jobs) as pool:
                         print(notes[-1], flush=True)
                     # A crash or a timeout is never a known failure
                     code = found[mode][1]
-                    reason = reason if re.fullmatch(r"-?\w+", code) and code not in ("timeout", "skipped") and 0 < int(code, 0) < 256 else None
+                    reason = reason if re.fullmatch(r"-?\w+", code) and code not in ("timeout", "skipped", "memory") and 0 < int(code, 0) < 256 else None
                     if reference and reason:
                         lines.insert(table, f"- known: {name} {mode}. {reason}\n")
                     elif reference:
@@ -743,7 +781,7 @@ for name, dll in programs.items():
 for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too), ("--ahead-repeat", a.ahead_repeat[0])):
     if wanted and wanted not in {n.split(".")[-1] for n in programs}:
         failures.append(f"{wanted} was not built")
-lines += ["", *sorted(notes), "", f"{len(programs)} tests, {both} runs fail in the same test {'as compiled code' if a.without_optimizer else 'without the bytecode of the JIT'} too and are not counted as failures", *(f"- not counted: {x}" for x in sorted(excused))]
+lines += ["", *sorted(notes), *(f"- memory of {k}: {v}" for k, v in memory.items() if float(v.split()[0]) >= 2), "", f"{len(programs)} tests, {both} runs fail in the same test {'as compiled code' if a.without_optimizer else 'without the bytecode of the JIT'} too and are not counted as failures", *(f"- not counted: {x}" for x in sorted(excused))]
 
 if any(map(own_tests, programs)) and not a.skip_il:
     # All IL tests below src/tests/JIT, because the optimizer has to accept IL that no C# compiler writes

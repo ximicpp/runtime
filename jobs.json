@@ -1,11 +1,4 @@
 [
-  {"task": "r46-merged", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-linux-merged", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-arm64-merged", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "r46-x64-interop", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-x64-hardware", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-linux-simulator-1", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-simulator-2", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-simulator-3", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-simulator-4", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "r46-linux-simulator-4a", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "r46-linux-simulator-4b", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]
