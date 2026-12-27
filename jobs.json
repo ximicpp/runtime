@@ -1,17 +1,6 @@
 [
-  {"task": "r47-regression-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-methodical-1-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-methodical-2-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-merged-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-loader-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-interop-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-directed-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-base-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-gc-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-opt-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-abi-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "one-debugger-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-il-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-cs-1-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-cs-2-shared", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52095609696", "build": "one4"}
+  {"task": "shadow-stack-release", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f-release", "second": "52085944225", "beside": "r47pr-release", "n": 1},
+  {"task": "shadow-stack-release", "arch": "x64", "os": "windows-2025", "prebuilt": "52094075051", "build": "r47f-release", "second": "52085944225", "beside": "r47pr-release", "n": 2},
+  {"task": "shadow-stack-release", "arch": "x64", "os": "windows-2025", "prebuilt": "52094075051", "build": "r47f-release", "second": "52085944225", "beside": "r47pr-release", "n": 3},
+  {"task": "r47-programs-release", "arch": "x64", "os": "windows-2022", "prebuilt": "52094075051", "build": "r47f-release", "second": "52082089954", "beside": "r46-release"}
 ]
