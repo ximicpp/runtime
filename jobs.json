@@ -1,5 +1,4 @@
 [
-  {"task": "interp-fixed-on-disk-off-3", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-on-disk-off-4", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-on-disk-background", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "main-concurrent-loads-test", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "main-concurrent-loads-quick", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]

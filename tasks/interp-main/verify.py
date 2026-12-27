@@ -14,6 +14,7 @@ p.add_argument("--skip-il", action="store_true", help="do not run the IL tests")
 p.add_argument("--repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often as its project says")
 p.add_argument("--late", type=int, default=0, metavar="TIMES", help="only run AssemblyOnDiskLate and show what keeps a context alive, Linux")
 p.add_argument("--hunt-wait", default="0", help="milliseconds after each collection in --hunt")
+p.add_argument("--concurrent", nargs=2, metavar=("KIND", "MINUTES"), help="only run ConcurrentLoads, as compiled and as interpreted code")
 p.add_argument("--hunt-modes", default="", help="only these modes in --hunt, each with all runs, separated by commas")
 p.add_argument("--hunt", nargs=2, metavar=("TEST", "TIMES"), help="only repeat this test and show the native stacks of crashes, Linux")
 p.add_argument("--lookahead", action="store_true", help="also run every test with methods that are compiled ahead")
@@ -114,6 +115,7 @@ def machine_state():
         programs_now = sum(1 for d in pathlib.Path("/proc").glob("[0-9]*/comm") if d.read_text(errors="replace").strip() == "corerun")
         return (f"\nSTATE: free disk {disk.f_bavail * disk.f_frsize >> 20} MB, free inodes {disk.f_favail}, memory available {memory['MemAvailable']} of {memory['MemTotal']}, swap free {memory['SwapFree']}, "
                 f"open files limit {resource.getrlimit(resource.RLIMIT_NOFILE)}, processes limit {resource.getrlimit(resource.RLIMIT_NPROC)}, open files of the machine {open('/proc/sys/fs/file-nr').read().split()}, "
+                f"pids.max {[(str(x), x.read_text().strip()) for x in pathlib.Path('/sys/fs/cgroup').glob('**/pids.max') if 'hosted' in str(x) or 'runner' in str(x) or 'user' in str(x)][:6]}, threads-max {open('/proc/sys/kernel/threads-max').read().strip()}, "
                 f"load {open('/proc/loadavg').read().strip()}, other runs of corerun {programs_now}, {os.cpu_count()} processors\n")
     except Exception as error:
         return f"\nSTATE: unknown, {error!r}\n"
@@ -181,6 +183,28 @@ for directory, name in (("JIT.Directed.", "aliasing_retbuf"), ("JIT.Regression_2
         if not any(n.split(".")[-1] == name for n in programs):
             failures.append(f"{name} was not built")
 
+if a.concurrent:
+    dll = next(d for n, d in programs.items() if n.split(".")[-1] == "ConcurrentLoads")
+    kind, minutes = a.concurrent[0], int(a.concurrent[1])
+    print(machine_state(), flush=True)
+    notes, parallel = [], os.cpu_count() if kind == "test" else 1
+    totals = {m: Counter() for m in ("jit", "old")}
+    for part in range(max(1, minutes // 8)):
+        for mode in ("jit", "old"):
+            with ThreadPoolExecutor(parallel) as pool:
+                results = list(pool.map(lambda i: run(f"loads-{part}-{i}", dll, mode, {}, (kind, "240")), range(parallel)))
+            for ok, code, message, seconds, text in results:
+                totals[mode][f"exit code {code}"] += 1
+                found = re.search(r"TOTAL (\d+) rounds, (\d+) loads, (\d+) failures", text)
+                for name, number in zip(("rounds", "loads", "failures"), found.groups() if found else ()):
+                    totals[mode][name] += int(number)
+                if not ok:
+                    print(f"=== FAILED {kind} {mode} part {part}, {parallel} processes at once, exit code {code}", text[:30000], "=== end of the output", machine_state(), sep="\n", flush=True)
+                    failures.append(f"{kind} {mode} part {part}")
+            print(part, mode, dict(totals[mode]), flush=True)
+    count += 1
+    lines += [f"- ConcurrentLoads {kind}, {'compiled' if m == 'jit' else 'interpreted'}: {dict(c)}" for m, c in totals.items()]
+    finish()
 if a.hunt or a.late:
     import resource
     cores = pathlib.Path("/tmp/cores")
