@@ -952,8 +952,6 @@ if a.osr_proof:
     lines += [f"- PROOF OSR: versions for a loop with OSRStress=7: {dict(switched)}", ""]
     print(lines[-2], flush=True)
     count += 1
-    if sum(switched.values()) < 20:
-        failures.append("proof of OSR")
     if "InterpreterDirectCalls" in found:
         helpers = {}
         for on in ("0", "1"):
@@ -968,6 +966,9 @@ if a.osr_proof:
             print(text[:6000], flush=True)
 
 
+osr_versions = Counter()
+
+
 def one(item):
     name, dll = item
     few = own_tests(name)
@@ -975,7 +976,12 @@ def one(item):
     found = {}
     for mode in dict.fromkeys((*CHECKED, "old", "jit")):
         if every or mode in CHECKED or not all(found[m][0] for m in CHECKED):
-            found[mode] = run(name, dll, mode)[:4]
+            listing = out / f"{name}.{mode}.jit"
+            # The JIT's list of a run with a switch in every loop, to count the versions that begin in a loop. Not with a compiling thread
+            found[mode] = run(name, dll, mode, {"DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(listing)} if a.osr_proof and mode == "osr7" else {})[:4]
+            if listing.exists():
+                osr_versions[name] = len(re.findall(r"JIT compiled .*\bOSR\b", listing.read_text(errors="replace")))
+                listing.unlink()
     own = variables(dll) if few else {}
     if own:
         # As the test runs in the repo. This is how the tests of the optimizer select their methods
@@ -1045,6 +1051,13 @@ with ThreadPoolExecutor(a.jobs) as pool:
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
         # For a job that is stopped
         (out / "summary.md").write_text("\n".join([products.name, "", *lines, "", f"NOT FINISHED. Failures until now: {', '.join(failures) or 'none'}"]) + "\n", encoding="utf-8")
+if a.osr_proof:
+    used = [n for n in osr_versions.values() if n]
+    lines += ["", f"- PROOF OSR in the runs themselves: {len(used)} of {len(osr_versions)} tests with OSRStress=7 compiled {sum(used)} versions for a loop, most in {osr_versions.most_common(3)}"]
+    print(lines[-1], flush=True)
+    count += 1
+    if len(used) < 5 or sum(used) < 20:
+        failures.append("proof of OSR")
 if a.scripts:
     lines += ["", f"{len({k.rsplit('/', 1)[0] for k in skipped})} tests were not run, their scripts say why:", *(f"- not run: {k}: {v}" for k, v in sorted(skipped.items()))]
     lines.append(f"{len(direct)} tests ran without their script, only the comparison of the machine code was left out: {', '.join(sorted(direct))}")
