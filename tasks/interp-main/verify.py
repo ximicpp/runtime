@@ -448,7 +448,7 @@ def crash_dumps(test, settings):
         if title == "background-debugger":
             # The debugger also sees a crash that is too late for the error reports. It shows every access violation when it happens
             def debug(i):
-                script = f'sxe -c ".echo === ACCESS VIOLATION; .exr -1; r; kn 60; .echo === ALL THREADS; ~*kn 40; .dump /ma /o {dumps}\\debugger-{i}.dump; gn" av; g; .echo === THE END; .lastevent; lm; q'
+                script = f'sxe -c ".echo === ACCESS VIOLATION; .exr -1; dd coreclr!g_fEEShutDown L1; !address @$exr_param1; r; kn 60; dt coreclr!EbrCollector coreclr!g_EbrCollector; .echo === ALL THREADS; ~*kn 40; .dump /ma /o {dumps}\\debugger-{i}.dump; gn" av; g; .echo === THE END; .lastevent; lm; q'
                 try:
                     return subprocess.run([str(cdb), "-y", symbols, "-lines", "-c", script, str(corerun), str(dll)], cwd=dll.parent, env={**base, **MODES[mode], "_NO_DEBUG_HEAP": "1"}, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=300).stdout
                 except subprocess.TimeoutExpired:
@@ -505,6 +505,8 @@ def crash_dumps(test, settings):
         with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 2 if title.endswith("-8") else 1)) as pool:
             results = list(pool.map(lambda i: run(f"{name}.{title}-{i}", dll, mode, extra), range(int(times))))
         wrong = Counter(x[1] for x in results if not x[0])
+        good, bad = sorted(x[3] for x in results if x[0]), sorted(x[3] for x in results if not x[0])
+        print("seconds of the runs that pass, shortest, middle, longest:", good[:1], good[len(good) // 2:len(good) // 2 + 1], good[-1:], "- of the others:", bad[:100], flush=True)
         count += 1
         lines.append(f"- {test} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
         print(lines[-1], flush=True)
@@ -513,13 +515,41 @@ def crash_dumps(test, settings):
         for log in out.glob(f"{name}.{title}-*.log"):
             log.unlink()
         found = sorted(dumps.glob("corerun*.dmp"))
+        commands = out / "commands.txt"
+        # One command in each line: an error ends only its own line. The loop walks the list of threads of the epoch collector
+        commands.write_text(r""".echo === EXCEPTION
+.exr -1
+.echo === IN SHUTDOWN
+dd coreclr!g_fEEShutDown L1
+.echo === ADDRESS
+!address @$exr_param1
+.echo === INSTRUCTION
+.ecxr
+r
+u @rip-20 L12
+!address @rip
+kn 80
+.echo === THREAD LIST
+dt coreclr!EbrCollector coreclr!g_EbrCollector
+r $t2 = @@c++(#FIELD_OFFSET(coreclr!EbrThreadData, m_pNext))
+r $t1 = poi(coreclr!g_EbrCollector + @@c++(#FIELD_OFFSET(coreclr!EbrCollector, m_pThreadListHead)))
+r $t3 = 0
+.for (; (@$t1 != 0) & (@$t3 < 20); r $t3 = @$t3 + 1) { .printf "node %p\n", @$t1; !address @$t1; dt coreclr!EbrThreadData @$t1; r $t1 = poi(@$t1 + @$t2) }
+.echo === NODES OF THE LIVING THREADS
+~*e ? coreclr!t_pThreadData
+.echo === ALL THREADS
+~*kn 80
+.echo === MODULES
+lm
+q
+""")
         print("dumps:", [(d.name, d.stat().st_size >> 20) for d in found], flush=True)
         for i, dump in enumerate(found):
             if cdb and i < 5:
                 stacks = out / f"stacks-{title}-{i}.txt"
                 with open(stacks, "wb") as f:
                     try:
-                        subprocess.run([str(cdb), "-z", str(dump), "-y", symbols, "-lines", "-c", ".echo === EXCEPTION; .exr -1; .ecxr; r; u @rip-20 L12; kn 80; .echo === ALL THREADS; ~*kn 80; .echo === MODULES; lm; q"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=600)
+                        subprocess.run([str(cdb), "-z", str(dump), "-y", symbols, "-lines", "-c", f"$<{commands}"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=600)
                     except subprocess.TimeoutExpired:
                         f.write(b"cdb: timeout")
                 print(f"=== STACKS {title} {i} {dump.name}", stacks.read_text(errors="replace")[:60000], "=== END", sep="\n", flush=True)
