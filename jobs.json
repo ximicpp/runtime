@@ -1,3 +1,8 @@
 [
-  {"task": "interp-clang20-random", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "interp-folders-loader", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-folders-base", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-folders-gc", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-folders-jit-bringup", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-folders-jit-opt", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-folders-jit-hardware", "arch": "x64", "os": "windows-2022"}
 ]
