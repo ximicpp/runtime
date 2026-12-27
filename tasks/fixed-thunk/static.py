@@ -88,7 +88,7 @@ if not crossgen:
 (here / "r2r").mkdir(exist_ok=True)
 for target, _, _ in programs:
     command = [*([repo / ".dotnet/dotnet"] if crossgen.suffix else []), crossgen, here / target, "-o", here / "r2r" / target, "-r", f"{roots['after Release']}/*.dll", "--targetos", "osx" if MAC else "linux", "--targetarch", arch, "-O"]
-    made = subprocess.run([str(c) for c in command], capture_output=True, text=True, env=clean)
+    made = subprocess.run([str(c) for c in command], capture_output=True, text=True, env={**clean, "DOTNET_ROOT": str(repo / ".dotnet"), "DOTNET_ROLL_FORWARD": "LatestMajor", "DOTNET_ROLL_FORWARD_TO_PRERELEASE": "1"})
     if made.returncode:
         finish(f"RESULT: failed, {target} was not precompiled: {(made.stdout + made.stderr)[-800:]}", 1)
 say(f"- precompiled with {crossgen.relative_to(repo)}: " + ", ".join(f"{t} {(here / t).stat().st_size} -> {(here / 'r2r' / t).stat().st_size}" for t, _, _ in programs[:3]))
