@@ -146,6 +146,8 @@ for limit in ("40", "60", "E0"):
     MODES[f"sync{limit}"] = {**NEW, "DOTNET_InterpTieringThreshold": limit}
 # Every loop switches to optimized bytecode at its 7th iteration
 MODES["osr7"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpOSRStress": "7"}
+# At the first iteration
+MODES["osr1"] = {**MODES["osr7"], "DOTNET_InterpOSRStress": "1"}
 if a.checked:
     CHECKED = a.checked.split(",")
 for mode in ("old", "new", "new-background"):
