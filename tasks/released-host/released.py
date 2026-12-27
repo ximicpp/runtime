@@ -8,6 +8,8 @@ p.add_argument("repo")
 p.add_argument("results", type=pathlib.Path)
 p.add_argument("channel")
 p.add_argument("--runs", type=int, default=1000)
+p.add_argument("--program", default="HostAsk")
+p.add_argument("--perturb-only", action="store_true", help="only with overwritten freed memory")
 a = p.parse_args()
 here = pathlib.Path(__file__).resolve().parent
 out = a.results / "after"
@@ -50,7 +52,7 @@ commit = (runtime / ".version").read_text().split()[0]
 say(f"- SDK {sdk}, runtime {runtime.name}, commit {commit}")
 project = work / "HostAsk"
 project.mkdir()
-shutil.copy2(here / "HostAsk.cs", project)
+shutil.copy2(here / f"{a.program}.cs", project / "Program.cs")
 (project / "HostAsk.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -94,6 +96,13 @@ for file in sorted(files):
     except Exception as e:
         print("no symbols for", file.name, found[1], e, flush=True)
 lock = threading.Lock()
+
+
+def more(name):
+    # A single-file app has no path of its own assembly, so it asks for one of the framework
+    return runtime / "System.Linq.dll" if a.program == "ResolverAtExit" and "single" in name else ""
+
+
 stacks = collections.Counter()
 
 
@@ -111,7 +120,7 @@ def one(work_item):
     e = dict(env, DOTNET_DbgEnableMiniDump="0", **({"MALLOC_PERTURB_": "165"} if perturb else {}))
     key = (name, perturb)
     keep = stacks[key] < 3
-    command = f"ulimit -c {'unlimited' if keep else 0}; exec {programs[name]} {ms} {threads}"
+    command = f"ulimit -c {'unlimited' if keep else 0}; exec {programs[name]} {ms} {threads} {more(name)}"
     q = subprocess.Popen(["bash", "-c", command], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         text = q.communicate(timeout=40)[0].decode(errors="replace")
@@ -136,12 +145,12 @@ def one(work_item):
         if code == "hang":
             os.killpg(q.pid, signal.SIGKILL)
             q.wait()
-    return name, perturb, f"{ms} ms, {threads} threads", code, bool(re.search(r"end [1-9]\d* lookups", text))
+    return name, perturb, f"{ms} ms, {threads} threads", code, bool(re.search(r"end [1-9]\d* (?:lookups|resolvers)", text))
 
 
 total, bad = 0, 0
 for name in programs:
-    for perturb in ([True] if name == "normal app" else [False, True]):
+    for perturb in ([True] if name == "normal app" or a.perturb_only else [False, True]):
         settings = list(itertools.islice(itertools.cycle([(ms, t) for ms in (20, 50) for t in (1, 4)]), a.runs))
         began = time.time()
         with ThreadPoolExecutor(3) as pool:

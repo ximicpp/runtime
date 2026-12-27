@@ -1,1 +1,12 @@
-[{"task": "step-out-fix", "arch": "x86", "os": "windows-2022"}]
+[
+ {
+  "task": "released-resolver-daily",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ },
+ {
+  "task": "released-resolver",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ }
+]
