@@ -438,7 +438,7 @@ def crash_dumps(test, settings):
     variants = {"background": ("new-background", {}), "background-noinline": ("new-background", {"DOTNET_JitNoInline": "1"}), "background-default-threshold": ("default", {}),
                 "background-idle-at-exit": ("new-background", {"EXIT_WAIT": "7000"}), "background-threshold-1000": ("new-background", {"DOTNET_InterpTieringThreshold": "3E8"}),
                 "background-no-unload": ("new-background", {"NO_UNLOAD": "1"}), "background-only-unload": ("new-background", {"ONLY": "unload"}), "background-only-memory": ("new-background", {"ONLY": "memory"}),
-                "background-debugger": ("new-background", {}), "background-stresslog": ("new-background", {}), "compiled-8": ("jit", {}), "compiled-busy": ("jit", {"DOTNET_TC_CallCountThreshold": "1", "DOTNET_TC_CallCountingDelayMs": "0", "DOTNET_TC_BackgroundWorkerTimeoutMs": "0"}), "optimizer-off-8": ("old", {}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
+                "background-debugger": ("new-background", {}), "background-stresslog": ("new-background", {}), "background-property": ("new-background", {"APP_ASSEMBLIES": "PROPERTY"}), "compiled-8": ("jit", {}), "compiled-busy": ("jit", {"DOTNET_TC_CallCountThreshold": "1", "DOTNET_TC_CallCountingDelayMs": "0", "DOTNET_TC_BackgroundWorkerTimeoutMs": "0"}), "optimizer-off-8": ("old", {}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
     global count
     for setting in settings:
         title, times = setting.split(":")
@@ -461,7 +461,24 @@ def crash_dumps(test, settings):
             for file in [*out.glob(f"{busy_name}.{title}-*.log"), *dumps.glob("corerun*.dmp")]:
                 file.unlink()
             continue
-        mode, extra = variants[title]
+        target_name, target, arguments = name, dll, ()
+        if title.startswith("project-"):
+            # Another test with the settings of its own project
+            target_name, target = next((n, d) for n, d in programs.items() if n.split(".")[-1] == title[8:])
+            mode, extra = "project", {}
+        elif title.startswith("hostbusy-"):
+            # No interpreter: Main returns after so many milliseconds while another thread still loads assemblies. "p" is for the list of assemblies as a property
+            work = out / "work"
+            target_name, target, wait = "HostBusy", work / "HostBusy.dll", title[9:]
+            if not target.exists():
+                work.mkdir(exist_ok=True)
+                made = compiler(work)(pathlib.Path(__file__).resolve().parent / "HostBusy.cs", target, "exe")
+                print("HostBusy compiled:", made.returncode, made.stdout, flush=True)
+            mode, extra, arguments = "jit", {"APP_ASSEMBLIES": "PROPERTY"} if wait.startswith("p") else {}, (wait.lstrip("p"),)
+        else:
+            mode, extra = variants[title]
+            if a.scripts:
+                extra = {**extra, "DIRECT": "1"}
         print("SETTING", title, {**MODES[mode], **extra, "DOTNET_DbgEnableMiniDump": "0"}, flush=True)
         started = time.time()
         if title == "background-debugger":
@@ -522,16 +539,19 @@ def crash_dumps(test, settings):
             continue
         # Programs that only wait need no processor
         with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 2 if title.endswith("-8") else 1)) as pool:
-            results = list(pool.map(lambda i: run(f"{name}.{title}-{i}", dll, mode, extra), range(int(times))))
+            results = list(pool.map(lambda i: run(f"{target_name}.{title}-{i}", target, mode, extra, arguments), range(int(times))))
         wrong = Counter(x[1] for x in results if not x[0])
         good, bad = sorted(x[3] for x in results if x[0]), sorted(x[3] for x in results if not x[0])
         print("seconds of the runs that pass, shortest, middle, longest:", good[:1], good[len(good) // 2:len(good) // 2 + 1], good[-1:], "- of the others:", bad[:100], flush=True)
         count += 1
-        lines.append(f"- {test} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
+        lines.append(f"- {target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
         print(lines[-1], flush=True)
+        if target_name == "HostBusy":
+            ends = Counter(next((l for l in x[4].splitlines() if l.startswith("end ")), "no line") for x in results)
+            print("ends:", ends.most_common(8), flush=True)
         if wrong:
             failures.append(f"{test}/{title}")
-        for log in out.glob(f"{name}.{title}-*.log"):
+        for log in out.glob(f"{target_name}.{title}-*.log"):
             log.unlink()
         found = sorted(dumps.glob("corerun*.dmp"))
         commands = out / "commands.txt"
@@ -547,7 +567,7 @@ dd coreclr!g_fEEShutDown L1
 r
 u @rip-20 L12
 !address @rip
-kn 80
+kn ffff
 .echo === THREAD LIST
 dt coreclr!EbrCollector coreclr!g_EbrCollector
 r $t2 = @@c++(#FIELD_OFFSET(coreclr!EbrThreadData, m_pNext))
@@ -564,14 +584,20 @@ q
 """)
         print("dumps:", [(d.name, d.stat().st_size >> 20) for d in found], flush=True)
         for i, dump in enumerate(found):
-            if cdb and i < 5:
+            if cdb and i < 3:
                 stacks = out / f"stacks-{title}-{i}.txt"
                 with open(stacks, "wb") as f:
                     try:
                         subprocess.run([str(cdb), "-z", str(dump), "-y", symbols, "-lines", "-c", f"$<{commands}"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=600)
                     except subprocess.TimeoutExpired:
                         f.write(b"cdb: timeout")
-                print(f"=== STACKS {title} {i} {dump.name}", stacks.read_text(errors="replace")[:60000], "=== END", sep="\n", flush=True)
+                shown = stacks.read_text(errors="replace")
+                shown = shown[max(shown.find("=== EXCEPTION"), 0):].splitlines()
+                end = next((n for n, l in enumerate(shown) if l.startswith("=== THREAD LIST")), 0)
+                if end > 260:
+                    # A stack that is full: its beginning is the important part
+                    shown[130:end - 90] = [f"... {end - 220} lines left out"]
+                print(f"=== STACKS {title} {i} {dump.name}", *(l[:260] for l in shown[:700]), "=== END", sep="\n", flush=True)
             # Only the first two of each setting are kept, they are large
             if i < 2:
                 dump.rename(dumps / f"{title}-{i}.dump")
