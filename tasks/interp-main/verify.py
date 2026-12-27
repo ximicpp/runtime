@@ -220,7 +220,7 @@ memory = {}
 
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
-    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation"} and not arguments and name_has_script(dll) else None
+    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation", "DOTNET_JitDisasmSummary", "DOTNET_JitStdOutFile"} and not arguments and name_has_script(dll) else None
     program = next((p for h, p in hosts.items() if name.startswith(h.replace("/", "."))), corerun)
     command = [*PREFIX, str(program), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
     # A test that was stopped while its program was compiled leaves this directory, the next run would wait for it

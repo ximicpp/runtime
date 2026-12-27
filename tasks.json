@@ -656,5 +656,6 @@
   "indirect-calls": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "tests": [{"dirs": ["JIT/interpreter", "JIT/Methodical/delegate", "JIT/Methodical/Invoke", "JIT/Directed/pinvoke"], "tree": true, "standalone": true}], "test_arguments": ["-priority1"], "before": "RESULT: main is recorded", "after": "RESULT: nothing is worse"},
   "macos-rwlock": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "product": ["src/native/minipal"], "runtime": "Release", "tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
   "macos-rwlock-libs": {"directory": "macos-rwlock", "base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "release": "clr+libs", "program": ["libs.py", "System.Reflection.Emit/tests/System.Reflection.Emit.Tests.csproj", "System.Reflection.Metadata/tests/System.Reflection.Metadata.Tests.csproj"], "after": "RESULT: ran"},
-  "cc-linux-repeat": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"}
+  "cc-linux-repeat": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
+  "overflow-hang": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: main is kept", "after": "RESULT: runs", "after_build": "clr.runtime"}
 }
