@@ -974,8 +974,8 @@ with ThreadPoolExecutor(a.jobs) as pool:
         name, found = future.result()
         print("done", name, *(f"{mode} {found[mode][1]} {found[mode][3]}s" for mode in MODES if mode in found), flush=True)
         reference = found.get(REFERENCE, (True,))[0]
-        # The tests of the interpreter have to pass in every mode, except this one, which needs the variables of its project
-        if own_tests(name) and not a.main and name.split(".")[-1] != "InterpreterLookahead":
+        # The tests of the interpreter have to pass in every mode, except these, which check the variables of their projects
+        if own_tests(name) and not a.main and name.split(".")[-1] not in ("InterpreterLookahead", "InterpreterGcLifetime", "InterpreterInitialJoins"):
             reference = True
             for mode in ("old", "jit"):
                 if mode in found and mode not in CHECKED:
