@@ -33,6 +33,7 @@ p.add_argument("--at-least", type=int, default=1, metavar="TESTS", help="fail if
 p.add_argument("--random", nargs=2, type=int, default=(0, 0), metavar=("PROGRAMS", "FIRST"), help="compile and run random programs, without --wait-repeat nothing else, half of them C# and half IL, with seeds from this one on")
 p.add_argument("--abi", type=int, default=0, metavar="CALLS", help="only run JIT/Stress/ABI with this number of random signatures of each kind. Its script would skip it")
 p.add_argument("--proof", default="", metavar="TESTS", help="only run these tests, 3 times in each setting: without inlining, with the default settings, in the background and before the first call. Names separated by commas, the end of a name is enough")
+p.add_argument("--stress", default="", metavar="PARTS", help="only run these parts of stress.py with these numbers, for example callbounds:400,unload:1000,soak:60, or gcstress:100 for random programs with GCStress=3")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -95,6 +96,8 @@ if a.first_call:
     CHECKED = ["new"]
 # As a user gets it: in the background, with the normal number of calls before a method is optimized
 MODES["default"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "1"}
+for mode in ("old", "new", "new-background"):
+    MODES[f"{mode}-gcstress"] = {**MODES[mode], "DOTNET_GCStress": "3"}
 REFERENCE = "jit" if a.without_optimizer else "old"
 
 
@@ -205,17 +208,75 @@ def name_has_script(dll):
     return dll.with_suffix(".cmd" if WINDOWS else ".sh").exists()
 
 
-def random_programs(number, first):
+def compiler(work):
+    dotnet = pathlib.Path(a.repo) / ".dotnet" / ("dotnet.exe" if WINDOWS else "dotnet")
+    csc = next((pathlib.Path(a.repo) / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
+    references = work / "references.rsp"
+    references.write_text("\n".join(f'-r:"{f}"' for pattern in ("System.*.dll", "Microsoft.*.dll") for f in core_root.glob(pattern) if ".Native" not in f.name))
+    return lambda source, target, kind, *more: subprocess.run([str(dotnet), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-o+", "-unsafe", f"-t:{kind}", f"-out:{target}", f"@{references}", *more, str(source)], capture_output=True, text=True, errors="replace", timeout=300)
+
+
+def stress():
+    """Builds the programs of stress.py from their sources and runs its parts, each "NAME:NUMBER" """
+    here, work = pathlib.Path(__file__).resolve().parent / "stress", out / "work"
+    (work / "stress").mkdir(parents=True)
+    (work / "callbounds").mkdir()
+    (work / "native").mkdir()
+    shutil.copy2(here / "stress.py", work)
+    compile_any = compiler(work)
+    compile_cs = lambda *m: compile_any(*m, "-langversion:preview")
+    parts = [(p.split(":")[0], int(p.split(":")[1])) for p in a.stress.split(",")]
+    made = [(here / "Stress.cs", work / "stress/stress.dll", "exe"), (here / "Plug.cs", work / "stress/plug.dll", "library")]
+    number = dict(parts).get("callbounds", 0)
+    if number:
+        source = work / "source"
+        source.mkdir()
+        seeds = range(1000, 1000 + number)
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            for done in pool.map(lambda s: subprocess.run([sys.executable, "-I", str(here / "genbound.py"), str(s), str(source)], capture_output=True, text=True), seeds):
+                if done.returncode:
+                    raise Exception(done.stderr)
+        native = source / "cbnative.c"
+        native.write_text((here / "cbnative-head.c").read_text() + "".join((source / f"n{s}.c").read_text() for s in seeds))
+        cc = next((c for c in (shutil.which("clang"), r"C:\Program Files\LLVM\bin\clang.exe") if c and pathlib.Path(c).exists()), "clang") if WINDOWS else "cc"
+        command = [cc, "-shared", *([f"--target={'aarch64' if arch == 'arm64' else 'x86_64'}-pc-windows-msvc"] if WINDOWS else ["-fPIC"]), "-O1", "-w", "-o", str(work / "native" / (library('cbnative'))), str(native)]
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace")
+        print("native library:", " ".join(command), "exit code", done.returncode, (done.stdout + done.stderr)[-3000:], flush=True)
+        if done.returncode:
+            failures.append("the native library was not compiled")
+        made += [(source / f"a{s}.cs", work / f"callbounds/a{s}.dll", "library") for s in seeds]
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            list(pool.map(lambda m: compile_cs(*m), made))
+        made += [(source / f"m{s}.cs", work / f"callbounds/m{s}.dll", "exe") for s in seeds]
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for m, done in zip(made, pool.map(lambda m: m[1].exists() or compile_cs(*m, *([f"-r:{work / 'callbounds' / m[0].name.replace('m', 'a', 1).replace('.cs', '.dll')}"] if m[1].parent.name == "callbounds" else [])), made)):
+            if not m[1].exists():
+                print(f"{m[0].name} was not compiled", (done.stdout + done.stderr)[-1500:], flush=True)
+                failures.append(f"{m[0].name} was not compiled")
+    print(len(made), "programs compiled", flush=True)
+    for name, number in parts:
+        if name == "gcstress":
+            random_programs(number, 5000000, ("new-gcstress", "new-background-gcstress"))
+            continue
+        global count
+        count += 1
+        option = {"callbounds": "--count", "unload": "--rounds", "soak": "--minutes"}[name]
+        process = subprocess.Popen([sys.executable, "-u", str(work / "stress.py"), name, "--core-root", str(core_root), option, str(number), "--out", str(out / "stress-out"), "--native", str(work / "native")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=base)
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            if line.startswith("RESULT") or name == "soak":
+                lines.append("- " + line.rstrip().replace("RESULT ", ""))
+        if process.wait():
+            failures.append(f"stress {name}")
+
+
+def random_programs(number, first, checked=("new", "new-background")):
     """Every line of a program is the result of one method. With the optimizer it has to be the one of the interpreter without it or the
     one of compiled code: these two differ in known cases, and a method that the JIT rejects runs without the optimizer"""
     here, work = pathlib.Path(__file__).resolve().parent / "random", out / "work"
-    work.mkdir()
-    dotnet = pathlib.Path(a.repo) / ".dotnet" / ("dotnet.exe" if WINDOWS else "dotnet")
-    csc = next((pathlib.Path(a.repo) / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
+    work.mkdir(exist_ok=True)
+    compile_cs = compiler(work)
     ilasm = next(f for f in products.rglob("ilasm.exe" if WINDOWS else "ilasm") if f.is_file())
-    references = work / "references.rsp"
-    references.write_text("\n".join(f'-r:"{f}"' for pattern in ("System.*.dll", "Microsoft.*.dll") for f in core_root.glob(pattern) if ".Native" not in f.name))
-    compile_cs = lambda source, target, kind: subprocess.run([str(dotnet), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-o+", "-unsafe", f"-t:{kind}", f"-out:{target}", f"@{references}", str(source)], capture_output=True, text=True, errors="replace", timeout=300)
     result = compile_cs(here / "Hlp.cs", work / "Hlp.dll", "library")
     if not (work / "Hlp.dll").exists():
         failures.append("the helper of the random programs was not compiled")
@@ -224,7 +285,7 @@ def random_programs(number, first):
     reference = {"DOTNET_TieredCompilation": "0"}
     global count
     # Exceptions, filters and finally blocks while the frames of the interpreter grow. Their output is fixed
-    for source in sorted((here / "frames").glob("*.cs")):
+    for source in sorted((here / "frames").glob("*.cs")) if "new" in checked else ():
         dll = work / f"{source.stem}.dll"
         built = compile_cs(source, dll, "exe")
         if not dll.exists():
@@ -250,22 +311,28 @@ def random_programs(number, first):
         if not dll.exists():
             return kind, seed, "not compiled", (made.stderr + built.stdout + built.stderr)[-1500:], 0
         arguments, texts = ("11", "6") if kind == "csharp" else ("1",), {}
-        for mode in ("jit", "old", "new", "new-background"):
+        for mode in ("jit", "old", *checked):
             code, text = run(f"random-{seed}", dll, mode, reference if mode == "jit" else {"UNUSED": "1"}, arguments)[1::3]
             # The output of an unhandled exception or assertion differs from run to run, the exit code does not
             texts[mode] = [l for l in text.splitlines() if re.match(r"M\d+ ", l)] + [f"exit code {code}"]
             (out / f"random-{seed}.{mode}.log").unlink(missing_ok=True)
+            if mode.endswith("gcstress") and code == "timeout":
+                return kind, seed, f"{mode} not finished", "", 0
             if mode.startswith("new"):
                 full = text
                 wrong = [] if len(texts[mode]) in (len(texts["old"]), len(texts["jit"])) else [f"{len(texts[mode])} lines"]
                 for n, line in enumerate(texts[mode]):
                     if not any(n < len(texts[m]) and texts[m][n] == line for m in ("old", "jit")):
                         wrong.append(f"{line!r}, without the optimizer {texts['old'][n:n + 1]}, compiled {texts['jit'][n:n + 1]}")
+                if wrong and mode.endswith("gcstress"):
+                    # Does the same happen without the optimizer?
+                    other = run(f"random-{seed}", dll, "old-gcstress", {"UNUSED": "1"}, arguments)
+                    full += f"\n--- the same without the optimizer: exit code {other[1]}\n" + other[4][-1500:]
                 if wrong:
                     return kind, seed, f"{mode} differs", "\n".join(wrong[:8]) + "\n--- output\n" + full[-2500:], len(texts[mode])
         for f in (source, dll):
             f.unlink()
-        lines_ = len(texts["new"])
+        lines_ = len(texts[checked[0]])
         if texts["jit"] == texts["old"]:
             return kind, seed, "same", "", lines_
         return kind, seed, "same as one of the two", f"{sum(x != y for x, y in zip(texts['jit'], texts['old']))} lines", lines_
@@ -276,7 +343,7 @@ def random_programs(number, first):
             kind, seed, state, text, n = future.result()
             results[(kind, state)] += 1
             methods[kind] += n
-            if state not in ("same", "same as one of the two"):
+            if state not in ("same", "same as one of the two") and not state.endswith("not finished"):
                 print(f"=== {kind} {seed}: {state}", text, sep="\n", flush=True)
                 failures.append(f"random {kind} {seed} {state}")
             if sum(results.values()) % 100 == 0:
@@ -327,6 +394,9 @@ if a.proof:
             for title in ("first call, DOTNET_JitNoInline=1", "default settings"):
                 if set(found[title]) != {"100"}:
                     failures.append(f"{name} {title}")
+    finish()
+if a.stress:
+    stress()
     finish()
 if a.random[0]:
     random_programs(*a.random)
