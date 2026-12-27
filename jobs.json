@@ -1,1 +1,12 @@
-[{"task":"macos-rwlock-libs","arch":"arm64","os":"macos-26"}]
+[
+ {
+  "task": "async-return-stress",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ },
+ {
+  "task": "swift-sizes-stress",
+  "arch": "arm64",
+  "os": "macos-26"
+ }
+]
