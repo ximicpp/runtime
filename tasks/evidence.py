@@ -151,6 +151,17 @@ class Evidence:
         self.pack(stem)
         return self.write(stem, lines, log)
 
+    def remove(self, file):
+        """Windows can still be writing the dump of another run. A file that stays in use is no reason to end the whole job"""
+        if not WINDOWS:
+            return call("sudo", "rm", "-f", file)
+        for _ in range(20):
+            try:
+                return file.unlink(missing_ok=True)
+            except PermissionError:
+                time.sleep(1)
+        print(f"{file.name} is still in use and stays", flush=True)
+
     def crash(self, label, started, log=None, wait=0, key=None):
         """After a failed run. Finds the dumps that were written since it started; other runs can have crashed too, so the command line is shown"""
         pattern = f"{self.program}*.dmp" if WINDOWS else f"{self.program}*.ips" if MAC else "core.*"
@@ -167,7 +178,7 @@ class Evidence:
         if self.enough(key and ("crash", key)):
             if not MAC:
                 for f in new:
-                    f.unlink() if WINDOWS else call("sudo", "rm", "-f", f)
+                    self.remove(f)
             return self.write(self.start(label)[1], [], log, quiet=True)
         number, stem = self.start(label)
         lines = [f"=== CRASH {number} {label}, {len(new)} reports"]
@@ -188,7 +199,7 @@ class Evidence:
         self.pack(stem)
         if not MAC:
             for f in new:
-                f.unlink() if WINDOWS else call("sudo", "rm", "-f", f)
+                self.remove(f)
         return self.write(stem, lines, log)
 
     @staticmethod

@@ -1,1 +1,1 @@
-[{"task":"one2-mac","arch":"arm64","os":"macos-15"}]
+[{"task": "one2-only", "arch": "arm64", "os": "windows-11-arm", "keep": "one5"}]
