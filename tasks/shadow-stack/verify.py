@@ -20,12 +20,14 @@ build(here, a.repo, first, [("made/Cet.exe.dll", ["Cet.cs"], ()), ("made/Throws.
 INTERPRET = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
 NEW = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
 BACKGROUND = {**NEW, "DOTNET_InterpTieredCompilation": "1"}
-MODES = {"jit": {}, "old": INTERPRET, "old-all": {**INTERPRET, "DOTNET_InterpMode": "3"}, "new": NEW, "background": BACKGROUND, "lookahead": {**BACKGROUND, "DOTNET_InterpLookahead": "2"}, "all": {**NEW, "DOTNET_InterpMode": "3"}}
+MODES = {"jit": {}, "old": INTERPRET, "old-all": {**INTERPRET, "DOTNET_InterpMode": "3"}, "new": NEW, "background": BACKGROUND, "lookahead": {**BACKGROUND, "DOTNET_InterpLookahead": "2"}, "all": {**NEW, "DOTNET_InterpMode": "3"}, "project": {}}
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 
 
 def run(root, mode, dll, arguments=()):
-    environment = {**clean, "CORE_ROOT": str(root), "CORE_LIBRARIES": str(root), "DOTNET_DbgEnableMiniDump": "0", **MODES[mode]}
+    # The settings of the test's own project are in its script
+    own = dict(re.findall(r"^set (DOTNET_\w+)=([^\"\r\n%]*)", dll.with_suffix(".cmd").read_text(errors="replace"), re.M)) if mode == "project" and dll.with_suffix(".cmd").exists() else {}
+    environment = {**clean, "CORE_ROOT": str(root), "CORE_LIBRARIES": str(root), "DOTNET_DbgEnableMiniDump": "0", **MODES[mode], **own}
     try:
         made = subprocess.run([str(root / "corerun.exe"), str(dll), *arguments], cwd=dll.parent, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=600)
         return made.returncode & 0xFFFFFFFF, made.stdout
@@ -36,7 +38,7 @@ def run(root, mode, dll, arguments=()):
 subprocess.run(["pwsh", "-NoProfile", "-Command", "Get-CimInstance Win32_Processor | Format-List Name; Get-CimInstance Win32_OperatingSystem | Format-List Caption, BuildNumber; (Get-ProcessMitigation -System).UserShadowStack | Format-List"])
 programs = [(f"Throws {c}", here / "made/Throws.dll", (c,)) for c in "Same Callee Rethrow FromCatch Finally Filter Captured Far Null Compiled Reverse Iterator".split()]
 for script in sorted([*tests.glob("async/**/*.cmd"), *tests.glob("JIT/interpreter/**/*.cmd")]):
-    if script.with_suffix(".dll").exists() and ("async" == script.relative_to(tests).parts[0] or re.search("Exception|Throw", script.stem)):
+    if script.with_suffix(".dll").exists() and ("async" == script.relative_to(tests).parts[0] or re.search("(?i)exception|throw", script.stem)):
         programs.append((script.stem, script.with_suffix(".dll"), ()))
 print(len(programs), "programs")
 on, table, kinds = {}, collections.defaultdict(dict), {}
