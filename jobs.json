@@ -1,1 +1,22 @@
-[{"task":"fixed-thunk","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[
+ {
+  "task": "composite-generics2",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "composite-generics2",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "composite-generics2",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ },
+ {
+  "task": "composite-generics2",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ }
+]
