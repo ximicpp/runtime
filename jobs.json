@@ -1,1 +1,114 @@
-[{"task": "step-out-released", "arch": "x64", "os": "windows-2022"}]
+[
+ {
+  "task": "dev3-directed",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-regression",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-methodical-1",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-methodical-2",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-merged",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-gc",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-opt",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-abi",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-directed",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-regression",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-methodical-1",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-methodical-2",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-merged",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-gc",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-opt",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ },
+ {
+  "task": "dev3-abi",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52165076321",
+  "build": "dev3"
+ }
+]
