@@ -1,5 +1,7 @@
 [
-  {"task": "r46-partial-compaction-often", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 1},
-  {"task": "r46-partial-compaction-often", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 2},
-  {"task": "r46-partial-compaction-often", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 3}
+  {"task": "corerun-exit", "arch": "x64", "os": "windows-2022", "n": 1},
+  {"task": "corerun-exit", "arch": "x64", "os": "windows-2022", "n": 2},
+  {"task": "corerun-exit", "arch": "x64", "os": "windows-2022", "n": 3},
+  {"task": "corerun-exit-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "corerun-exit", "arch": "arm64", "os": "windows-11-arm"}
 ]

@@ -69,7 +69,7 @@ def finish():
     sys.exit(bool(failures))
 
 
-for name in ("coreclr", "clrjit", "clrinterpreter", *([] if a.main else [OPTIMIZER])):
+for name in ("coreclr", "clrjit", *([] if a.main and products.name.endswith("Release") else ["clrinterpreter"]), *([] if a.main else [OPTIMIZER])):
     name = name if name == OPTIMIZER else library(name)
     count += 1
     found = (products / name).exists()

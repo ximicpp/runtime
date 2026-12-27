@@ -1,0 +1,32 @@
+From 6b98a2d054f2305d9ad46e13a4e4e9d3fa0b47ed Mon Sep 17 00:00:00 2001
+From: ximicpp <5916921+ximicpp@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 23:46:37 -0800
+Subject: [PATCH] End corerun on Windows without destroying its C runtime
+
+Threads of the runtime can call back into the host contract until the process
+exits, for example to ask for the path of an assembly. When main returned, exit()
+destroyed the locks of the statically linked debug C runtime, and a thread that
+still used it crashed.
+---
+ src/coreclr/hosts/corerun/corerun.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/coreclr/hosts/corerun/corerun.cpp b/src/coreclr/hosts/corerun/corerun.cpp
+index 86364ad2da3..b98ff060325 100644
+--- a/src/coreclr/hosts/corerun/corerun.cpp
++++ b/src/coreclr/hosts/corerun/corerun.cpp
+@@ -1064,6 +1064,11 @@ int MAIN(const int argc, const char_t* argv[])
+     // Returning from main only reports success/failure through wasi:cli/run.
+     // exit() reports the actual code through wasi:cli/exit's exit-with-code.
+     exit(exit_code);
++#elif defined(TARGET_WINDOWS)
++    // Threads of the runtime can call back into the host contract until the process exits. Do not return, since
++    // exit() destroys the locks of the statically linked debug C runtime before those threads end.
++    ::fflush(nullptr);
++    ::ExitProcess(static_cast<UINT>(exit_code));
+ #else
+     return exit_code;
+ #endif
+-- 
+2.54.0 (Apple Git-157)
+
