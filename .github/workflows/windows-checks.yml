@@ -320,7 +320,7 @@ jobs:
       - name: Get the sources
         run: python3 run.py source $TASK
       - name: Install the build tools
-        run: bash "$REPO/eng/common/native/install-dependencies.sh" osx
+        run: if [ -d "$REPO/eng" ]; then bash "$REPO/eng/common/native/install-dependencies.sh" osx; fi
       - name: Build without the fix
         run: python3 run.py build-before $TASK
       - name: Check without the fix
