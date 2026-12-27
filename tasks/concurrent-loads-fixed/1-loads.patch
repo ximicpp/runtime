@@ -1,0 +1,217 @@
+diff --git a/src/tests/Loader/CollectibleAssemblies/ConcurrentLoads/ConcurrentLoads.cs b/src/tests/Loader/CollectibleAssemblies/ConcurrentLoads/ConcurrentLoads.cs
+new file mode 100644
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/ConcurrentLoads/ConcurrentLoads.cs
+@@ -0,0 +1,196 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.IO;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++using System.Threading.Tasks;
++
++// Many threads load the same new file at once.
++// "test": the loop of AssemblyOnDisk.ConcurrentLoadsShareFileImage. "quick": the same loads from threads that stay, without waiting for the unload
++public static class ConcurrentLoads
++{
++    private static readonly string s_name = typeof(ConcurrentLoads).Assembly.GetName().Name!;
++    private static readonly string s_location = typeof(ConcurrentLoads).Assembly.Location;
++    private static long s_loads;
++    private static int s_failures;
++
++    private static void Report(long round, string path, Exception e)
++    {
++        int number = Interlocked.Increment(ref s_failures);
++        if (number <= 20)
++        {
++            string state = "";
++            try
++            {
++                state = $"file exists {File.Exists(path)}, length {new FileInfo(path).Length}";
++            }
++            catch (Exception other)
++            {
++                state = other.Message;
++            }
++            Console.WriteLine($"FAILURE {number} in round {round}, {state}{Environment.NewLine}{e}{Environment.NewLine}END OF FAILURE");
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Load(AssemblyLoadContext context, string path, long round)
++    {
++        try
++        {
++            Assembly assembly = context.LoadFromAssemblyPath(path);
++            string name = assembly.GetName().Name!;
++            if (name != s_name)
++            {
++                throw new Exception($"Wrong name {name}");
++            }
++            Interlocked.Increment(ref s_loads);
++        }
++        catch (Exception e)
++        {
++            Report(round, path, e);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static WeakReference TestRound(string path, long round, int workers, WeakReference[] references)
++    {
++        using Barrier barrier = new(workers);
++        Task[] tasks = new Task[workers];
++        AssemblyLoadContext[] contexts = new AssemblyLoadContext[workers];
++        for (int worker = 0; worker < workers; worker++)
++        {
++            int index = worker;
++            contexts[index] = new AssemblyLoadContext("AssemblyOnDiskTest", isCollectible: true);
++            references[index] = new WeakReference(contexts[index], trackResurrection: true);
++            tasks[index] = Task.Factory.StartNew(() =>
++            {
++                barrier.SignalAndWait();
++                Load(contexts[index], path, round);
++            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
++        }
++        Task.WaitAll(tasks);
++        for (int i = 0; i < workers; i++)
++        {
++            contexts[i].Unload();
++        }
++        return references[0];
++    }
++
++    private static long Test(string directory, DateTime end)
++    {
++        const int Workers = 24;
++        WeakReference[] references = new WeakReference[Workers];
++        long round = 0;
++        for (; DateTime.UtcNow < end; round++)
++        {
++            string path = Path.Combine(directory, $"copy-{round}.dll");
++            File.Copy(s_location, path);
++            TestRound(path, round, Workers, references);
++            foreach (WeakReference reference in references)
++            {
++                for (int i = 0; reference.IsAlive && i < 33; i++)
++                {
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
++                }
++            }
++            File.Delete(path);
++        }
++        return round;
++    }
++
++    private static volatile string? s_path;
++    private static long s_round;
++    private static int s_done;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void LoadOnce(string path, long round)
++    {
++        AssemblyLoadContext context = new("AssemblyOnDiskTest", isCollectible: true);
++        Interlocked.Increment(ref s_ready);
++        while (Volatile.Read(ref s_go) != round)
++        {
++        }
++        Load(context, path, round);
++        context.Unload();
++    }
++
++    private static int s_ready;
++    private static long s_go;
++
++    private static long Quick(string directory, DateTime end)
++    {
++        int workers = Math.Max(2, Environment.ProcessorCount - 1);
++        Thread[] threads = new Thread[workers];
++        for (int i = 0; i < workers; i++)
++        {
++            threads[i] = new Thread(() =>
++            {
++                for (long round = 1; ; round++)
++                {
++                    SpinWait wait = default;
++                    while (Volatile.Read(ref s_round) != round)
++                    {
++                        if (Volatile.Read(ref s_round) < 0)
++                        {
++                            return;
++                        }
++                        wait.SpinOnce(-1);
++                    }
++                    LoadOnce(s_path!, round);
++                    Interlocked.Increment(ref s_done);
++                }
++            });
++            threads[i].Start();
++        }
++        long count = 0;
++        while (DateTime.UtcNow < end)
++        {
++            count++;
++            string path = Path.Combine(directory, $"copy-{count}.dll");
++            File.Copy(s_location, path);
++            s_path = path;
++            Volatile.Write(ref s_done, 0);
++            Volatile.Write(ref s_ready, 0);
++            Volatile.Write(ref s_round, count);
++            SpinWait wait = default;
++            while (Volatile.Read(ref s_ready) != workers)
++            {
++                wait.SpinOnce(-1);
++            }
++            Volatile.Write(ref s_go, count);
++            wait = default;
++            while (Volatile.Read(ref s_done) != workers)
++            {
++                wait.SpinOnce(-1);
++            }
++            File.Delete(path);
++            if (count % 50 == 0)
++            {
++                GC.Collect();
++                GC.WaitForPendingFinalizers();
++            }
++        }
++        Volatile.Write(ref s_round, -1);
++        foreach (Thread thread in threads)
++        {
++            thread.Join();
++        }
++        return count;
++    }
++
++    public static int Main(string[] args)
++    {
++        string directory = Path.Combine(Path.GetTempPath(), $"ConcurrentLoads-{Guid.NewGuid():N}");
++        Directory.CreateDirectory(directory);
++        DateTime end = DateTime.UtcNow.AddSeconds(int.Parse(args[1]));
++        long rounds = args[0] == "test" ? Test(directory, end) : Quick(directory, end);
++        Console.WriteLine($"TOTAL {rounds} rounds, {s_loads} loads, {s_failures} failures");
++        Directory.Delete(directory, recursive: true);
++        return s_failures == 0 ? 100 : 101;
++    }
++}
+diff --git a/src/tests/Loader/CollectibleAssemblies/ConcurrentLoads/ConcurrentLoads.csproj b/src/tests/Loader/CollectibleAssemblies/ConcurrentLoads/ConcurrentLoads.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/ConcurrentLoads/ConcurrentLoads.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++    <CLRTestPriority>0</CLRTestPriority>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="ConcurrentLoads.cs" />
++  </ItemGroup>
++</Project>

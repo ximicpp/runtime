@@ -1,0 +1,14 @@
+diff --git a/src/coreclr/vm/peimage.cpp b/src/coreclr/vm/peimage.cpp
+index ffe42c1aeac..3bf93330200 100644
+--- a/src/coreclr/vm/peimage.cpp
++++ b/src/coreclr/vm/peimage.cpp
+@@ -608,7 +608,8 @@ void PEImage::SetLayout(DWORD dwLayout, PEImageLayout* pLayout)
+     _ASSERTE(m_pLayoutLock->IsWriterLock());
+     _ASSERTE(m_pLayouts[dwLayout] == NULL);
+ 
+-    m_pLayouts[dwLayout] = pLayout;
++    // GetOrCreateLayout reads the pointer without the lock
++    VolatileStore(&m_pLayouts[dwLayout], pLayout);
+ }
+ 
+ PTR_PEImageLayout PEImage::GetOrCreateLayoutInternal(DWORD imageLayoutMask)

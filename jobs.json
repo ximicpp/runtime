@@ -1,11 +1,5 @@
 [
-  {"task": "interp-clang20-all-regression-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-clang20-all-methodical-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-clang20-all-directed-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-all-regression-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-all-methodical-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-all-directed-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-all-regression-release", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-all-methodical-release", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-all-directed-release", "arch": "x64", "os": "windows-2022"}
+  {"task": "interp-sync-unload-later", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-sync-unload-later-windows", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-sync-unload-later-windows", "arch": "arm64", "os": "windows-11-arm"}
 ]

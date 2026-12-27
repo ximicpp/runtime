@@ -23,7 +23,8 @@ p.add_argument("--jit-too", default="", help="this test must also pass as compil
 p.add_argument("--main", action="store_true", help="a build of main, it has no optimizer")
 p.add_argument("--wait-repeat", type=int, default=0, metavar="TIMES", help="run the unload tests more often, without and with a longer wait")
 p.add_argument("--wait-modes", default="old,new,new-background,new-ahead-only,new-lookahead", help="only these modes in --wait-repeat")
-p.add_argument("--waits", default="0,30", help="only these waits in --wait-repeat")
+p.add_argument("--waits", default="0,30", help="only these waits in --wait-repeat. 00 is no wait, but the tests then show whether a late context goes away")
+p.add_argument("--wait-tests", default="GenericVirtualMethod,ResolvedFromDifferentContext,AssemblyOnDisk,collectible-alc", help="only these tests in --wait-repeat")
 p.add_argument("--all-modes", action="store_true", help="run every test in every mode, not only the tests of the interpreter")
 p.add_argument("--ahead-repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often, with methods that are compiled ahead")
 a = p.parse_args()
@@ -94,7 +95,7 @@ def kinds(results, title):
     """Why every failed run failed: the exception and the first line of the test in its stack. Shows a whole output of each kind"""
     found, lines = Counter(), []
     for code, text in results:
-        problem = next((re.sub(r"Context \d+ did", "Context N did", l.strip())[:160] for l in text.splitlines() if re.match(r"\S*(Exception|Error)\b.*", l) or "Fatal error" in l), "no exception")
+        problem = "Failed to unload alc1, " * ("Failed to unload alc1" in text) + "Failed to unload alc2, " * ("Failed to unload alc2" in text) + next((re.sub(r"Context \d+ did", "Context N did", l.strip())[:160] for l in text.splitlines() if re.match(r"\S*(Exception|Error)\b.*", l) or "Fatal error" in l), "no exception")
         problem = re.sub(r"Values differ.*", "Values differ", problem)
         place = next((m[1] for m in re.finditer(r"[\\/]src[\\/]tests[\\/].*?([^\\/:]+\.cs:line \d+)", text)), "no place")
         kind = f"exit code {code}, {problem}, {place}"
@@ -441,7 +442,7 @@ for name, dll in programs.items():
         for log in out.glob(f"{name}.ahead*.log"):
             if len(wrong) == 0:
                 log.unlink()
-    if last in ("GenericVirtualMethod", "ResolvedFromDifferentContext", "AssemblyOnDisk", "collectible-alc") and a.wait_repeat:
+    if last in a.wait_tests.split(",") and a.wait_repeat:
         # The loops of these tests wait UNLOAD_WAIT milliseconds, see the patch
         for mode in ("old", "jit") if a.main else a.wait_modes.split(","):
             for wait in a.waits.split(","):
