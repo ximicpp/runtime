@@ -44,6 +44,7 @@ p.add_argument("--beside", default="", metavar="CORE_ROOT", help="another build 
 p.add_argument("--compare", default="", metavar="TEST ARGUMENTS", help="only run this test with these arguments, at the same time with this build and the one of --beside, interpreted without the optimizer and compiled")
 p.add_argument("--rounds", type=int, default=0, help="for --compare: this many rounds of four interpreted runs, two with each build")
 p.add_argument("--extra-modes", default="", help="these modes too for every test, separated by commas: all is without tiering, everything interpreted and optimized before the first call")
+p.add_argument("--folders", default="", help="only the tests of these folders, separated by commas, for a build that several jobs share")
 p.add_argument("--second-name", default="Release")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
@@ -281,6 +282,8 @@ part, parts = map(int, a.part.split("/"))
 if parts > 1:
     print(len(programs), "tests in all parts", flush=True)
     programs = dict(sorted(programs.items())[part::parts])
+if a.folders:
+    programs = {name: dll for name, dll in programs.items() if name.startswith(tuple(x.replace("/", ".") + "." for x in a.folders.split(",")))}
 if a.only:
     programs = {name: dll for name, dll in programs.items() if name.split(".")[-1] in a.only.split(",")}
 for dll in tests.rglob("Interpreter.dll"):

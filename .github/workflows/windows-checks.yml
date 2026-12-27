@@ -212,6 +212,7 @@ jobs:
     env:
       TASK: ${{ matrix.job.task }} ${{ matrix.job.arch }}
       REPO: /home/runner/r
+      PREBUILT: ${{ matrix.job.prebuilt }}
       RESULTS: /home/runner/results
     steps:
       - uses: actions/checkout@v7
@@ -230,8 +231,32 @@ jobs:
         run: python3 run.py build-before $TASK
       - name: Check without the fix
         run: python3 run.py check-before $TASK
+      # As on Windows, but in a tar file that keeps the permissions
+      - name: Get the finished build
+        if: ${{ matrix.job.prebuilt }}
+        uses: actions/download-artifact@v7
+        with:
+          name: build-${{ matrix.job.build }}-linux-${{ matrix.job.arch }}
+          path: /home/runner/kept
+          run-id: ${{ matrix.job.prebuilt }}
+          github-token: ${{ github.token }}
+      - name: Unpack the finished build
+        if: ${{ matrix.job.prebuilt }}
+        run: tar -I zstd -xf /home/runner/kept/build.tar.zst -C "$REPO" && rm /home/runner/kept/build.tar.zst && df -h /
       - name: Build with the fix
+        if: ${{ !matrix.job.prebuilt }}
         run: python3 run.py build-after $TASK
+      - name: Pack the build
+        if: ${{ matrix.job.keep }}
+        run: mkdir -p /home/runner/kept && tar -I 'zstd -3 -T0' --exclude=artifacts/tests/coreclr/obj -cf /home/runner/kept/build.tar.zst -C "$REPO" artifacts/bin/coreclr artifacts/tests/coreclr .dotnet && ls -l /home/runner/kept
+      - name: Keep the build
+        if: ${{ matrix.job.keep }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.job.keep }}-linux-${{ matrix.job.arch }}
+          path: /home/runner/kept/build.tar.zst
+          retention-days: 2
+          compression-level: 0
       - name: Check with the fix
         run: python3 run.py check-after $TASK
       - name: Result
