@@ -108,6 +108,15 @@ jobs:
           path: C:\r
           run-id: ${{ matrix.job.prebuilt }}
           github-token: ${{ github.token }}
+      # "dumps" is the number of a run, "of" the task that kept them
+      - name: Get the dumps of an earlier run
+        if: ${{ matrix.job.dumps }}
+        uses: actions/download-artifact@v7
+        with:
+          name: results-${{ matrix.job.of }}-${{ matrix.job.arch }}
+          path: C:\kept
+          run-id: ${{ matrix.job.dumps }}
+          github-token: ${{ github.token }}
       - name: Build with the fix
         if: ${{ !matrix.job.prebuilt }}
         run: python run.py build-after %TASK%

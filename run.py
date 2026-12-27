@@ -215,7 +215,10 @@ def single_build():
         build_tests()
 
 
-if step == "source":
+if step == "source" and settings.get("no_source"):
+    repo.mkdir()
+    print("This task needs no sources")
+elif step == "source":
     repo.mkdir()
     run("git", "init", "-q")
     run("git", "config", "core.autocrlf", "false")
