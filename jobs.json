@@ -1,12 +1,9 @@
 [
- {
-  "task": "osr-loops",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "osr-loops",
-  "arch": "x64",
-  "os": "ubuntu-24.04"
- }
+  {"task": "one-il-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-cs-1-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-cs-2-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-host-both", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-host-both", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-host-only", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-host-only", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52095609696", "build": "one4"}
 ]
