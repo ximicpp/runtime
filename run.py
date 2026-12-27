@@ -183,6 +183,8 @@ def single_build():
     """A task with one build only. Its script does everything else"""
     configuration = settings.get("configuration", "Release")
     properties = f"/p:Subset={settings['release']} /p:Configuration=Release /p:RuntimeConfiguration={configuration} /p:TargetArchitecture={arch} {settings.get('arguments', '')}"
+    if "cmake" in settings:
+        properties += f" /p:CMakeArgs={settings['cmake']}"
     if UNIX:
         clang = settings.get("clang")
         if clang:
@@ -190,7 +192,7 @@ def single_build():
             run("sudo", "apt-get", "update", "-q")
             run("sudo", "apt-get", "install", "-y", "-q", f"clang-{clang}", f"lld-{clang}", f"llvm-{clang}", f"libclang-rt-{clang}-dev")
             run(f"clang-{clang}", "--version")
-        code = run("./build.sh", "-s", settings["release"], "-c", "Release", "-rc", configuration, "-arch", arch, *([f"-clang{clang}"] if clang else []), *settings.get("arguments", "").split(), check=False)
+        code = run("./build.sh", "-s", settings["release"], "-c", "Release", "-rc", configuration, "-arch", arch, *([f"-clang{clang}"] if clang else []), *settings.get("arguments", "").split(), *(["-cmakeargs", settings["cmake"]] if "cmake" in settings else []), check=False)
         if clang and not code:
             show_interpreter_form(configuration, clang)
     else:
@@ -216,6 +218,11 @@ def single_build():
         sys.exit(f"Failed with exit code {code}")
     if "tests" in settings:
         build_tests()
+    if "il" in settings:
+        # The IL tests of the repository, assembled without its test build. They lie beside the other tests, so a kept build contains them
+        ilasm = repo / f"artifacts/bin/coreclr/{system}.{arch}.{configuration}" / ("ilasm" if UNIX else "ilasm.exe")
+        run(sys.executable, "-u", directory / "il-src/il-build.py", "--repo", repo, "--ilasm", ilasm, "--sdk", repo / ".dotnet", "--out", layout / "il", "--at-least", str(settings["il"]))
+        disk("after the IL tests")
 
 
 if step == "source" and (settings.get("no_source") or os.environ.get("PREBUILT")):

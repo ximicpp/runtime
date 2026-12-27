@@ -1,0 +1,5 @@
+forceinlining.*AttributeConflict	expects inlining	count,debug,look,count3,stress
+forceinlining.*PositiveCases	expects inlining	count,debug,look,count3,stress
+arrres_il_r	expects that an object dies right after its last use	count,debug,look,count3,stress
+Runtime_135557	expects optimized code	debug
+GuardedDevirtualization.*badinlinee	expects optimized code	debug
