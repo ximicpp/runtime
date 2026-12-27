@@ -103,7 +103,7 @@ def one(x):
         for reference in ("jit", "old") if has_old else ("jit",): run(x[0], reference)
 
 OWN = r"\.interpreter\..*(GcLifetime|InitialJoins|ModuleSelection|StrictInterpreter|InterpreterLookahead)$"  # these need their own settings
-work = [(n, m) for n in names for m in a.modes.split(",") if m == "own" or not re.search(OWN, n)]
+work = [(n, m) for n in names for m in a.modes.split(",") if (m == "own" or not re.search(OWN, n)) and not (m == "debug" and n.endswith("FirstVersionLifetime"))]  # debuggable code keeps objects alive on purpose
 print(len(names), "tests,", len(work), "runs,", sum(x in done for x in work), "done before", flush=True)
 with ThreadPoolExecutor(a.jobs) as pool: list(pool.map(one, work))
 out.close()
