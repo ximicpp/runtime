@@ -35,6 +35,8 @@ p.add_argument("--abi", type=int, default=0, metavar="CALLS", help="only run JIT
 p.add_argument("--proof", default="", metavar="TESTS", help="only run these tests, 3 times in each setting: without inlining, with the default settings, in the background and before the first call. Names separated by commas, the end of a name is enough")
 p.add_argument("--stress", default="", metavar="PARTS", help="only run these parts of stress.py with these numbers, for example callbounds:400,unload:1000,soak:60, or gcstress:100 for random programs with GCStress=3")
 p.add_argument("--long-gc", action="store_true", help="also run the GC tests that take long, their scripts skip them otherwise")
+p.add_argument("--gc-simulator", action="store_true", help="also run the GC simulator, its scripts skip it otherwise")
+p.add_argument("--part", default="0/1", metavar="N/ALL", help="only every ALL-th test, from the N-th on")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -75,6 +77,8 @@ base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 if a.long_gc:
     base["RunningLongGCTests"] = "1"
+if a.gc_simulator:
+    base["RunningGCSimulatorTests"] = "1"
 INTERPRET = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
 OLD = INTERPRET
 KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment",
@@ -200,6 +204,10 @@ for script in tests.rglob("*.cmd" if WINDOWS else "*.sh"):
 if WINDOWS:
     # Its project does not support Windows, the runtime writes no crash report there
     programs = {name: dll for name, dll in programs.items() if not name.endswith(".InterpreterCrashReport")}
+part, parts = map(int, a.part.split("/"))
+if parts > 1:
+    print(len(programs), "tests in all parts", flush=True)
+    programs = dict(sorted(programs.items())[part::parts])
 for dll in tests.rglob("Interpreter.dll"):
     if dll.parent.name == "InterpreterTester":
         programs["Interpreter"] = dll
