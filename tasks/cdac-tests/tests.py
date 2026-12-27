@@ -8,6 +8,9 @@ change = pathlib.Path(__file__).resolve().parent / "change/0001-filter-slots.pat
 DUMPS = ["/p:SkipDumpVersions=net10.0", "/p:UseCdacDumpCollectProvider=true"]
 STEPS = {"unit": ["-s", "tools.cdactests", "-c", "Release", "-test", "/p:TestArchitectures=x64"],
          "dump-build": ["-s", "clr+libs+tools.cdac+tools.cdacdumptests", "-c", "Release", "-rc", "checked", "-lc", "Release", *DUMPS],
+         # The build doesn't generate the dumps, see tests/DumpTests/README.md
+         "generate": ["msbuild", "src/native/managed/cdac/tests/DumpTests/Microsoft.Diagnostics.DataContractReader.DumpTests.csproj", "/t:GenerateAllDumps", "/p:DumpVersions=local", "/p:Configuration=Release",
+                      "/p:TestHostConfiguration=Release", "/p:RuntimeConfiguration=Checked", "/p:LibrariesConfiguration=Release", "/v:minimal"],
          "dump": ["-s", "tools.cdacdumptests", "-c", "Release", "-rc", "checked", "-lc", "Release", "-test", *DUMPS]}
 found, problems = {}, []
 
@@ -45,13 +48,19 @@ for phase in ("before", "after"):
             old.unlink()
         started = time.time()
         print("==", phase, step, *command, flush=True)
-        code = subprocess.run(["./build.sh", *command, "-arch", "x64"], cwd=repo).returncode
+        code = subprocess.run([".dotnet/dotnet", *command] if step == "generate" else ["./build.sh", *command, "-arch", "x64"], cwd=repo).returncode
         print(f"{phase} {step}: exit code {code}, {(time.time() - started) / 60:.0f} minutes, {shutil.disk_usage(repo).free / 2**30:.0f} GB free", flush=True)
-        if step == "dump-build":
-            print("dumps:", len(list((repo / "artifacts/dumps").rglob("*.dmp"))), flush=True)
+        if step == "dump-build" and code:
+            problems.append(f"{phase}: the dump tests can't be built")
+            break
+        if step == "generate":
+            dumps = list((repo / "artifacts/dumps").rglob("*.dmp"))
+            print("dumps:", len(dumps), *sorted(d.stem for d in dumps), flush=True)
             if code:
-                problems.append(f"{phase}: the dump tests can't be built")
+                problems.append(f"{phase}: not all dumps could be generated, {len(dumps)} are here")
+            if not dumps:
                 break
+        if step in ("dump-build", "generate"):
             continue
         found[phase, step] = read(phase, step)
         if not found[phase, step]:
