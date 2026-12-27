@@ -1,6 +1,6 @@
 [
-  {"task": "r46-exit-controls", "arch": "x64", "os": "windows-2022", "keep": "frozen"},
-  {"task": "r46-exit-base", "arch": "x64", "os": "windows-2022", "keep": "base"},
-  {"task": "r46-exit-controls-2", "arch": "x64", "os": "windows-2022"},
-  {"task": "exit-after-load", "arch": "arm64", "os": "windows-11-arm", "n": 2}
+  {"task": "r46-windows-long-gc-1", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-windows-long-gc-2", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-windows-long-gc-1", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "r46-windows-long-gc-2", "arch": "arm64", "os": "windows-11-arm"}
 ]
