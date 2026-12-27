@@ -1,12 +1,65 @@
 [
  {
-  "task": "osr-rules",
+  "task": "dev-abi",
   "arch": "x64",
-  "os": "windows-2022"
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
  },
  {
-  "task": "osr-rules",
+  "task": "dev-directed",
   "arch": "x64",
-  "os": "ubuntu-24.04"
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-regression",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-methodical-1",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-methodical-2",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-merged",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-opt",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-gc",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52125675714",
+  "build": "dev"
+ },
+ {
+  "task": "dev-methodical-1",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "prebuilt": "52125675714",
+  "build": "dev"
  }
 ]
