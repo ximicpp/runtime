@@ -6,6 +6,8 @@ on:
     paths: [jobs.json]
 permissions:
   contents: read
+  # To use the build of an earlier run
+  actions: read
 # One run at a time. A run that waits is replaced by the next push. A run with [now] in the commit message does not wait, look for free machines first
 concurrency:
   group: windows-checks-${{ contains(github.event.head_commit.message, '[now]') && github.sha || 'queue' }}
@@ -97,8 +99,31 @@ jobs:
         run: python run.py build-before %TASK%
       - name: Check without the fix
         run: python run.py check-before %TASK%
+      # "prebuilt" is the number of a run that kept its build of the same commit
+      - name: Get the finished build
+        if: ${{ matrix.job.prebuilt }}
+        uses: actions/download-artifact@v7
+        with:
+          name: build-${{ matrix.job.build }}-${{ matrix.job.arch }}
+          path: C:\r
+          run-id: ${{ matrix.job.prebuilt }}
+          github-token: ${{ github.token }}
       - name: Build with the fix
+        if: ${{ !matrix.job.prebuilt }}
         run: python run.py build-after %TASK%
+      - name: Keep the build
+        if: ${{ matrix.job.keep }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.job.keep }}-${{ matrix.job.arch }}
+          path: |
+            C:\r\artifacts\bin\coreclr
+            C:\r\artifacts\tests\coreclr
+            C:\r\.dotnet
+            !C:\r\artifacts\tests\coreclr\obj
+          include-hidden-files: true
+          retention-days: 2
+          compression-level: 3
       - name: Check with the fix
         timeout-minutes: 200
         run: python run.py check-after %TASK%
