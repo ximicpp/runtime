@@ -1,17 +1,1 @@
-[
- {
-  "task": "step-out-fix",
-  "arch": "x86",
-  "os": "windows-2022"
- },
- {
-  "task": "step-out-fix",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "step-out-fix",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- }
-]
+[{"task":"fixed-thunk","arch":"arm64","os":"macos-15"},{"task":"calli-direct","arch":"arm64","os":"macos-15"}]
