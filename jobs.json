@@ -1,27 +1,12 @@
 [
  {
-  "task": "rwlock",
-  "arch": "arm64",
-  "os": "macos-15"
- },
- {
-  "task": "rwlock",
+  "task": "stack-limit",
   "arch": "x64",
-  "os": "macos-15-intel"
+  "os": "windows-2022"
  },
  {
-  "task": "rwlock",
-  "arch": "arm64",
-  "os": "macos-26"
- },
- {
-  "task": "rwlock",
+  "task": "stack-limit-win-release",
   "arch": "x64",
-  "os": "macos-26-intel"
- },
- {
-  "task": "rwlock",
-  "arch": "arm64",
-  "os": "xcode-27"
+  "os": "windows-2022"
  }
 ]
