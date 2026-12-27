@@ -70,7 +70,7 @@ KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a meth
          ("arrres_il_r", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed",
          ("lifetime1", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed"}
 # These collect ten times without waiting and then expect that an assembly was unloaded
-UNLOAD = ("GenericVirtualMethod", "ResolvedFromDifferentContext", "CollectibleStatics", "Delegates", "ByRefLocals", "CollectibleTLSStaticCollection")
+UNLOAD = ("GenericVirtualMethod", "ResolvedFromDifferentContext", "CollectibleStatics", "Delegates", "ByRefLocals", "CollectibleTLSStaticCollection", "collectible-alc")
 KNOWN.update({(name, "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment" for name in UNLOAD})
 # The optimizer compiles every method, before its first call or in the background after it
 # A test of the optimizer expects that this assembly is excluded
@@ -459,10 +459,10 @@ for name, dll in programs.items():
                     print(notes[-1], flush=True)
                 for example in [x[4] for x in results if not x[0]][:2]:
                     print("--- example", example[-3000:], "---", sep="\n", flush=True)
-                if wait == "30":
-                    count += 1
-                    if wrong:
-                        failures.append(f"{last}/{mode}/wait")
+                # Without a thread in the background nothing may fail. A crash or a timeout is never a late unload
+                count += 1
+                if wrong and (wait == "30" or mode in ("old", "new", "jit") or set(wrong) - {"101"}):
+                    failures.append(f"{last}/{mode}/wait {wait}")
                 for log in out.glob(f"{name}.wait{wait}-*.log"):
                     log.unlink()
     if last == "InterpreterTester" and not a.main:

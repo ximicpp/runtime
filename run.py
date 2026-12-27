@@ -120,14 +120,16 @@ def measure_object():
 def exact_build():
     """Runs one build command unchanged and shows the versions of the compiler and the errors"""
     started = time.time()
-    code = run("cmd", "/d", "/c", "build.cmd", *settings["command"].split(), check=False)
+    # A command without a platform is for the one of the machine
+    command = settings["command"].split() + ([] if "-arch" in settings["command"] else ["-arch", arch])
+    code = run(*(["./build.sh"] if UNIX else ["cmd", "/d", "/c", "build.cmd"]), *command, check=False)
     minutes = (time.time() - started) / 60
     disk("after the build")
     versions = set()
     for file in (repo / "artifacts/obj").rglob("CMakeCXXCompiler.cmake"):
         text = file.read_text(errors="replace")
         versions |= {" ".join(re.findall(rf'set\(CMAKE_CXX_COMPILER_{k} "([^"]*)"\)', text)[0] for k in ("ID", "VERSION"))}
-    libraries = sorted(f.relative_to(repo).as_posix() for f in (repo / "artifacts/bin/coreclr").glob("*/clr*interp*.dll"))
+    libraries = sorted(f.relative_to(repo).as_posix() for f in (repo / "artifacts/bin/coreclr").glob("*/*clr*interp*") if f.suffix in (".dll", ".so", ".dylib"))
     text = f"RESULT: {'compiled' if code == 0 else 'failed'}, exit code {code}, {minutes:.0f} minutes, compiler {', '.join(sorted(versions)) or 'unknown'}, {', '.join(libraries) or 'no interpreter libraries'}"
     print(text, flush=True)
     results.mkdir(parents=True, exist_ok=True)
