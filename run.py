@@ -317,12 +317,12 @@ elif step == "build-after" and "release" in settings:
     single_build()
 elif step == "build-before":
     # The new tests stay, only the runtime goes back
-    run("git", "checkout", "HEAD~1" if settings.get("first") else base, "--", "src/coreclr")
+    run("git", "checkout", "HEAD~1" if settings.get("first") else base, "--", *settings.get("product", ["src/coreclr"]))
     build(settings.get("before_build", "clr+libs"))
     build_tests()
     copy_runtime()
 elif step == "build-after":
-    run("git", "checkout", "HEAD", "--", "src/coreclr")
+    run("git", "checkout", "HEAD", "--", *settings.get("product", ["src/coreclr"]))
     run("git", "status", "--short")
     build(settings.get("after_build", "clr.runtime"))
     copy_runtime()

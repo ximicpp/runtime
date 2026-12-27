@@ -12,8 +12,8 @@ public static class Program
         if (expected != actual)
         {
             s_wrong++;
-            if (round < 2 || round == 199)
-                Console.WriteLine($"WRONG {name} round {round}: expected {expected}, got {actual}");
+            if (s_wrong <= 20)
+                Console.WriteLine($"WRONG {name} round {round}: expected {expected}, got {actual ?? "null"}");
         }
     }
 
