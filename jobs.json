@@ -1,32 +1,38 @@
 [
  {
-  "task": "debugger-interp",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "fixed-thunk",
-  "arch": "arm64",
-  "os": "macos-15"
- },
- {
-  "task": "calli-direct",
-  "arch": "arm64",
-  "os": "macos-15"
- },
- {
-  "task": "macos-rwlock",
-  "arch": "arm64",
-  "os": "macos-26"
- },
- {
-  "task": "rwlock-issue",
-  "arch": "arm64",
-  "os": "macos-26"
- },
- {
-  "task": "debugger-interp",
+  "task": "pn-d",
   "arch": "x64",
-  "os": "windows-2022"
+  "os": "windows-2022",
+  "keep": "pn"
+ },
+ {
+  "task": "pn-d",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "keep": "pn"
+ },
+ {
+  "task": "pn-d-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "keep": "pn"
+ },
+ {
+  "task": "pn-p",
+  "arch": "x64",
+  "os": "windows-2022",
+  "keep": "pnp"
+ },
+ {
+  "task": "pn-p",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "keep": "pnp"
+ },
+ {
+  "task": "pn-p-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm",
+  "keep": "pnp"
  }
 ]
