@@ -1,8 +1,11 @@
 [
-  {"task": "one-all-checked", "arch": "x64", "os": "windows-2022", "keep": "one4"},
-  {"task": "one-all-checked", "arch": "arm64", "os": "windows-11-arm", "keep": "one4"},
-  {"task": "one-all-checked", "arch": "arm64", "os": "ubuntu-24.04-arm", "keep": "one4"},
-  {"task": "one-only-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "one-only-checked", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "one-only-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "one-host-only", "arch": "x64", "os": "windows-2022"},
+  {"task": "one-host-both", "arch": "x64", "os": "windows-2022"},
+  {"task": "one-host-only", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "one-host-both", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "one-mac-checked", "arch": "arm64", "os": "macos-15"},
+  {"task": "one-mac-static", "arch": "arm64", "os": "macos-15"},
+  {"task": "one-mac-static-il", "arch": "arm64", "os": "macos-15"},
+  {"task": "one-mac-il", "arch": "arm64", "os": "macos-15"},
+  {"task": "one-mac-cs", "arch": "arm64", "os": "macos-15"}
 ]

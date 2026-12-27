@@ -9,6 +9,7 @@ p.add_argument("--both", action="store_true", help="a build with both compilers"
 p.add_argument("--only", default="", help="regular expression for the names of the tests")
 p.add_argument("--list", action="store_true", help="the tests of cs.list")
 p.add_argument("--il", action="store_true", help="the IL tests of the repository")
+p.add_argument("--static", action="store_true", help="the compiler is linked into the runtime, there is no native JIT to compare with")
 p.add_argument("--shard", default="1/1")
 p.add_argument("--modes", default="count,full")
 p.add_argument("--at-least", type=int, default=1, metavar="TESTS")
@@ -24,9 +25,9 @@ def result(text):
 
 
 found = [f for f in sorted((pathlib.Path(a.repo) / "artifacts/bin/coreclr").glob("*.*.*/*clrjit_universal_interp_*")) if f.suffix in (".dll", ".so", ".dylib")]
-if not found:
-    result("wrong build, the interpreter's JIT is missing")
-products = found[0].parent
+if bool(found) == a.static:
+    result("wrong build, the interpreter's JIT is " + ("a library" if found else "missing"))
+products = found[0].parent if found else next((pathlib.Path(a.repo) / "artifacts/bin/coreclr").glob("*.*.*/*coreclr.*")).parent
 for f in products.glob("*"):
     if re.fullmatch(r"(lib)?(coreclr|clrjit|clrinterpreter|clrjit_universal_interp_\w+)\.(dll|so|dylib)", f.name):
         print(f.name, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest(), flush=True)
@@ -61,6 +62,11 @@ if a.list:
     names = {r[0] for r in rows}
     wanted = [l.strip().split("\t")[0] for l in open(here / "cs.list", encoding="utf-8") if l.strip()]
     print(f"{len(wanted)} tests in the list, {len(names)} ran in part {a.shard}")
+if a.static:
+    print("The libraries of the runtime:", *sorted(f.name for f in root.glob("*") if re.search("clrjit|clrinterp|coreclr", f.name)))
+    bad = sorted({(r[0], r[1]) for r in rows if r[1] not in ("jit", "old") and r[2] != "100"})
+    print("STATIC, NOT 100", *["\t".join(b) for b in bad], sep="\n")
+    result(f"{'all' if not bad else len(bad)} of {count[2]} runs " + ("pass" if not bad else "fail"))
 if int(count[1]) < a.at_least:
     result(f"only {count[1]} tests")
 result(f"all {count[2]} runs pass, or fail with the native JIT too, or are known" if not new else f"{len(new)} of {count[2]} runs fail only here: " + ", ".join(r[2] + "/" + r[3] for r in new[:30]))
