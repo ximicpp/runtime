@@ -1,0 +1,729 @@
+diff --git a/src/coreclr/debug/di/rsthread.cpp b/src/coreclr/debug/di/rsthread.cpp
+index bb65fc5aa..1eb53658b 100644
+--- a/src/coreclr/debug/di/rsthread.cpp
++++ b/src/coreclr/debug/di/rsthread.cpp
+@@ -4244,9 +4244,9 @@ bool CordbFrame::IsContainedInFrame(CORDB_ADDRESS fp)
+ 
+     CORDB_ADDRESS sp = fp;
+ 
+-    // On x86, the runtime sends CallerSP - sizeof(TADDR) as the frame pointer
+-    // for exception notifications (see GetSpForDiagnosticReporting). Since this
+-    // does not account for the stack parameter size, we adjust for it here.
++    // Older x86 runtimes send CallerSP - sizeof(TADDR) as the frame pointer for
++    // exception notifications (see GetSpForDiagnosticReporting). Since this does
++    // not account for the stack parameter size, we adjust for it here.
+     if (sp > stackEnd)
+     {
+         CordbNativeFrame * pNativeFrame = GetAsNativeFrame();
+diff --git a/src/coreclr/debug/ee/controller.cpp b/src/coreclr/debug/ee/controller.cpp
+index 6c4b9c8f8..2e1c037f8 100644
+--- a/src/coreclr/debug/ee/controller.cpp
++++ b/src/coreclr/debug/ee/controller.cpp
+@@ -18,6 +18,9 @@
+ 
+ #include "../../vm/methoditer.h"
+ #include "../../vm/tailcallhelp.h"
++#ifdef FEATURE_INTERPRETER
++#include "../../vm/interpexec.h"
++#endif
+ #include <minipal.h>
+ 
+ #include <type_traits>
+@@ -3851,38 +3854,15 @@ bool DebuggerController::DispatchUnwind(Thread *thread,
+                 LOG((LF_CORDB, LL_INFO10000, "Dispatch Unwind: Found candidate\n"));
+ 
+ 
+-                //  Assumptions here:
+-                //      Function with handlers are -ALWAYS- EBP-frame based (JIT assumption)
+-                //
+-                //      newFrame is the EBP for the handler
+-                //      p->m_unwindFP points to the stack slot with the return address of the function.
+-                //
+-                //  For the interesting case: stepover, we want to know if the handler is in the same function
+-                //  as the stepper, if its above it (caller) o under it (callee) in order to know if we want
+-                //  to patch the handler or not.
+-                //
+-                //  3 cases:
+-                //
+-                //      a) Handler is in a function under the function where the step happened. It therefore is
+-                //         a stepover. We don't want to patch this handler. The handler will have an EBP frame.
+-                //         So it will be at least be 2 DWORDs away from the m_unwindFP of the controller (
+-                //         1 DWORD from the pushed return address and 1 DWORD for the push EBP).
+-                //
+-                //      b) Handler is in the same function as the stepper. We want to patch the handler. In this
+-                //         case handlerFP will be the same as p->m_unwindFP-sizeof(void*). Why? p->m_unwindFP
+-                //         stores a pointer to the return address of the function. As a function with a handler
+-                //         is always EBP frame based it will have the following code in the prolog:
+-                //
+-                //                  push ebp        <- ( sub esp, 4 ; mov [esp], ebp )
+-                //                  mov  esp, ebp
++                //  handlerFP is the frame pointer of the frame with the handler, p->m_unwindFP that of the frame with the step.
+                 //
+-                //         Therefore EBP will be equal to &CallerReturnAddress-4.
+-                //
+-                //      c) Handler is above the function where the stepper is. We want to patch the handler. handlerFP
+-                //         will be always greater than the pointer to the return address of the function where the
+-                //         stepper is.
++                //      a) The handler is in a function that the stepped function called (closer to the leaf). It is
++                //         stepped over, no patch.
+                 //
++                //      b) The handler is in the frame of the step: both are equal. TriggerUnwind patches the handler
++                //         if this isn't a step out.
+                 //
++                //      c) The handler is in a caller of the stepped function (closer to the root). It is patched.
+                 //
+ 
+                 if (IsEqualOrCloserToRoot(handlerFP, p->m_unwindFP))
+@@ -5361,7 +5341,7 @@ InterpreterStepHelper::InterpreterStepHelper(
+     }
+ }
+ 
+-void InterpreterStepHelper::AddInterpreterPatch(const int32_t* pIP)
++void InterpreterStepHelper::AddInterpreterPatch(const int32_t* pIP, FramePointer fp)
+ {
+     CONTRACTL
+     {
+@@ -5381,7 +5361,7 @@ void InterpreterStepHelper::AddInterpreterPatch(const int32_t* pIP)
+         m_pInfo->m_activeFrame.md,
+         m_pJitInfo,
+         offset,
+-        m_pInfo->m_activeFrame.fp,
++        fp,
+         NULL);
+ 
+     LOG((LF_CORDB, LL_INFO10000, "ISH::AIP: Added interpreter patch at %p (offset 0x%zx)\n", pIP, offset));
+@@ -5415,6 +5395,18 @@ InterpreterStepHelper::StepSetupResult InterpreterStepHelper::SetupStep(
+     {
+         case WALK_RETURN:
+         {
++            if (m_pInfo->m_activeFrame.IsNonFilterFuncletFrame())
++            {
++                // A finally that wasn't called because of an exception returns to the code of its method that called it.
++                // TrapStepOut can't find it if this is a catch handler, because it skips to the frame of the method.
++                PTR_InterpMethodContextFrame pFrame = dac_cast<PTR_InterpMethodContextFrame>(GetRegdisplaySP(&m_pInfo->m_activeFrame.registers));
++                if (pFrame->pParent != NULL)
++                {
++                    LOG((LF_CORDB, LL_INFO10000, "ISH::SS: WALK_RETURN - return from a called finally\n"));
++                    AddInterpreterPatch(pFrame->pParent->ip, LEAF_MOST_FRAME);
++                    return SSR_Success;
++                }
++            }
+             LOG((LF_CORDB, LL_INFO10000, "ISH::SS: WALK_RETURN - caller should handle TrapStepOut\n"));
+             return SSR_NeedStepOut;
+         }
+@@ -7264,7 +7256,9 @@ void DebuggerStepper::StepOut(FramePointer fp, StackTraceTicket ticket)
+     _ASSERTE((fp == LEAF_MOST_FRAME) || (info.m_activeFrame.md != NULL) || (info.GetReturnFrame().md != NULL));
+ 
+     TrapStepOut(&info);
+-    EnableUnwind(m_fp);
++
++    // A step out of a funclet skips its method, see TrapStepOut. So a handler of the method must not end the step either.
++    EnableUnwind(info.m_activeFrame.IsNonFilterFuncletFrame() ? info.GetReturnFrame().fp : m_fp);
+ }
+ 
+ #define GROW_RANGES_IF_NECESSARY()                            \
+diff --git a/src/coreclr/debug/ee/controller.h b/src/coreclr/debug/ee/controller.h
+index fcee7b99f..35a5ff467 100644
+--- a/src/coreclr/debug/ee/controller.h
++++ b/src/coreclr/debug/ee/controller.h
+@@ -1910,7 +1910,8 @@ public:
+ 
+ private:
+     // Add a breakpoint patch at the given interpreter bytecode address
+-    void AddInterpreterPatch(const int32_t* pIP);
++    void AddInterpreterPatch(const int32_t* pIP) { AddInterpreterPatch(pIP, m_pInfo->m_activeFrame.fp); }
++    void AddInterpreterPatch(const int32_t* pIP, FramePointer fp);
+ 
+     DebuggerStepper*        m_pStepper;
+     ControllerStackInfo*    m_pInfo;
+diff --git a/src/coreclr/debug/ee/debugger.cpp b/src/coreclr/debug/ee/debugger.cpp
+index 5e2f0c75b..716eecd0f 100644
+--- a/src/coreclr/debug/ee/debugger.cpp
++++ b/src/coreclr/debug/ee/debugger.cpp
+@@ -8360,22 +8360,11 @@ void Debugger::DeleteInterceptContext(void *pContext)
+ }
+ 
+ 
+-// Get the frame point for an exception handler
++// Get the frame pointer for an exception handler. pStack is the address that GetFramePointerForDebugger returns for the
++// frame with the handler, see GetSpForDiagnosticReporting.
+ FramePointer GetHandlerFramePointer(BYTE *pStack)
+ {
+-    FramePointer handlerFP;
+-
+-#if !defined(TARGET_ARM) && !defined(TARGET_ARM64)
+-    // Refer to the comment in DispatchUnwind() to see why we have to add
+-    // sizeof(LPVOID) to the handler ebp.
+-    handlerFP = FramePointer::MakeFramePointer(LPVOID(pStack + sizeof(void*)));
+-#else
+-    // ARM is similar to IA64 in that it uses the establisher frame as the
+-    // handler. in this case we don't need to add sizeof(void*) to the FP.
+-    handlerFP = FramePointer::MakeFramePointer((LPVOID)pStack);
+-#endif // TARGET_ARM
+-
+-    return handlerFP;
++    return FramePointer::MakeFramePointer((LPVOID)pStack);
+ }
+ 
+ //
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e..d8d0c6c35 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -1092,9 +1092,15 @@ int32_t* InterpCompiler::EmitCodeIns(int32_t *ip, InterpInst *ins, TArray<Reloc*
+         if (ilOffset < (uint32_t)m_ILCodeSizeFromILHeader)
+         {
+             uint32_t nativeOffset = ConvertOffset(ins->nativeOffset);
+-            // Only emit mapping entries at IL offsets where the evaluation stack is empty
+-            if ((ins->flags & INTERP_INST_FLAG_EMPTY_IL_STACK) &&
+-                ((m_ILToNativeMapSize == 0) || (m_pILToNativeMap[m_ILToNativeMapSize - 1].ilOffset != ilOffset)))
++            // Only emit mapping entries at IL offsets where the evaluation stack is empty, and at the start of a catch
++            // handler or filter. The exception is on the stack there, but the debugger stops when it steps into the
++            // handler. Without an entry, the start would belong to the statement whose code comes before. The same goes
++            // for the code after a leave chain island.
++            bool isStackEmpty = (ins->flags & INTERP_INST_FLAG_EMPTY_IL_STACK) != 0;
++            const ICorDebugInfo::OffsetMapping* pLast = (m_ILToNativeMapSize == 0) ? NULL : &m_pILToNativeMap[m_ILToNativeMapSize - 1];
++            bool isAfterIsland = (pLast != NULL) && (pLast->ilOffset == (uint32_t)ICorDebugInfo::NO_MAPPING);
++            if ((isStackEmpty || isAfterIsland || (ins->opcode == INTOP_LOAD_EXCEPTION)) &&
++                ((pLast == NULL) || (pLast->ilOffset != ilOffset)))
+             {
+                 // This code assumes that instructions for the same IL offset are emitted in a single run without
+                 // any other IL offsets in between and that they don't repeat again after the run ends.
+@@ -1110,13 +1116,13 @@ int32_t* InterpCompiler::EmitCodeIns(int32_t *ip, InterpInst *ins, TArray<Reloc*
+                 m_pNativeMapIndexToILOffset[ilOffset] = m_ILToNativeMapSize;
+ #endif // DEBUG
+ 
+-                // Since we can have at most one entry per IL offset,
+-                // this map cannot possibly use more entries than the size of the IL code
+-                assert(m_ILToNativeMapSize < m_ILCodeSize);
++                // Since we can have at most one entry per IL offset and one per leave chain island,
++                // this map cannot possibly use more entries than this
++                assert(m_ILToNativeMapSize < m_ILCodeSize + m_leaveChainIslandCount);
+ 
+                 m_pILToNativeMap[m_ILToNativeMapSize].ilOffset = ilOffset;
+                 m_pILToNativeMap[m_ILToNativeMapSize].nativeOffset = nativeOffset;
+-                m_pILToNativeMap[m_ILToNativeMapSize].source = ICorDebugInfo::STACK_EMPTY;
++                m_pILToNativeMap[m_ILToNativeMapSize].source = isStackEmpty ? ICorDebugInfo::STACK_EMPTY : ICorDebugInfo::SOURCE_TYPE_INVALID;
+                 m_ILToNativeMapSize++;
+             }
+ 
+@@ -1130,6 +1136,16 @@ int32_t* InterpCompiler::EmitCodeIns(int32_t *ip, InterpInst *ins, TArray<Reloc*
+             }
+         }
+     }
++    else if (m_pCBB->isLeaveChainIsland && !isReverted &&
++             ((m_ILToNativeMapSize == 0) || (m_pILToNativeMap[m_ILToNativeMapSize - 1].ilOffset != (uint32_t)ICorDebugInfo::NO_MAPPING)))
++    {
++        // The island calls the finally blocks on the way out of a try. It has no source line. Without this entry it would
++        // belong to the statement whose code comes before, and so would the method in the call stack of the finally.
++        m_pILToNativeMap[m_ILToNativeMapSize].ilOffset = (uint32_t)ICorDebugInfo::NO_MAPPING;
++        m_pILToNativeMap[m_ILToNativeMapSize].nativeOffset = ConvertOffset(ins->nativeOffset);
++        m_pILToNativeMap[m_ILToNativeMapSize].source = ICorDebugInfo::SOURCE_TYPE_INVALID;
++        m_ILToNativeMapSize++;
++    }
+ 
+     return ip;
+ }
+@@ -1222,7 +1238,7 @@ void InterpCompiler::EmitCode()
+ 
+     // This will eventually be freed by the VM, using freeArray.
+     // If we fail before handing them to the VM, there is logic in the InterpCompiler destructor to free it.
+-    m_pILToNativeMap = (ICorDebugInfo::OffsetMapping*)m_compHnd->allocateArray(m_ILCodeSize * sizeof(ICorDebugInfo::OffsetMapping));
++    m_pILToNativeMap = (ICorDebugInfo::OffsetMapping*)m_compHnd->allocateArray((m_ILCodeSize + m_leaveChainIslandCount) * sizeof(ICorDebugInfo::OffsetMapping));
+ 
+     // Pre-size the suspension-point IP-offset table so EmitCodeIns can write entries by index
+     // instead of relying on emission order (BB emission can reorder in EH waves).
+@@ -2778,6 +2794,7 @@ void InterpCompiler::CreateLeaveChainIslandBasicBlocks(CORINFO_METHOD_INFO* meth
+             pLeaveChainIslandBB = AllocBB(clause.HandlerOffset);
+             pLeaveChainIslandBB->pLeaveTargetBB = pLeaveTargetBB;
+             pLeaveChainIslandBB->isLeaveChainIsland = true;
++            m_leaveChainIslandCount++;
+             *ppLastBBNext = pLeaveChainIslandBB;
+         }
+ 
+diff --git a/src/coreclr/interpreter/compiler.h b/src/coreclr/interpreter/compiler.h
+index e5112a872..417a632a0 100644
+--- a/src/coreclr/interpreter/compiler.h
++++ b/src/coreclr/interpreter/compiler.h
+@@ -882,6 +882,7 @@ private:
+     int32_t* m_pNativeMapIndexToILOffset = NULL;
+ #endif
+     int32_t m_ILToNativeMapSize = 0;
++    int32_t m_leaveChainIslandCount = 0;
+ 
+     TArray<InterpCallReturnInfo, MemPoolAllocator> m_callReturnInfos;
+ 
+diff --git a/src/coreclr/vm/datadescriptor/datadescriptor.inc b/src/coreclr/vm/datadescriptor/datadescriptor.inc
+index 0af85f64d..1ff928139 100644
+--- a/src/coreclr/vm/datadescriptor/datadescriptor.inc
++++ b/src/coreclr/vm/datadescriptor/datadescriptor.inc
+@@ -1328,6 +1328,7 @@ CDAC_TYPE_INDETERMINATE(InterpreterFrame)
+ CDAC_TYPE_FIELD(InterpreterFrame, T_POINTER, TopInterpMethodContextFrame, cdac_data<InterpreterFrame>::TopInterpMethodContextFrame)
+ CDAC_TYPE_FIELD(InterpreterFrame, T_BOOL, IsFaulting, cdac_data<InterpreterFrame>::IsFaulting)
+ CDAC_TYPE_FIELD(InterpreterFrame, T_POINTER, Continuation, cdac_data<InterpreterFrame>::Continuation)
++CDAC_TYPE_FIELD(InterpreterFrame, T_POINTER, FilterVariables, cdac_data<InterpreterFrame>::FilterVariables)
+ CDAC_TYPE_END(InterpreterFrame)
+ #endif // FEATURE_INTERPRETER
+ 
+diff --git a/src/coreclr/vm/eetwain.cpp b/src/coreclr/vm/eetwain.cpp
+index efc20b398..84040c176 100644
+--- a/src/coreclr/vm/eetwain.cpp
++++ b/src/coreclr/vm/eetwain.cpp
+@@ -1982,6 +1982,10 @@ extern "C" DWORD_PTR STDCALL CallInterpreterFuncletWorker(OBJECTREF throwable, v
+     frames.interpMethodContextFrame.startIp = pOriginalFrame->startIp;
+     frames.interpMethodContextFrame.pStack = isFilter ? sp : pOriginalFrame->pStack;
+     frames.interpMethodContextFrame.pRetVal = (int8_t*)&retVal;
++    if (isFilter)
++    {
++        frames.interpreterFrame.SetFilterVariables(pOriginalFrame->pStack);
++    }
+ 
+     ExceptionClauseArgs exceptionClauseArgs;
+     exceptionClauseArgs.ip = (const int32_t *)pHandler;
+@@ -2189,7 +2193,7 @@ static void VirtualUnwindInterpreterCallFrame(TADDR sp, T_CONTEXT *pContext)
+         // The parent frame's IP points past the call instruction (the resumption point).
+         SetIP(pContext, (TADDR)pFrame->ip);
+         SetSP(pContext, dac_cast<TADDR>(pFrame));
+-        SetFP(pContext, (TADDR)pFrame->pStack);
++        SetFP(pContext, InterpreterFrame::GetFramePointer(GetFirstArgReg(pContext), pFrame));
+     }
+     else
+     {
+@@ -2404,8 +2408,7 @@ bool InterpreterCodeManager::EnumGcRefs(PREGDISPLAY     pContext,
+ OBJECTREF InterpreterCodeManager::GetInstance(PREGDISPLAY     pContext,
+                                               EECodeInfo *    pCodeInfo)
+ {
+-    PTR_InterpMethodContextFrame frame = dac_cast<PTR_InterpMethodContextFrame>(GetSP(pContext->pCurrentContext));
+-    TADDR baseStackSlot = dac_cast<TADDR>((uintptr_t)frame->pStack);
++    TADDR baseStackSlot = GetFP(pContext->pCurrentContext);
+     // Read the slot as a raw pointer: interpreter stack slots are not viewed through checked
+     // OBJECTREFs (see LOCAL_VAR_OBJREF in interpexec.cpp).
+     return ObjectToOBJECTREF(*dac_cast<PTR_PTR_Object>(baseStackSlot));
+@@ -2426,8 +2429,7 @@ PTR_VOID InterpreterCodeManager::GetParamTypeArg(PREGDISPLAY     pContext,
+     INT32 spOffsetGenericsContext = gcInfoDecoder.GetGenericsInstContextStackSlot();
+     if (spOffsetGenericsContext != NO_GENERICS_INST_CONTEXT)
+     {
+-        PTR_InterpMethodContextFrame frame = dac_cast<PTR_InterpMethodContextFrame>(GetSP(pContext->pCurrentContext));
+-        TADDR baseStackSlot = dac_cast<TADDR>((uintptr_t)frame->pStack);
++        TADDR baseStackSlot = GetFP(pContext->pCurrentContext);
+         TADDR taSlot = (TADDR)( spOffsetGenericsContext + baseStackSlot );
+         TADDR taExactGenericsToken = *PTR_TADDR(taSlot);
+         return PTR_VOID(taExactGenericsToken);
+@@ -2465,8 +2467,7 @@ GenericParamContextType InterpreterCodeManager::GetParamContextType(PREGDISPLAY
+         INT32 spOffsetGenericsContext = gcInfoDecoder.GetGenericsInstContextStackSlot();
+         if (spOffsetGenericsContext != NO_GENERICS_INST_CONTEXT)
+         {
+-            PTR_InterpMethodContextFrame frame = dac_cast<PTR_InterpMethodContextFrame>(GetSP(pContext->pCurrentContext));
+-            TADDR baseStackSlot = dac_cast<TADDR>((uintptr_t)frame->pStack);
++            TADDR baseStackSlot = GetFP(pContext->pCurrentContext);
+             TADDR taSlot = (TADDR)(spOffsetGenericsContext + baseStackSlot);
+             *ppGenericsToken = PTR_VOID(*PTR_TADDR(taSlot));
+         }
+diff --git a/src/coreclr/vm/exceptionhandling.cpp b/src/coreclr/vm/exceptionhandling.cpp
+index 0ba029dfa..4698699a0 100644
+--- a/src/coreclr/vm/exceptionhandling.cpp
++++ b/src/coreclr/vm/exceptionhandling.cpp
+@@ -2582,12 +2582,15 @@ void MarkInlinedCallFrameAsEHHelperCall(Frame* pFrame)
+     pInlinedCallFrame->m_Datum = (PTR_PInvokeMethodDesc)((TADDR)pInlinedCallFrame->m_Datum | (TADDR)InlinedCallFrameMarker::ExceptionHandlingHelper);
+ }
+ 
++// Get the address that identifies the frame for the debugger, see GetRegdisplayStackMark.
+ static TADDR GetSpForDiagnosticReporting(REGDISPLAY *pRD)
+ {
+ #ifdef ESTABLISHER_FRAME_ADDRESS_IS_CALLER_SP
+     TADDR sp = CallerStackFrame::FromRegDisplay(pRD).SP;
+ #if defined(TARGET_X86)
+-    sp -= sizeof(TADDR); // For X86 we want the address 1 pointer into the callee.
++    // For X86 we want the address of the return address. The method pops it and its stack arguments.
++    EECodeInfo codeInfo(GetControlPC(pRD));
++    sp -= codeInfo.GetCodeManager()->GetStackParameterSize(&codeInfo) + sizeof(TADDR);
+ #endif // defined(TARGET_X86)
+     return sp;
+ #else
+diff --git a/src/coreclr/vm/frames.cpp b/src/coreclr/vm/frames.cpp
+index 1ebf43c91..c05178b8c 100644
+--- a/src/coreclr/vm/frames.cpp
++++ b/src/coreclr/vm/frames.cpp
+@@ -1829,12 +1829,26 @@ PTR_InterpMethodContextFrame InterpreterFrame::GetTopInterpMethodContextFrame()
+     return pFrame;
+ }
+ 
++TADDR InterpreterFrame::GetFramePointer(TADDR interpreterFrame, PTR_InterpMethodContextFrame pFrame)
++{
++    LIMITED_METHOD_DAC_CONTRACT;
++    if ((pFrame->pParent == NULL) && (interpreterFrame != (TADDR)NULL))
++    {
++        TADDR filterVariables = dac_cast<PTR_InterpreterFrame>(interpreterFrame)->m_filterVariables;
++        if (filterVariables != (TADDR)NULL)
++        {
++            return filterVariables;
++        }
++    }
++    return (TADDR)pFrame->pStack;
++}
++
+ void InterpreterFrame::SetContextToInterpMethodContextFrame(T_CONTEXT * pContext)
+ {
+     PTR_InterpMethodContextFrame pFrame = GetTopInterpMethodContextFrame();
+     SetIP(pContext, (TADDR)pFrame->ip);
+     SetSP(pContext, dac_cast<TADDR>(pFrame));
+-    SetFP(pContext, (TADDR)pFrame->pStack);
++    SetFP(pContext, GetFramePointer(dac_cast<TADDR>(this), pFrame));
+     SetFirstArgReg(pContext, dac_cast<TADDR>(this));
+     pContext->ContextFlags = CONTEXT_FULL;
+     if (m_isFaulting)
+diff --git a/src/coreclr/vm/frames.h b/src/coreclr/vm/frames.h
+index 075fdf93b..2454e1d83 100644
+--- a/src/coreclr/vm/frames.h
++++ b/src/coreclr/vm/frames.h
+@@ -2293,11 +2293,19 @@ public:
+         , m_SSP(0)
+ #endif
+         , m_continuation(NULL)
++        , m_filterVariables((TADDR)NULL)
+     {
+         WRAPPER_NO_CONTRACT;
+         Push();
+     }
+ 
++    // The first interpreted frame runs an exception filter. The filter has its own frame, but uses the variables of its method.
++    void SetFilterVariables(int8_t* pVariables)
++    {
++        LIMITED_METHOD_CONTRACT;
++        m_filterVariables = (TADDR)pVariables;
++    }
++
+     void SetTopInterpMethodContextFrame(InterpMethodContextFrame* pTopInterpMethodContextFrame)
+     {
+         m_pTopInterpMethodContextFrame = pTopInterpMethodContextFrame;
+@@ -2335,6 +2343,9 @@ public:
+ 
+     void SetContextToInterpMethodContextFrame(T_CONTEXT * pContext);
+ 
++    // The variables of the method of pFrame are relative to this address, also if pFrame runs a filter of the method.
++    static TADDR GetFramePointer(TADDR interpreterFrame, PTR_InterpMethodContextFrame pFrame);
++
+ #if defined(HOST_AMD64) && defined(HOST_WINDOWS)
+     void SetInterpExecMethodSSP(TADDR ssp)
+     {
+@@ -2394,6 +2405,8 @@ private:
+     TADDR m_SSP;
+ #endif // HOST_AMD64 && HOST_WINDOWS
+     PTR_Object m_continuation;
++    // See SetFilterVariables. NULL if the first interpreted frame doesn't run a filter.
++    TADDR m_filterVariables;
+ 
+     friend struct cdac_data<InterpreterFrame>;
+ };
+@@ -2404,6 +2417,7 @@ struct cdac_data<InterpreterFrame>
+     static constexpr size_t TopInterpMethodContextFrame = offsetof(InterpreterFrame, m_pTopInterpMethodContextFrame);
+     static constexpr size_t IsFaulting = offsetof(InterpreterFrame, m_isFaulting);
+     static constexpr size_t Continuation = offsetof(InterpreterFrame, m_continuation);
++    static constexpr size_t FilterVariables = offsetof(InterpreterFrame, m_filterVariables);
+ };
+ 
+ #endif // FEATURE_INTERPRETER
+diff --git a/src/coreclr/vm/gcinfodecoder.cpp b/src/coreclr/vm/gcinfodecoder.cpp
+index a40df9d3e..8bfe85d4d 100644
+--- a/src/coreclr/vm/gcinfodecoder.cpp
++++ b/src/coreclr/vm/gcinfodecoder.cpp
+@@ -2169,12 +2169,13 @@ template <> OBJECTREF* TGcInfoDecoder<InterpreterGcInfoEncoding>::GetStackSlot(
+         // Interpreter-TODO: Enhance GcInfoEncoder/Decoder to allow omitting the stack slot base register for interpreted
+         //  methods, since only one base (fp) is ever used for interpreter locals. See Interpreter-TODO in DecodeSlotTable.
+         _ASSERTE( GC_FRAMEREG_REL == spBase );
+-        uint8_t* fp = (uint8_t *)GetFP(pRD->pCurrentContext);
+-        _ASSERTE(fp);
+-        pObjRef = (OBJECTREF*)(fp + spOffset);
+     }
++
++    // The slots are in the frame's own stack. The FP of a filter's context is the stack of its method.
+     PTR_InterpMethodContextFrame pFrame = dac_cast<PTR_InterpMethodContextFrame>(GetSP(pRD->pCurrentContext));
+-    _ASSERTE(pFrame->pStack == (int8_t *)GetFP(pRD->pCurrentContext));
++    _ASSERTE(pFrame->pStack != NULL);
++    pObjRef = (OBJECTREF*)(pFrame->pStack + spOffset);
++
+     PTR_InterpMethodContextFrame pFrameCallee = pFrame->pNext;
+ 
+     // If the stack slot is in a callee's frame, then we do not actually need to report it. This should ONLY happen if the
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675..e49519e65 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -809,7 +809,7 @@ static void InterpHalt()
+ #endif // DEBUG
+ 
+ #ifdef DEBUGGING_SUPPORTED
+-static void InterpBreakpoint(const int32_t *ip, const InterpMethodContextFrame *pFrame, const int8_t *stack, InterpreterFrame *pInterpreterFrame)
++static void InterpBreakpoint(const int32_t *ip, InterpMethodContextFrame *pFrame, InterpreterFrame *pInterpreterFrame)
+ {
+     Thread *pThread = GetThread();
+     if (pThread != NULL && g_pDebugInterface != NULL)
+@@ -824,7 +824,7 @@ static void InterpBreakpoint(const int32_t *ip, const InterpMethodContextFrame *
+ 
+         ctx.ContextFlags = CONTEXT_FULL;
+         SetSP(&ctx, (DWORD64)pFrame);
+-        SetFP(&ctx, (DWORD64)stack);
++        SetFP(&ctx, InterpreterFrame::GetFramePointer(dac_cast<TADDR>(pInterpreterFrame), pFrame));
+         SetIP(&ctx, (DWORD64)ip);
+         SetFirstArgReg(&ctx, dac_cast<TADDR>(pInterpreterFrame)); // Enable debugger to iterate over interpreter frames
+ 
+@@ -1643,7 +1643,7 @@ SWITCH_OPCODE:
+                 {
+                     pFrame->ip = ip;
+                     LOG((LF_CORDB, LL_INFO10000, "InterpExecMethod: Hit breakpoint at IP %p\n", ip));
+-                    InterpBreakpoint(ip, pFrame, stack, pInterpreterFrame);
++                    InterpBreakpoint(ip, pFrame, pInterpreterFrame);
+ 
+                     int32_t bypassOpcode = 0;
+ 
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/FrameHandling/FrameHelpers.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/FrameHandling/FrameHelpers.cs
+index 87af0673e..59aaa6fb5 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/FrameHandling/FrameHelpers.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/FrameHandling/FrameHelpers.cs
+@@ -749,8 +749,8 @@ public IEnumerable<TargetPointer> WalkInterpreterFrameChain(TargetPointer frameA
+         Data.InterpMethodContextFrame topContextFrame = _target.ProcessedData.GetOrAdd<Data.InterpMethodContextFrame>(topContextFramePtr);
+         context.InstructionPointer = new TargetCodePointer((ulong)topContextFrame.Ip);
+         context.StackPointer = topContextFramePtr;
+-        context.FramePointer = topContextFrame.Stack;
+         SetFirstArgRegister(context, interpreterFrame.Address);
++        context.FramePointer = GetInterpretedFramePointer(context, topContextFrame);
+ 
+         uint flags = context.FullContextFlags;
+         if (interpreterFrame.IsFaulting)
+@@ -758,6 +758,21 @@ public IEnumerable<TargetPointer> WalkInterpreterFrameChain(TargetPointer frameA
+         context.RawContextFlags = flags;
+     }
+ 
++    // Mirrors native InterpreterFrame::GetFramePointer (frames.cpp): the first interpreted frame of an exception filter
++    // has its own stack, but its frame pointer is the address of the variables of its method.
++    // The first-argument register of the context has to be set.
++    private TargetPointer GetInterpretedFramePointer(IPlatformAgnosticContext context, Data.InterpMethodContextFrame frame)
++    {
++        if (frame.ParentPtr != TargetPointer.Null)
++            return frame.Stack;
++
++        TargetPointer interpreterFrame = GetFirstArgRegister(context);
++        TargetPointer? filterVariables = interpreterFrame == TargetPointer.Null
++            ? null
++            : _target.ProcessedData.GetOrAdd<Data.InterpreterFrame>(interpreterFrame).FilterVariables;
++        return filterVariables is TargetPointer variables && variables != TargetPointer.Null ? variables : frame.Stack;
++    }
++
+     /// <summary>
+     /// Performs interpreter virtual unwind, matching the native
+     /// <c>VirtualUnwindInterpreterCallFrame</c> in eetwain.cpp.
+@@ -797,7 +812,7 @@ public void InterpreterUnwindToCaller(IPlatformAgnosticContext context)
+             Data.InterpMethodContextFrame parentFrame = _target.ProcessedData.GetOrAdd<Data.InterpMethodContextFrame>(currentFrame.ParentPtr);
+             context.InstructionPointer = new TargetCodePointer((ulong)parentFrame.Ip);
+             context.StackPointer = currentFrame.ParentPtr;
+-            context.FramePointer = parentFrame.Stack;
++            context.FramePointer = GetInterpretedFramePointer(context, parentFrame);
+         }
+         else
+         {
+@@ -822,7 +837,7 @@ private bool VirtualUnwindInterpreterCallFrame(IPlatformAgnosticContext context)
+ 
+         context.InstructionPointer = new TargetCodePointer((ulong)parentFrame.Ip);
+         context.StackPointer = currentFrame.ParentPtr;
+-        context.FramePointer = parentFrame.Stack;
++        context.FramePointer = GetInterpretedFramePointer(context, parentFrame);
+         context.RawContextFlags = context.FullContextFlags;
+         return true;
+     }
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/GC/GcScanner.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/GC/GcScanner.cs
+index 2c49343d2..a915059de 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/GC/GcScanner.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/GC/GcScanner.cs
+@@ -74,11 +74,11 @@ internal GcScanner(Target target)
+             else if (isInterpreted)
+             {
+                 // Mirrors TGcInfoDecoder<InterpreterGcInfoEncoding>::GetStackSlot (gcinfodecoder.cpp): interpreter
+-                // slots are always frame-relative, where the frame pointer is the InterpMethodContextFrame's stack.
++                // slots are always relative to the InterpMethodContextFrame's stack.
+                 if (slot.SpBase != 2)
+                     continue;
+ 
+-                TargetPointer addr = new(context.FramePointer.Value + (ulong)(long)slot.SpOffset);
++                TargetPointer addr = new(GetInterpreterStack(context).Value + (ulong)(long)slot.SpOffset);
+                 if (IsInInterpreterCalleeFrame(context, addr))
+                     continue;
+ 
+@@ -125,6 +125,11 @@ internal GcScanner(Target target)
+         }
+     }
+ 
++    // The stack pointer of an interpreted frame is its InterpMethodContextFrame. The frame pointer of an exception filter
++    // is not its own stack, but that of its method.
++    private TargetPointer GetInterpreterStack(IPlatformAgnosticContext context)
++        => _target.ProcessedData.GetOrAdd<Data.InterpMethodContextFrame>(context.StackPointer).Stack;
++
+     // A slot in the argument area of an active callee belongs to the callee's frame and is not reported
+     // by the caller. The stack pointer of an interpreted frame is its InterpMethodContextFrame.
+     private bool IsInInterpreterCalleeFrame(IPlatformAgnosticContext context, TargetPointer slotAddress)
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Data/InterpreterFrame.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Data/InterpreterFrame.cs
+index 609f4d05c..41e22a291 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Data/InterpreterFrame.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Data/InterpreterFrame.cs
+@@ -10,4 +10,7 @@ internal sealed partial class InterpreterFrame : IData<InterpreterFrame>
+     [Field] public partial bool IsFaulting { get; }
+     // Absent on runtimes that predate the descriptor entry, where it reads as null.
+     [FieldAddress("Continuation")] public partial TargetPointer? ContinuationAddress { get; }
++
++    // Absent on runtimes that predate the descriptor entry, where it reads as null.
++    [Field] public partial TargetPointer? FilterVariables { get; }
+ }
+diff --git a/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs b/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs
+index e3a59af33..8e4e6b3e9 100644
+--- a/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs
+@@ -2492,6 +2492,79 @@ public void CreateStackWalk_WasmActiveInlinedCallFrameWithoutManagedCaller_Termi
+         Assert.Equal(icfAddr, stackWalk.GetFrameAddress(frames[^1]).Value);
+     }
+ 
++    // Only the first interpreted frame can be an exception filter. InterpreterFrame.FilterVariables is absent from the
++    // data descriptor of older runtimes that support StackWalk version 1.
++    [Theory]
++    [InlineData(0x0060_0000ul, false, 0x0060_0000ul)]
++    [InlineData(0x0060_0000ul, true, 0x0050_0100ul)]
++    [InlineData(0ul, false, 0x0050_0000ul)]
++    [InlineData(null, false, 0x0050_0000ul)]
++    public void InterpretedFilter_FramePointerIsStackOfItsMethod(ulong? filterVariables, bool filterCallsMethod, ulong expectedFramePointer)
++    {
++        const ulong FilterStack = 0x0050_0000;
++        const ulong CalleeStack = 0x0050_0100;
++        ulong interpreterFrameAddr = 0;
++        ulong filterFrameAddr = 0;
++        MockFrameBuilder? frames = null;
++        TestPlaceholderTarget target = CreateTarget(
++            new MockTarget.Architecture { IsLittleEndian = true, Is64Bit = true },
++            _ => { },
++            frameBuilder => frames = frameBuilder,
++            runtimeArchitecture: RuntimeInfoArchitecture.RiscV64,
++            configureTarget: targetBuilder =>
++            {
++                TargetTestHelpers helpers = targetBuilder.MemoryBuilder.TargetTestHelpers;
++                int pointerSize = helpers.PointerSize;
++                MockMemorySpace.BumpAllocator allocator = targetBuilder.MemoryBuilder.CreateAllocator(0x0020_0000, 0x0020_1000);
++
++                MockInterpMethodContextFrame top = frames!.AddInterpMethodContextFrame(parentPtr: 0, ip: 0x0040_1000, stack: FilterStack);
++                filterFrameAddr = top.Address;
++                if (filterCallsMethod)
++                {
++                    MockInterpMethodContextFrame callee = frames.AddInterpMethodContextFrame(parentPtr: top.Address, ip: 0x0040_2000, stack: CalleeStack);
++                    top.NextPtr = callee.Address;
++                    top = callee;
++                }
++
++                Layout<MockFramedMethodFrame> fmfLayout = frames.FramedMethodFrameLayout;
++                int topOffset = fmfLayout.Size;
++                int isFaultingOffset = topOffset + pointerSize;
++                int filterVariablesOffset = isFaultingOffset + pointerSize;
++                Dictionary<string, Target.FieldInfo> interpreterFrameFields = new(TargetTestHelpers.CreateTypeInfo(fmfLayout).Fields)
++                {
++                    [nameof(Data.InterpreterFrame.TopInterpMethodContextFrame)] = new() { Offset = topOffset },
++                    [nameof(Data.InterpreterFrame.IsFaulting)] = new() { Offset = isFaultingOffset },
++                };
++                if (filterVariables is not null)
++                    interpreterFrameFields[nameof(Data.InterpreterFrame.FilterVariables)] = new() { Offset = filterVariablesOffset };
++
++                uint size = (uint)(filterVariablesOffset + pointerSize);
++                MockMemorySpace.HeapFragment interpreterFrame = allocator.Allocate(size, "InterpreterFrame");
++                MockFramedMethodFrame fmf = fmfLayout.Create(interpreterFrame);
++                fmf.Identifier = MockFrameBuilder.InterpreterFrameIdentifierValue;
++                helpers.WritePointer(interpreterFrame.Data.AsSpan(topOffset, pointerSize), top.Address);
++                helpers.WritePointer(interpreterFrame.Data.AsSpan(filterVariablesOffset, pointerSize), filterVariables ?? 0);
++                interpreterFrameAddr = interpreterFrame.Address;
++
++                targetBuilder.AddTypes(new Dictionary<DataType, Target.TypeInfo>
++                {
++                    [DataType.InterpreterFrame] = new() { Fields = interpreterFrameFields, Size = size },
++                });
++            });
++
++        FrameHelpers frameHelpers = new(target);
++        ContextHolder<RISCV64Context> context = new();
++        frameHelpers.SetContextToInterpMethodContextFrame(context, target.ProcessedData.GetOrAdd<Data.InterpreterFrame>(interpreterFrameAddr));
++        Assert.Equal(expectedFramePointer, context.FramePointer.Value);
++
++        if (filterCallsMethod)
++        {
++            frameHelpers.InterpreterVirtualUnwind(context);
++            Assert.Equal(filterFrameAddr, context.StackPointer.Value);
++            Assert.Equal(filterVariables!.Value, context.FramePointer.Value);
++        }
++    }
++
+     // InterpreterFrame.Continuation is absent from the data descriptor of older runtimes that
+     // support StackWalk version 1; scanning must then report nothing instead of failing.
+     [Theory]
+@@ -3329,7 +3402,8 @@ public void InterpreterVirtualUnwind_WasmChain_StepsThroughInterpMethodContextFr
+                 frame2 = frameBuilder.AddInterpMethodContextFrame(parentPtr: 0, ip: ip2, stack: fp2).Address;
+                 frame1 = frameBuilder.AddInterpMethodContextFrame(parentPtr: frame2, ip: ip1, stack: fp1).Address;
+                 frame0 = frameBuilder.AddInterpMethodContextFrame(parentPtr: frame1, ip: 0, stack: 0).Address;
+-            });
++            },
++            runtimeArchitecture: RuntimeInfoArchitecture.Wasm);
+ 
+         ContextHolder<WasmContext> context = new();
+         context.StackPointer = new TargetPointer(frame0);
+@@ -3398,6 +3472,7 @@ public void CallerStackPointer_InterpretedFrame_IsParentInterpMethodContextFrame
+                 parent = frameBuilder.AddInterpMethodContextFrame(parentPtr: 0, ip: parentIp, stack: parentStack).Address;
+                 frame = frameBuilder.AddInterpMethodContextFrame(parentPtr: parent, ip: bytecodeIp, stack: 0x0006_1000).Address;
+             },
++            runtimeArchitecture: RuntimeInfoArchitecture.Arm64,
+             executionManager: executionManager.Object);
+ 
+         ContextHolder<ARM64Context> context = new();
+@@ -3430,6 +3505,7 @@ public void CallerStackPointer_InterpretedFrameWithRootParent_IsRootFrameAddress
+                 root = frameBuilder.AddInterpMethodContextFrame(parentPtr: 0, ip: 0, stack: 0).Address;
+                 frame = frameBuilder.AddInterpMethodContextFrame(parentPtr: root, ip: bytecodeIp, stack: 0x0006_1000).Address;
+             },
++            runtimeArchitecture: RuntimeInfoArchitecture.Arm64,
+             executionManager: executionManager.Object);
+ 
+         ContextHolder<ARM64Context> context = new();
+@@ -3441,8 +3517,8 @@ public void CallerStackPointer_InterpretedFrameWithRootParent_IsRootFrameAddress
+     }
+ 
+     // EnumGcRefsForManagedFrame on an interpreted frame mirrors TGcInfoDecoder<InterpreterGcInfoEncoding>::GetStackSlot
+-    // (gcinfodecoder.cpp): the GC info is decoded with the interpreter encoding, stack slots are relative to the frame
+-    // pointer (the InterpMethodContextFrame's pStack), and slots at or above the pStack of an active callee
++    // (gcinfodecoder.cpp): the GC info is decoded with the interpreter encoding, stack slots are relative to the
++    // InterpMethodContextFrame's pStack, and slots at or above the pStack of an active callee
+     // (pNext with a non-null ip) belong to the callee's argument area and are not reported by the caller.
+     private const ulong InterpGcBytecodeIp = 0x0005_1020;
+     private const ulong InterpGcStack = 0x0006_1000;
+@@ -3460,7 +3536,7 @@ public void CallerStackPointer_InterpretedFrameWithRootParent_IsRootFrameAddress
+     private static ulong InterpGcObject(int spOffset) => 0x0009_0000 + (ulong)spOffset;
+ 
+     // calleeIp: null for no callee (pNext == NULL); otherwise the ip of the callee InterpMethodContextFrame.
+-    private static List<StackRefData> EnumerateInterpreterFrameGcRefs(ulong? calleeIp, ulong calleeStack, out Mock<IGCInfo> gcInfo)
++    private static List<StackRefData> EnumerateInterpreterFrameGcRefs(ulong? calleeIp, ulong calleeStack, out Mock<IGCInfo> gcInfo, ulong framePointer = InterpGcStack)
+     {
+         MockTarget.Architecture arch = new() { IsLittleEndian = true, Is64Bit = true };
+         CodeBlockHandle cbh = new(new TargetPointer(0x0007_0000));
+@@ -3524,7 +3600,7 @@ private static List<StackRefData> EnumerateInterpreterFrameGcRefs(ulong? calleeI
+         ContextHolder<RISCV64Context> context = new();
+         context.InstructionPointer = new TargetCodePointer(InterpGcBytecodeIp);
+         context.StackPointer = new TargetPointer(frame);
+-        context.FramePointer = new TargetPointer(InterpGcStack);
++        context.FramePointer = new TargetPointer(framePointer);
+ 
+         GcScanContext scanContext = new(target, resolveInteriorPointers: false);
+         new GcScanner(target).EnumGcRefsForManagedFrame(context, cbh, new GcSlotEnumerationOptions { IsActiveFrame = false }, scanContext);
+@@ -3556,6 +3632,15 @@ public void EnumGcRefs_InterpretedFrame_ReportsFrameRelativeSlots()
+         gcInfo.Verify(g => g.DecodePlatformSpecificGCInfo(It.IsAny<TargetPointer>(), It.IsAny<uint>()), Times.Never);
+     }
+ 
++    // The frame pointer of an interpreted exception filter is the stack of its method. The slots are in its own stack.
++    [Fact]
++    public void EnumGcRefs_InterpretedFilter_ReportsSlotsOfOwnStack()
++    {
++        List<StackRefData> refs = EnumerateInterpreterFrameGcRefs(calleeIp: null, calleeStack: 0, out _, framePointer: InterpGcStack - 0x1000);
++
++        AssertInterpreterSlots(refs, 0, 8, 16, 24);
++    }
++
+     [Fact]
+     public void EnumGcRefs_InterpretedFrameWithActiveCallee_ExcludesCalleeArgumentArea()
+     {
