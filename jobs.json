@@ -1,37 +1,12 @@
 [
  {
-  "task": "host-fix-cexit",
+  "task": "host-fix-official",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "eventlistener-two-start",
+  "task": "host-fix-official",
   "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "eventlistener-two",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "eventlistener-two",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "eventlistener-two-libs",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "macos-rwlock-libs",
-  "arch": "x64",
-  "os": "macos-15-intel"
- },
- {
-  "task": "macos-rwlock-libs",
-  "arch": "arm64",
-  "os": "macos-15"
+  "os": "ubuntu-24.04"
  }
 ]
