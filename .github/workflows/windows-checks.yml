@@ -143,6 +143,15 @@ jobs:
           path: C:\r2
           run-id: ${{ matrix.job.second }}
           github-token: ${{ github.token }}
+      # The host of another build, "host" is its run
+      - name: Get the other host
+        if: ${{ matrix.job.host }}
+        uses: actions/download-artifact@v7
+        with:
+          name: build-release-host-${{ matrix.job.arch }}
+          path: C:\r3
+          run-id: ${{ matrix.job.host }}
+          github-token: ${{ github.token }}
       # "dumps" is the number of a run, "of" the task that kept them
       - name: Get the dumps of an earlier run
         if: ${{ matrix.job.dumps }}

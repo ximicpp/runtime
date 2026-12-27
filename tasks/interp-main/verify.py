@@ -40,6 +40,7 @@ p.add_argument("--crash-dumps", default="", metavar="TEST", help="Windows: only 
 p.add_argument("--settings", default="background:1000", metavar="LIST", help="the settings for --crash-dumps, each NAME:TIMES, separated by commas")
 p.add_argument("--second", default="", metavar="CORE_ROOT", help="another build, for the settings that start with release/")
 p.add_argument("--second-host", default="", metavar="DIR", help="use the corerun of this other build for the settings that start with release/, with the same runtime")
+p.add_argument("--beside", default="", metavar="CORE_ROOT", help="another build for the settings that start with main/, and with the corerun of --second-host for main-release/")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
 p.add_argument("--memory", type=float, default=0, metavar="GB", help="Linux: show the memory of each test and stop a test that needs more than this")
@@ -85,6 +86,13 @@ if a.second_host:
     second = core_root / "corerun-release.exe"
     shutil.copy2(next(pathlib.Path(a.second_host).rglob("corerun.exe")), second)
     print("two hosts for the same runtime:", {f.name: f.stat().st_size for f in (corerun, second)}, flush=True)
+hosts = {"release/": second}
+if a.beside:
+    hosts["main/"], hosts["main-release/"] = (pathlib.Path(a.beside) / n for n in ("corerun.exe", "corerun-release.exe"))
+    shutil.copy2(second, hosts["main-release/"])
+    print("the build beside this one:", [(str(f), f.stat().st_size) for f in hosts.values()], flush=True)
+kits = [pathlib.Path(p) / "Windows Kits/10/Debuggers" / products.name.split(".")[1] / "cdb.exe" for p in (os.environ.get("ProgramFiles(x86)", "C:/"), os.environ.get("ProgramFiles", "C:/"))]
+cdb = next((k for k in kits if k.exists()), None) if WINDOWS else None
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 if a.long_gc:
@@ -191,7 +199,7 @@ memory = {}
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
     script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation"} and not arguments else None
-    program = second if name.startswith("release.") else corerun
+    program = next((p for h, p in hosts.items() if name.startswith(h.replace("/", "."))), corerun)
     command = [*PREFIX, str(program), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
     # A test that was stopped while its program was compiled leaves this directory, the next run would wait for it
     if script and (dll.parent / "lock").is_dir():
@@ -202,6 +210,14 @@ def run(name, dll, mode, extra={}, arguments=()):
         try:
             code = process.wait(a.timeout) if not a.memory else watch(process, f"{name} {mode}")
         except subprocess.TimeoutExpired:
+            if cdb and a.settings:
+                # What does it wait for? Without stopping it as a debugger would
+                folder = f"{products};{program.parent};{program.parent / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
+                try:
+                    shown = subprocess.run([str(cdb), "-pv", "-p", str(process.pid), "-y", folder, "-lines", "-c", f"~*kn 80; .dump /ma /o {out / 'dumps' / (name[-60:].replace('/', '.') + '.hang.dump')}; q"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600).stdout
+                    print(f"=== HANG {name}", *(l[:240] for l in shown.splitlines()[:400]), "=== END", sep="\n", flush=True)
+                except subprocess.TimeoutExpired:
+                    print("cdb did not end", flush=True)
             if WINDOWS:
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
             else:
@@ -437,12 +453,11 @@ def crash_dumps(test, settings):
     with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\Windows Error Reporting", 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as key:
         winreg.SetValueEx(key, "DontShowUI", 0, winreg.REG_DWORD, 1)
         winreg.SetValueEx(key, "Disabled", 0, winreg.REG_DWORD, 0)
-        with winreg.CreateKeyEx(key, r"LocalDumps\corerun.exe", 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as local:
-            winreg.SetValueEx(local, "DumpFolder", 0, winreg.REG_EXPAND_SZ, str(dumps))
-            winreg.SetValueEx(local, "DumpType", 0, winreg.REG_DWORD, 2)
-            winreg.SetValueEx(local, "DumpCount", 0, winreg.REG_DWORD, 6)
-    kits = [pathlib.Path(p) / "Windows Kits/10/Debuggers" / arch / "cdb.exe" for p in (os.environ.get("ProgramFiles(x86)", "C:/"), os.environ.get("ProgramFiles", "C:/"))]
-    cdb = next((k for k in kits if k.exists()), None)
+        for host in ("corerun.exe", "corerun-release.exe"):
+            with winreg.CreateKeyEx(key, rf"LocalDumps\{host}", 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as local:
+                winreg.SetValueEx(local, "DumpFolder", 0, winreg.REG_EXPAND_SZ, str(dumps))
+                winreg.SetValueEx(local, "DumpType", 0, winreg.REG_DWORD, 2)
+                winreg.SetValueEx(local, "DumpCount", 0, winreg.REG_DWORD, 6)
     print("debugger:", cdb, flush=True)
     symbols = f"{products};{products / 'PDB'};{core_root};{core_root / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
     name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == test)
@@ -454,8 +469,8 @@ def crash_dumps(test, settings):
     shown_stacks = Counter()
     for setting in settings:
         title, times = setting.split(":")
-        other = title.startswith("release/")
-        title = title.removeprefix("release/")
+        other = next((h for h in hosts if title.startswith(h)), "")
+        title = title.removeprefix(other)
         if title == "codes":
             # The exit code and a large redirected output have to arrive complete
             work = out / "work"
@@ -504,16 +519,16 @@ def crash_dumps(test, settings):
             # Another test with the settings of its own project
             target_name, target = next((n, d) for n, d in programs.items() if n.split(".")[-1] == title[8:])
             mode, extra = "project", {}
-        elif title.startswith(("hostbusy-", "tiering-")):
+        elif title.startswith(("hostbusy-", "hostask-", "tiering-")):
             # No interpreter: Main returns after so many milliseconds while another thread, or the ordinary tiering thread, still loads assemblies. "p" is for the list of assemblies as a property
             work = out / "work"
-            target_name = "HostBusy" if title.startswith("h") else "TieringThreadAtExit"
+            target_name = {"hostbusy": "HostBusy", "hostask": "HostAsk", "tiering": "TieringThreadAtExit"}[title.split("-")[0]]
             target, wait = work / f"{target_name}.dll", title.split("-")[1]
             if not target.exists():
                 work.mkdir(exist_ok=True)
                 made = compiler(work)(pathlib.Path(__file__).resolve().parent / f"{target_name}.cs", target, "exe", "-langversion:preview")
                 print(target_name, "compiled:", made.returncode, made.stdout, flush=True)
-            mode, extra, arguments = "jit", {"APP_ASSEMBLIES": "PROPERTY"} if wait.startswith("p") else {}, (wait.lstrip("p"),)
+            mode, extra, arguments = "jit", {"APP_ASSEMBLIES": "PROPERTY"} if wait.startswith("p") else {}, (wait.lstrip("p"), *title.split("-")[2:])
             if title.startswith("t"):
                 extra["DOTNET_TieredPGO"] = "0"
         else:
@@ -580,18 +595,21 @@ def crash_dumps(test, settings):
             continue
         # Programs that only wait need no processor
         with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 2 if title.endswith("-8") else 1)) as pool:
-            results = list(pool.map(lambda i: run(f"{'release.' if other else ''}{target_name}.{title}-{i}", target, mode, extra, arguments), range(int(times))))
+            results = list(pool.map(lambda i: run(f"{other.replace('/', '.')}{target_name}.{title}-{i}", target, mode, extra, arguments), range(int(times))))
         wrong = Counter(x[1] for x in results if not x[0])
         good, bad = sorted(x[3] for x in results if x[0]), sorted(x[3] for x in results if not x[0])
         print("seconds of the runs that pass, shortest, middle, longest:", good[:1], good[len(good) // 2:len(good) // 2 + 1], good[-1:], "- of the others:", bad[:100], flush=True)
         count += 1
-        lines.append(f"- {('Release corerun, ' if a.second_host else 'Release, ') if other else ''}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
+        lines.append(f"- {'' if not other else 'Base commit, ' if other == 'main/' else 'Base commit with Release corerun, ' if other == 'main-release/' else 'Release corerun, ' if a.second_host else 'Release, '}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
         print(lines[-1], flush=True)
+        if target_name == "HostAsk":
+            asked = sorted(int(m[1]) if (m := re.search(r"end (\d+) lookups", x[4])) else -1 for x in results)
+            print("ends: lookups, least, middle, most:", asked[0], asked[len(asked) // 2], asked[-1], "runs with 0 or without the line:", sum(x < 1 for x in asked), "exceptions:", Counter(re.findall(r"exception: (\w+)", " ".join(x[4] for x in results))), flush=True)
         if target_name == "HostBusy":
             ends = Counter(next((l for l in x[4].splitlines() if l.startswith("end ")), "no line") for x in results)
             print("ends:", ends.most_common(8), flush=True)
         if wrong:
-            failures.append(f"{target_name.split('.')[-1]}/{title}{' Release' if other else ''}")
+            failures.append(f"{target_name.split('.')[-1]}/{title}{' ' + other if other else ''}")
         for log in out.glob(f"*{target_name}.{title}-*.log"):
             log.unlink()
         found = sorted(dumps.glob("corerun*.dmp"))
