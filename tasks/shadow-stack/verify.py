@@ -7,6 +7,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument("--" + name, required=True)
 p.add_argument("--builds", required=True, help="name=folder=modes for each build, folder - is the first one")
+p.add_argument("--rounds", type=int, default=1)
 a = p.parse_args()
 here = pathlib.Path(__file__).resolve().parent
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -53,7 +54,8 @@ for entry in a.builds.split(","):
     on[build_name] = "this process uses them: True" in text
     for mode in modes.split("+"):
         with ThreadPoolExecutor(4) as pool:
-            results = list(pool.map(lambda x: run(root, mode, x[1], x[2]), programs))
+            # The first result that isn't 100 counts
+            results = list(pool.map(lambda x: next((r for r in (run(root, mode, x[1], x[2]) for _ in range(a.rounds)) if r[0] != 100), (100, "")), programs))
         wrong = 0
         for (name, _, _), (code, text) in zip(programs, results):
             table[name][build_name, mode] = code

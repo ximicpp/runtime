@@ -1,0 +1,66 @@
+diff --git a/src/coreclr/interpreter/inc/intops.def b/src/coreclr/interpreter/inc/intops.def
+index 720a5ae8cab..8da2556a354 100644
+--- a/src/coreclr/interpreter/inc/intops.def
++++ b/src/coreclr/interpreter/inc/intops.def
+@@ -674,6 +674,7 @@ OPDEF(INTOP_J_HELPER_4, "j.helper.4", 7, 0, 0, InterpOpInt)
+ OPDEF(INTOP_J_HELPER_5, "j.helper.5", 8, 0, 0, InterpOpInt)
+ OPDEF(INTOP_J_RET_4, "j.ret.4", 2, 0, 1, InterpOpNoArgs)
+ OPDEF(INTOP_J_RET_SUSPEND, "j.ret.suspend", 2, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_THROW_EXACT, "j.throw.exact", 2, 0, 1, InterpOpNoArgs)
+ 
+ // Two instructions with one handler, see interpcombinations.def
+ #define INTERP_COMBINATION(length, first, link, second) \
+diff --git a/src/coreclr/interpreter/intops.h b/src/coreclr/interpreter/intops.h
+index 067551d75bd..fdba1c5615b 100644
+--- a/src/coreclr/interpreter/intops.h
++++ b/src/coreclr/interpreter/intops.h
+@@ -141,7 +141,8 @@ static inline bool InterpOpIsThrow(int32_t opcode)
+ {
+     return opcode == INTOP_THROW ||
+            opcode == INTOP_RETHROW ||
+-           opcode == INTOP_THROW_PNSE;
++           opcode == INTOP_THROW_PNSE ||
++           opcode == INTOP_J_THROW_EXACT;
+ }
+ 
+ // Helpers for reading data from uint8_t code stream
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index bd6c63b4356..670e24fa0f9 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -2589,6 +2589,13 @@ bool InterpCodeGen::TryEmitHelper(GenTreeCall* call, int32_t dst)
+         Op(INTOP_RETHROW);
+         return true;
+     }
++    if (helper == CORINFO_HELP_THROWEXACT)
++    {
++        // Not INTOP_J_HELPER_1: the native helper expects a compiled caller. It can't find the frame of the interpreter
++        // on a hardware shadow stack.
++        Emit(INTOP_J_THROW_EXACT, Use(call->gtArgs.GetArgByIndex(0)->GetNode()));
++        return true;
++    }
+ 
+     if (helper == CORINFO_HELP_ARRADDR_ST)
+     {
+diff --git a/src/coreclr/vm/interpexecjops.inl b/src/coreclr/vm/interpexecjops.inl
+index 47bcda606f8..e09275193ef 100644
+--- a/src/coreclr/vm/interpexecjops.inl
++++ b/src/coreclr/vm/interpexecjops.inl
+@@ -18,6 +18,17 @@
+                     INTOP_EXIT_FRAME;
+                 }
+ 
++                INTOP_CASE(INTOP_J_THROW_EXACT) // the exception of an async call after its resumption
++                {
++                    pFrame->ip = ip;
++                    OBJECTREF throwable = LOCAL_VAR_OBJREF(ip[1]);
++                    _ASSERTE(throwable != NULL);
++                    pInterpreterFrame->SetIsFaulting(true);
++                    DispatchManagedException(throwable, ExKind::RethrowFlag);
++                    UNREACHABLE();
++                    INTOP_NEXT;
++                }
++
+                 INTOP_CASE(INTOP_J_CPOBJ)
+                 {
+                     char* dst = LOCAL_VAR(ip[1], char*);
