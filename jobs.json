@@ -1,11 +1,12 @@
 [
  {
-  "task": "r47-exit-repeat",
+  "task": "async-catch-result-win-release",
   "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52094075051",
-  "build": "r47f",
-  "host": "52071534219",
-  "hostname": "patched-host"
+  "os": "windows-2022"
+ },
+ {
+  "task": "async-return-buffer-v3-win-release",
+  "arch": "x64",
+  "os": "windows-2022"
  }
 ]
