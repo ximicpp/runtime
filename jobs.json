@@ -1,5 +1,16 @@
 [
-  {"task": "interp-sync-unload-later", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-unload-later-windows", "arch": "x64", "os": "windows-2022"},
-  {"task": "interp-sync-unload-later-windows", "arch": "arm64", "os": "windows-11-arm"}
+  {"task": "interp-clang20-folders-interop", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-clang20-folders-loader", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-clang20-folders-base", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-clang20-folders-gc", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-clang20-folders-jit-bringup", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-clang20-folders-jit-opt", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-clang20-folders-jit-hardware", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-folders-interop", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-folders-loader", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-folders-base", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-folders-gc", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-folders-jit-bringup", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-folders-jit-opt", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "interp-folders-jit-hardware", "arch": "arm64", "os": "windows-11-arm"}
 ]

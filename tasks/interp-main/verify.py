@@ -27,6 +27,9 @@ p.add_argument("--waits", default="0,30", help="only these waits in --wait-repea
 p.add_argument("--wait-tests", default="GenericVirtualMethod,ResolvedFromDifferentContext,AssemblyOnDisk,collectible-alc", help="only these tests in --wait-repeat")
 p.add_argument("--all-modes", action="store_true", help="run every test in every mode, not only the tests of the interpreter")
 p.add_argument("--ahead-repeat", nargs=2, default=("", 0), metavar=("TEST", "TIMES"), help="run this test more often, with methods that are compiled ahead")
+p.add_argument("--scripts", action="store_true", help="run each test with the script of the repo, so with its arguments, variables and other programs")
+p.add_argument("--first-call", action="store_true", help="only with the optimizer before the first call, not in the background")
+p.add_argument("--at-least", type=int, default=1, metavar="TESTS", help="fail if fewer tests were built")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -85,6 +88,8 @@ if a.lookahead:
     MODES["new-ahead-only"] = {**MODES["new-background"], "DOTNET_InterpTieredCompilation": "0", "DOTNET_InterpLookahead": "2"}
 if a.without_optimizer:
     CHECKED = ["old"]
+if a.first_call:
+    CHECKED = ["new"]
 REFERENCE = "jit" if a.without_optimizer else "old"
 
 
@@ -122,11 +127,19 @@ def machine_state():
         return f"\nSTATE: unknown, {error!r}\n"
 
 
+skipped = {}
+
+
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
+    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and not extra and not arguments else None
+    command = [*PREFIX, str(corerun), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
+    # A test that was stopped while its program was compiled leaves this directory, the next run would wait for it
+    if script and (dll.parent / "lock").is_dir():
+        shutil.rmtree(dll.parent / "lock", ignore_errors=True)
     start = time.time()
     with open(log, "wb") as f:
-        process = subprocess.Popen([*PREFIX, str(corerun), str(dll), *arguments], cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
         try:
             code = process.wait(a.timeout)
         except subprocess.TimeoutExpired:
@@ -136,6 +149,17 @@ def run(name, dll, mode, extra={}, arguments=()):
                 os.killpg(process.pid, 9)
             process.wait()
             code = "timeout"
+    if script and code != "timeout":
+        # The script returns 0 or 1. The exit code of the test is in its output, some tests expect another one than 100
+        text = log.read_text(errors="replace")
+        actual, reason = re.findall(r"^Actual: *(-?\d+)", text, re.M), re.search(r"SKIPPING EXECUTION.*", text)
+        if code == 0 and reason:
+            skipped[f"{name}/{mode}"] = reason[0].strip()
+            return True, "skipped", "", round(time.time() - start, 1), text
+        if code == 0 and "END EXECUTION - PASSED" in text:
+            code = 100
+        else:
+            code = int(actual[-1]) if actual and actual[-1] not in ("0", "100") else f"script {code}"
     state = machine_state() if code != 100 and a.hunt and not WINDOWS else ""
     text = log.read_text(errors="replace") + state
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
@@ -177,6 +201,9 @@ def name_has_script(dll):
 if not programs:
     failures.append("no tests")
     finish()
+count += 1
+if len(programs) < a.at_least:
+    failures.append(f"only {len(programs)} tests were built")
 # These found wrong results before, so they have to be there. The first one needs its native library
 for directory, name in (("JIT.Directed.", "aliasing_retbuf"), ("JIT.Regression_2.", "GitHub_36614")):
     if any(n.startswith(directory) for n in programs):
@@ -398,7 +425,7 @@ with ThreadPoolExecutor(a.jobs) as pool:
                     reason = KNOWN.get((name.split(".")[-1], mode.replace("lookahead", "background")))
                     # A crash or a timeout is never a known failure
                     code = found[mode][1]
-                    reason = reason if code != "timeout" and 0 < int(code, 0) < 256 else None
+                    reason = reason if re.fullmatch(r"-?\w+", code) and code not in ("timeout", "skipped") and 0 < int(code, 0) < 256 else None
                     if reference and reason:
                         lines.insert(table, f"- known: {name} {mode}. {reason}\n")
                     elif reference:
@@ -412,6 +439,8 @@ with ThreadPoolExecutor(a.jobs) as pool:
             lines.append(f"| {name} | " + " | ".join(" ".join(str(x) for x in found[m][1:4]) if m in found else "" for m in MODES) + " |")
         # For a job that is stopped
         (out / "summary.md").write_text("\n".join([products.name, "", *lines, "", f"NOT FINISHED. Failures until now: {', '.join(failures) or 'none'}"]) + "\n", encoding="utf-8")
+if a.scripts:
+    lines += ["", f"{len({k.rsplit('/', 1)[0] for k in skipped})} tests were not run, their scripts say why:", *(f"- not run: {k}: {v}" for k, v in sorted(skipped.items()))]
 for name, dll in programs.items():
     last = name.split(".")[-1]
     if last == a.repeat[0]:
