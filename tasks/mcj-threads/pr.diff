@@ -1,0 +1,671 @@
+diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
+index 0b34bdeaa91..1b17dadc7d8 100644
+--- a/src/coreclr/inc/clrconfigvalues.h
++++ b/src/coreclr/inc/clrconfigvalues.h
+@@ -333,6 +333,7 @@ RETAIL_CONFIG_DWORD_INFO(UNSUPPORTED_TrackDynamicMethodDebugInfo, W("TrackDynami
+ 
+ RETAIL_CONFIG_STRING_INFO(INTERNAL_MultiCoreJitProfile, W("MultiCoreJitProfile"), "If set, use the file to store/control multi-core JIT.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_MultiCoreJitProfileWriteDelay, W("MultiCoreJitProfileWriteDelay"), 12, "Set the delay after which the multi-core JIT profile will be written to disk.")
++RETAIL_CONFIG_DWORD_INFO(INTERNAL_MultiCoreJitThreads, W("MultiCoreJitThreads"), 1, "Number of threads that compile the methods of a multi-core JIT profile.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_MultiCoreJitMinNumCpus, W("MultiCoreJitMinNumCpus"), 2, "Minimum number of cpus that must be present to allow MultiCoreJit usage.")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_MultiCoreJitNoProfileGather, W("MultiCoreJitNoProfileGather"), 0, "Set to 1 to disable profile gathering (but leave possibly enabled profile usage).")
+ 
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 28230397ed9..137cf9736e7 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -468,16 +468,16 @@ HRESULT MulticoreJitRecorder::WriteOutput(FILE * fp)
+         MulticoreJitCodeStorage & curStorage =  m_pDomain->GetMulticoreJitManager().GetMulticoreJitCodeStorage();
+ 
+         // Stats about played profile, 14 short, 3 long = 40 bytes
+-        header.shortCounters[ 0] = m_stats.m_nTotalMethod;
+-        header.shortCounters[ 1] = m_stats.m_nHasNativeCode;
+-        header.shortCounters[ 2] = m_stats.m_nTryCompiling;
++        header.shortCounters[ 0] = (unsigned short) m_stats.m_nTotalMethod;
++        header.shortCounters[ 1] = (unsigned short) m_stats.m_nHasNativeCode;
++        header.shortCounters[ 2] = (unsigned short) m_stats.m_nTryCompiling;
+         header.shortCounters[ 3] = (unsigned short) curStorage.GetStored();
+         header.shortCounters[ 4] = (unsigned short) curStorage.GetReturned();
+-        header.shortCounters[ 5] = m_stats.m_nFilteredMethods;
+-        header.shortCounters[ 6] = m_stats.m_nMissingModuleSkip;
+-        header.shortCounters[ 7] = m_stats.m_nTotalDelay;
+-        header.shortCounters[ 8] = m_stats.m_nDelayCount;
+-        header.shortCounters[ 9] = m_stats.m_nWalkBack;
++        header.shortCounters[ 5] = (unsigned short) m_stats.m_nFilteredMethods;
++        header.shortCounters[ 6] = (unsigned short) m_stats.m_nMissingModuleSkip;
++        header.shortCounters[ 7] = (unsigned short) m_stats.m_nTotalDelay;
++        header.shortCounters[ 8] = (unsigned short) m_stats.m_nDelayCount;
++        header.shortCounters[ 9] = (unsigned short) m_stats.m_nWalkBack;
+ 
+         _ASSERTE(HEADER_W_COUNTER >= 14);
+ 
+@@ -595,7 +595,7 @@ unsigned MulticoreJitRecorder::FindModule(Module * pModule)
+ 
+ 
+ // Find known module index, or add to module table
+-// Return UINT_MAX when table is full, or SetModule fails
++// Return UINT_MAX when the module is from another load context, the table is full, or SetModule fails
+ unsigned MulticoreJitRecorder::GetOrAddModuleIndex(Module * pModule)
+ {
+     STANDARD_VM_CONTRACT;
+@@ -604,7 +604,7 @@ unsigned MulticoreJitRecorder::GetOrAddModuleIndex(Module * pModule)
+ 
+     unsigned slot = FindModule(pModule);
+ 
+-    if ((slot == UINT_MAX) && (m_ModuleCount < MAX_MODULES))
++    if ((slot == UINT_MAX) && (m_ModuleCount < MAX_MODULES) && MulticoreJitManager::IsSupportedLoadContext(pModule, m_pBinder))
+     {
+         slot = m_ModuleCount ++;
+ 
+@@ -612,6 +612,11 @@ unsigned MulticoreJitRecorder::GetOrAddModuleIndex(Module * pModule)
+         {
+             return UINT_MAX;
+         }
++
++        if (MulticoreJitManager::IsInDefaultContext(pModule))
++        {
++            m_ModuleList[slot].flags |= MODULE_FLAG_DEFAULT_CONTEXT;
++        }
+     }
+ 
+     return slot;
+diff --git a/src/coreclr/vm/multicorejit.h b/src/coreclr/vm/multicorejit.h
+index 5c9bc1d1a6e..1db382f1819 100644
+--- a/src/coreclr/vm/multicorejit.h
++++ b/src/coreclr/vm/multicorejit.h
+@@ -54,14 +54,14 @@ public:
+ // Statistics, information shared by recorder and player
+ struct MulticoreJitPlayerStat
+ {
+-    unsigned short    m_nTotalMethod;
+-    unsigned short    m_nHasNativeCode;
+-    unsigned short    m_nTryCompiling;
+-    unsigned short    m_nFilteredMethods;
+-    unsigned short    m_nMissingModuleSkip;
+-    unsigned short    m_nTotalDelay;
+-    unsigned short    m_nDelayCount;
+-    unsigned short    m_nWalkBack;
++    LONG              m_nTotalMethod;
++    LONG              m_nHasNativeCode;
++    LONG              m_nTryCompiling;
++    LONG              m_nFilteredMethods;
++    LONG              m_nMissingModuleSkip;
++    LONG              m_nTotalDelay;
++    LONG              m_nDelayCount;
++    LONG              m_nWalkBack;
+ 
+     HRESULT           m_hr;
+ 
+@@ -303,6 +303,10 @@ public:
+ 
+     static FileLoadLevel GetModuleFileLoadLevel(Module * pModule);
+ 
++    static bool IsSupportedLoadContext(Module * pModule, AssemblyBinder * pProfileBinder);
++
++    static bool IsInDefaultContext(Module * pModule);
++
+     static bool ModuleHasNoCode(Module * pModule);
+ 
+     static DWORD EncodeModuleHelper(void * pModuleContext,
+diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
+index 07a3a22ff7b..67cf92bc60d 100644
+--- a/src/coreclr/vm/multicorejitimpl.h
++++ b/src/coreclr/vm/multicorejitimpl.h
+@@ -191,6 +191,9 @@ inline unsigned RoundUp(unsigned val)
+ // First 16 bits are reserved for CorAssemblyFlags.  Use the last bit (bit 31) to allow for expansion of CorAssemblyFlags.
+ const unsigned int VERSIONFLAG_LOADCTX_LOADFROM = 0x40000000;
+ 
++// Flag of a module record: the module is in the default load context
++const unsigned short MODULE_FLAG_DEFAULT_CONTEXT = 0x1;
++
+ // Module record stored in the profile without the name
+ 
+ class ModuleRecord
+@@ -234,6 +237,13 @@ public:
+         return GetModuleName() + RoundUp(lenModuleName); // after the module name
+     }
+ 
++    bool IsInDefaultContext() const
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        return (flags & MODULE_FLAG_DEFAULT_CONTEXT) != 0;
++    }
++
+     void SetLoadLevel(FileLoadLevel loadLevel)
+     {
+         LIMITED_METHOD_CONTRACT;
+@@ -302,6 +312,35 @@ private:
+ 
+     static DWORD WINAPI StaticJITThreadProc(void *args);
+ 
++    // Helper threads. They compile methods of a batch together with the thread of the player.
++    static const int MAX_HELPERS = 7;
++
++    struct Helper
++    {
++        MulticoreJitProfilePlayer    * m_pPlayer;
++        Thread                       * m_pThread;
++        CLREvent                       m_start;
++    };
++
++    Helper                             m_helpers[MAX_HELPERS];
++    int                                m_nHelpers;
++    const BYTE                       * m_batch[MAX_WALKBACK];   // Method records, the last one is compiled first
++    Volatile<LONG>                     m_nBatchLeft;            // Records that no thread has taken, less than 0 when all are taken
++    Volatile<HRESULT>                  m_batchResult;
++    Volatile<LONG>                     m_nBusyHelpers;
++    Volatile<LONG>                     m_nLiveHelpers;
++    Volatile<bool>                     m_fStopHelpers;
++    CLREvent                           m_batchDone;
++
++    HRESULT HandleMethodRecord(const BYTE * pRecord);
++    void CompileBatch();
++    HRESULT PlayBatch(int count);
++    void StartHelpers();
++    void StopHelpers();
++
++    void RunHelper(Helper * pHelper, bool canCompile);
++    static DWORD WINAPI StaticHelperThreadProc(void *args);
++
+     void TraceSummary();
+ 
+     HRESULT UpdateModuleInfo();
+diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
+index 7c7a2cc8447..c46b182306d 100644
+--- a/src/coreclr/vm/multicorejitplayer.cpp
++++ b/src/coreclr/vm/multicorejitplayer.cpp
+@@ -383,6 +383,13 @@ MulticoreJitProfilePlayer::MulticoreJitProfilePlayer(AssemblyBinder * pBinder, L
+     m_pFileBuffer        = NULL;
+     m_nFileSize          = 0;
+ 
++    m_nHelpers           = 0;
++    m_nBatchLeft         = 0;
++    m_nBusyHelpers       = 0;
++    m_nLiveHelpers       = 0;
++    m_fStopHelpers       = false;
++    m_batchResult        = S_OK;
++
+     m_nStartTime         = (unsigned int)minipal_lowres_ticks();
+ }
+ 
+@@ -426,7 +433,7 @@ bool MulticoreJitManager::ModuleHasNoCode(Module * pModule)
+ }
+ 
+ 
+-// We only support default load context, non dynamic module (needed for dependency)
++// We only support modules that are neither dynamic nor collectible (needed for dependency)
+ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+ {
+     CONTRACTL
+@@ -450,12 +457,13 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+         return false;
+     }
+ 
+-    if (!pPEAssembly->GetPEImage()->IsInBundle() && pPEAssembly->GetPath().IsEmpty()) // Ignore in-memory modules
++    // Methods of collectible modules are not supported, see IsMethodSupported. The player keeps pointers to
++    // modules, so it must not use a module that can be unloaded.
++    if (pModule->IsCollectible())
+     {
+         return false;
+     }
+ 
+-
+     if (! fMethodJit)
+     {
+         if (ModuleHasNoCode(pModule))
+@@ -473,6 +481,25 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+ 
+ 
+ 
++// static
++// The player can't find modules of other load contexts by name, and they can be copies of modules that are supported
++bool MulticoreJitManager::IsSupportedLoadContext(Module * pModule, AssemblyBinder * pProfileBinder)
++{
++    STANDARD_VM_CONTRACT;
++
++    return IsInDefaultContext(pModule) || pModule->GetPEAssembly()->GetAssemblyBinder() == pProfileBinder;
++}
++
++
++// static
++bool MulticoreJitManager::IsInDefaultContext(Module * pModule)
++{
++    STANDARD_VM_CONTRACT;
++
++    return pModule->GetPEAssembly()->GetAssemblyBinder() == GetAppDomain()->GetDefaultBinder();
++}
++
++
+ // static
+ Module * MulticoreJitManager::DecodeModuleFromIndex(void * pModuleContext, DWORD ix)
+ {
+@@ -575,7 +602,7 @@ bool MulticoreJitProfilePlayer::CompileMethodDesc(Module * pModule, MethodDesc *
+             MulticoreJitTrace(("First call to MakeJitWorker"));
+         }
+ 
+-        m_stats.m_nTryCompiling ++;
++        InterlockedIncrement(&m_stats.m_nTryCompiling);
+ 
+         // PrepareCode calls back to MulticoreJitCodeStorage::StoreMethodCode under MethodDesc lock
+         MulticoreJitPrepareCodeConfig config(pMD);
+@@ -621,6 +648,11 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+ 
+     HRESULT hr = S_OK;
+ 
++    if (pModule->IsCollectible() || !MulticoreJitManager::IsSupportedLoadContext(pModule, m_pBinder))
++    {
++        return hr;
++    }
++
+     // Check if already matched
+     for (unsigned i = 0; i < m_moduleCount; i ++)
+     {
+@@ -634,10 +666,12 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+ 
+     bool gotVersion = false;
+ 
+-    // Match with simple name, and then version/flag/guid
++    bool isInDefaultContext = MulticoreJitManager::IsInDefaultContext(pModule);
++
++    // Match with load context, simple name, and then version/flag/guid
+     for (unsigned i = 0; i < m_moduleCount; i ++)
+     {
+-        if (m_pModules[i].MatchWith(version, gotVersion, pModule))
++        if (m_pModules[i].m_pRecord->IsInDefaultContext() == isInDefaultContext && m_pModules[i].MatchWith(version, gotVersion, pModule))
+         {
+             m_nLoadedModuleCount ++;
+             return hr;
+@@ -754,7 +788,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+ 
+     if (moduleTo >= m_moduleCount)
+     {
+-        m_stats.m_nMissingModuleSkip++;
++        InterlockedIncrement(&m_stats.m_nMissingModuleSkip);
+         hr = COR_E_BADIMAGEFORMAT;
+     }
+     else
+@@ -789,14 +823,14 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+                     if (mod.m_pModule == NULL)
+                     {
+                         // Unable to load the assembly, so abort.
+-                        m_stats.m_nMissingModuleSkip++;
++                        InterlockedIncrement(&m_stats.m_nMissingModuleSkip);
+                         hr = E_ABORT;
+                     }
+                 }
+                 else
+                 {
+                     // Unable to load the assembly, so abort.
+-                    m_stats.m_nMissingModuleSkip++;
++                    InterlockedIncrement(&m_stats.m_nMissingModuleSkip);
+                     hr = E_ABORT;
+                 }
+             }
+@@ -852,13 +886,13 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
+ 
+     if (moduleIndex >= m_moduleCount)
+     {
+-        m_stats.m_nMissingModuleSkip++;
++        InterlockedIncrement(&m_stats.m_nMissingModuleSkip);
+         hr = COR_E_BADIMAGEFORMAT;
+     }
+     else
+     {
+         PlayerModuleInfo & mod = m_pModules[moduleIndex];
+-        m_stats.m_nTotalMethod++;
++        InterlockedIncrement(&m_stats.m_nTotalMethod);
+ 
+         if (mod.IsModuleLoaded() && mod.m_enableJit)
+         {
+@@ -880,7 +914,7 @@ HRESULT MulticoreJitProfilePlayer::HandleNonGenericMethodInfoRecord(unsigned mod
+         }
+         else
+         {
+-            m_stats.m_nFilteredMethods++;
++            InterlockedIncrement(&m_stats.m_nFilteredMethods);
+         }
+ 
+         hr = S_OK;
+@@ -906,13 +940,13 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
+ 
+     if (moduleIndex >= m_moduleCount)
+     {
+-        m_stats.m_nMissingModuleSkip++;
++        InterlockedIncrement(&m_stats.m_nMissingModuleSkip);
+         hr = COR_E_BADIMAGEFORMAT;
+     }
+     else
+     {
+         PlayerModuleInfo & mod = m_pModules[moduleIndex];
+-        m_stats.m_nTotalMethod++;
++        InterlockedIncrement(&m_stats.m_nTotalMethod);
+ 
+         if (mod.IsModuleLoaded() && mod.m_enableJit)
+         {
+@@ -934,7 +968,7 @@ HRESULT MulticoreJitProfilePlayer::HandleGenericMethodInfoRecord(unsigned module
+         }
+         else
+         {
+-            m_stats.m_nFilteredMethods++;
++            InterlockedIncrement(&m_stats.m_nFilteredMethods);
+         }
+ 
+         hr = S_OK;
+@@ -965,7 +999,7 @@ void MulticoreJitProfilePlayer::CompileMethodInfoRecord(Module *pModule, MethodD
+ 
+                 if (pMethod == NULL)
+                 {
+-                    m_stats.m_nFilteredMethods++;
++                    InterlockedIncrement(&m_stats.m_nFilteredMethods);
+                     return;
+                 }
+ 
+@@ -982,12 +1016,12 @@ void MulticoreJitProfilePlayer::CompileMethodInfoRecord(Module *pModule, MethodD
+         }
+         else
+         {
+-            m_stats.m_nHasNativeCode++;
++            InterlockedIncrement(&m_stats.m_nHasNativeCode);
+             return;
+         }
+     }
+ 
+-    m_stats.m_nFilteredMethods++;
++    InterlockedIncrement(&m_stats.m_nFilteredMethods);
+ }
+ 
+ void MulticoreJitProfilePlayer::TraceSummary()
+@@ -1109,6 +1143,215 @@ HRESULT MulticoreJitProfilePlayer::ReadCheckFile(const WCHAR * pFileName)
+ }
+ 
+ 
++HRESULT MulticoreJitProfilePlayer::HandleMethodRecord(const BYTE * pRecord)
++{
++    STANDARD_VM_CONTRACT;
++
++    unsigned data1 = * (const unsigned *) pRecord;
++    unsigned rcdTyp = data1 >> RECORD_TYPE_OFFSET;
++    unsigned moduleIndex = data1 & MODULE_MASK;
++
++    if (rcdTyp == MULTICOREJIT_METHOD_RECORD_ID)
++    {
++        unsigned token = * (((const unsigned *) pRecord) + 1);
++
++        return HandleNonGenericMethodInfoRecord(moduleIndex, token);
++    }
++
++    _ASSERTE(rcdTyp == MULTICOREJIT_GENERICMETHOD_RECORD_ID);
++
++    unsigned signatureLength = * (const unsigned short *) (((const unsigned *) pRecord) + 1);
++
++    return HandleGenericMethodInfoRecord(moduleIndex, (BYTE *) (pRecord + sizeof(unsigned) + sizeof(unsigned short)), signatureLength);
++}
++
++// Takes methods from the current batch, the last ones first, until none is left or one of the threads fails
++void MulticoreJitProfilePlayer::CompileBatch()
++{
++    STANDARD_VM_CONTRACT;
++
++    HRESULT hr = S_OK;
++
++    EX_TRY
++    {
++        LONG i;
++
++        while (SUCCEEDED(m_batchResult) && (i = InterlockedDecrement(&m_nBatchLeft)) >= 0)
++        {
++            hr = HandleMethodRecord(m_batch[i]);
++
++            if (SUCCEEDED(hr) && ShouldAbort(false))
++            {
++                hr = E_ABORT;
++            }
++
++            if (FAILED(hr))
++            {
++                m_batchResult = hr;
++            }
++        }
++    }
++    EX_CATCH
++    {
++        m_batchResult = COR_E_EXCEPTION;
++    }
++    EX_END_CATCH
++}
++
++// The helper threads only run while this method waits for them. So they see the module table and the position in the profile
++// unchanged, and all methods of a batch are done before the next record is handled.
++HRESULT MulticoreJitProfilePlayer::PlayBatch(int count)
++{
++    STANDARD_VM_CONTRACT;
++
++    m_nBatchLeft  = count;
++    m_batchResult = S_OK;
++
++    int nHelpers = min(m_nHelpers, count - 1);
++    m_nBusyHelpers = nHelpers;
++
++    for (int i = 0; i < nHelpers; i++)
++    {
++        m_helpers[i].m_start.Set();
++    }
++
++    CompileBatch();
++
++    if (nHelpers > 0)
++    {
++        m_batchDone.Wait(INFINITE, FALSE);
++    }
++
++    if (FAILED(m_batchResult))
++    {
++        // The methods that no thread has taken
++        m_stats.m_nFilteredMethods += max((LONG)m_nBatchLeft, (LONG)0);
++    }
++
++    return m_batchResult;
++}
++
++// Compiles batches until the player stops the helper threads
++void MulticoreJitProfilePlayer::RunHelper(Helper * pHelper, bool canCompile)
++{
++    STANDARD_VM_CONTRACT;
++
++    while (true)
++    {
++        pHelper->m_start.Wait(INFINITE, FALSE);
++
++        if (m_fStopHelpers)
++        {
++            break;
++        }
++
++        if (canCompile)
++        {
++            CompileBatch();
++        }
++
++        if (InterlockedDecrement(&m_nBusyHelpers) == 0)
++        {
++            m_batchDone.Set();
++        }
++    }
++}
++
++DWORD WINAPI MulticoreJitProfilePlayer::StaticHelperThreadProc(void * args)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_TRIGGERS;
++        MODE_ANY;
++        ENTRY_POINT;
++    }
++    CONTRACTL_END;
++
++    Helper * pHelper = (Helper *) args;
++    MulticoreJitProfilePlayer * pPlayer = pHelper->m_pPlayer;
++    Thread * pThread = pHelper->m_pThread;
++
++    if (pThread->HasStarted())
++    {
++        // Run as background thread, so ThreadStore::WaitForOtherThreads will not wait for it
++        pThread->SetBackground(TRUE);
++
++        {
++            // Also while waiting, or a GC could not suspend this thread
++            GCX_PREEMP();
++
++            pPlayer->RunHelper(pHelper, true);
++        }
++
++        DestroyThread(pThread);
++    }
++    else
++    {
++        // The player waits for every helper thread that it has started, so this one still has to answer
++        pPlayer->RunHelper(pHelper, false);
++    }
++
++    // The player may be deleted after this
++    InterlockedDecrement(&pPlayer->m_nLiveHelpers);
++
++    return 0;
++}
++
++// Playback also works with fewer helper threads than wanted, or none
++void MulticoreJitProfilePlayer::StartHelpers()
++{
++    STANDARD_VM_CONTRACT;
++
++    int count = min((int) CLRConfig::GetConfigValue(CLRConfig::INTERNAL_MultiCoreJitThreads) - 1, (int) MAX_HELPERS);
++
++    if (count <= 0 || !m_batchDone.CreateAutoEventNoThrow(FALSE))
++    {
++        return;
++    }
++
++    while (m_nHelpers < count)
++    {
++        Helper & helper = m_helpers[m_nHelpers];
++
++        if (!helper.m_start.CreateAutoEventNoThrow(FALSE))
++        {
++            break;
++        }
++
++        helper.m_pPlayer = this;
++        helper.m_pThread = SetupUnstartedThread();
++
++        InterlockedIncrement(&m_nLiveHelpers);
++
++        if (!helper.m_pThread->CreateNewThread(0, StaticHelperThreadProc, &helper) || (int) helper.m_pThread->StartThread() <= 0)
++        {
++            InterlockedDecrement(&m_nLiveHelpers);
++            break;
++        }
++
++        m_nHelpers++;
++    }
++}
++
++void MulticoreJitProfilePlayer::StopHelpers()
++{
++    LIMITED_METHOD_CONTRACT;
++
++    m_fStopHelpers = true;
++
++    for (int i = 0; i < m_nHelpers; i++)
++    {
++        m_helpers[i].m_start.Set();
++    }
++
++    while (m_nLiveHelpers != 0)
++    {
++        minipal_sleep(1);
++    }
++}
++
++
+ HRESULT MulticoreJitProfilePlayer::PlayProfile()
+ {
+     STANDARD_VM_CONTRACT;
+@@ -1263,38 +1506,18 @@ HRESULT MulticoreJitProfilePlayer::PlayProfile()
+                 }
+             }
+ 
+-            int i = count - 1;
+-            for (; (SUCCEEDED(hr)) && i >= 0; --i)
++            for (int i = count - 1; i >= 0; --i)
+             {
+                 pCurBuf -= sizes[i];
++                m_batch[i] = pCurBuf;
++            }
+ 
+-                unsigned curdata1 = * (const unsigned *) pCurBuf;
+-                unsigned currcdTyp = curdata1 >> RECORD_TYPE_OFFSET;
+-                unsigned curmoduleIndex = curdata1 & MODULE_MASK;
+-
+-                if (currcdTyp == MULTICOREJIT_METHOD_RECORD_ID)
+-                {
+-                    unsigned token = * (((const unsigned *) pCurBuf) + 1);
+-
+-                    hr = HandleNonGenericMethodInfoRecord(curmoduleIndex, token);
+-                }
+-                else
+-                {
+-                    _ASSERTE(currcdTyp == MULTICOREJIT_GENERICMETHOD_RECORD_ID);
+-
+-                    unsigned cursignatureLength = * (const unsigned short *) (((const unsigned *) pCurBuf) + 1);
+-
+-                    hr = HandleGenericMethodInfoRecord(curmoduleIndex, (BYTE *) (pCurBuf + sizeof(unsigned) + sizeof(unsigned short)), cursignatureLength);
+-                }
+-
+-                if (SUCCEEDED(hr) && ShouldAbort(false))
+-                {
+-                    hr = E_ABORT;
+-                }
++            if (SUCCEEDED(hr))
++            {
++                hr = PlayBatch(count);
+             }
+ 
+-            m_stats.m_nWalkBack += (short) count;
+-            m_stats.m_nFilteredMethods += (short) (i + 1);
++            m_stats.m_nWalkBack += count;
+ 
+             rcdLen = nSize - curSize;
+         }
+@@ -1318,6 +1541,8 @@ HRESULT MulticoreJitProfilePlayer::PlayProfile()
+         FireEtwThreadTerminated((ULONGLONG) pThread, (ULONGLONG) GetAppDomain(), GetClrInstanceId());
+     }
+ 
++    _ASSERTE(m_nBusyHelpers == 0);
++
+     MulticoreJitTrace(("Background thread running for %d ms, %d methods, hr=%x", start, m_stats.m_nTotalMethod, hr));
+ 
+     TraceSummary();
+@@ -1344,6 +1569,8 @@ HRESULT MulticoreJitProfilePlayer::JITThreadProc(Thread * pThread)
+             // Go into preemptive mode
+             GCX_PREEMP();
+ 
++            StartHelpers();
++
+             m_stats.m_hr = PlayProfile();
+         }
+     }
+@@ -1356,6 +1583,12 @@ HRESULT MulticoreJitProfilePlayer::JITThreadProc(Thread * pThread)
+     }
+     EX_END_CATCH
+ 
++    {
++        GCX_PREEMP();
++
++        StopHelpers();
++    }
++
+     return (DWORD) m_stats.m_hr;
+ }
+ 

@@ -1,17 +1,12 @@
 [
  {
-  "task": "handlers-section-mac",
-  "arch": "arm64",
-  "os": "macos-15"
+  "task": "osr-rules",
+  "arch": "x64",
+  "os": "windows-2022"
  },
  {
-  "task": "handlers-section-mac",
-  "arch": "arm64",
-  "os": "xcode-27"
- },
- {
-  "task": "handlers-section-mac-tests",
-  "arch": "arm64",
-  "os": "macos-15"
+  "task": "osr-rules",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
  }
 ]
