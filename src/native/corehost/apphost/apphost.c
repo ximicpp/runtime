@@ -385,5 +385,12 @@ int main(const int argc, const pal_char_t* argv[])
     apphost_write_buffered_errors(exit_code);
 #endif
 
+#if defined(_WIN32) && defined(FEATURE_STATIC_HOST)
+    // Threads of the runtime can call back into this executable until the process exits. Do not return, since exit()
+    // destroys static objects that they may use, and the locks of the statically linked debug C runtime.
+    fflush(NULL);
+    ExitProcess((UINT)exit_code);
+#else
     return exit_code;
+#endif
 }
