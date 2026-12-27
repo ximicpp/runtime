@@ -32,6 +32,7 @@ p.add_argument("--first-call", action="store_true", help="only with the optimize
 p.add_argument("--at-least", type=int, default=1, metavar="TESTS", help="fail if fewer tests were built")
 p.add_argument("--random", nargs=2, type=int, default=(0, 0), metavar=("PROGRAMS", "FIRST"), help="compile and run random programs, without --wait-repeat nothing else, half of them C# and half IL, with seeds from this one on")
 p.add_argument("--abi", type=int, default=0, metavar="CALLS", help="only run JIT/Stress/ABI with this number of random signatures of each kind. Its script would skip it")
+p.add_argument("--proof", default="", metavar="TESTS", help="only run these tests, 3 times in each setting: without inlining, with the default settings, in the background and before the first call. Names separated by commas, the end of a name is enough")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -92,6 +93,8 @@ if a.without_optimizer:
     CHECKED = ["old"]
 if a.first_call:
     CHECKED = ["new"]
+# As a user gets it: in the background, with the normal number of calls before a method is optimized
+MODES["default"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "1"}
 REFERENCE = "jit" if a.without_optimizer else "old"
 
 
@@ -134,7 +137,7 @@ skipped, excused_abi = {}, []
 
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
-    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline"} and not arguments else None
+    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation"} and not arguments else None
     command = [*PREFIX, str(corerun), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
     # A test that was stopped while its program was compiled leaves this directory, the next run would wait for it
     if script and (dll.parent / "lock").is_dir():
@@ -155,6 +158,8 @@ def run(name, dll, mode, extra={}, arguments=()):
         # The script returns 0 or 1. The exit code of the test is in its output, some tests expect another one than 100
         text = log.read_text(errors="replace")
         actual, reason = re.findall(r"^Actual: *(-?\d+)", text, re.M), re.search(r"SKIPPING EXECUTION.*", text)
+        if code == 0 and reason and "TieredCompilation" in reason[0] and "DOTNET_TieredCompilation" not in extra:
+            return run(name, dll, mode, {**extra, "DOTNET_TieredCompilation": "0"})
         if code == 0 and reason:
             skipped[f"{name}/{mode}"] = reason[0].strip()
             return True, "skipped", "", round(time.time() - start, 1), text
@@ -217,6 +222,24 @@ def random_programs(number, first):
         print(result.stdout[-3000:])
         return
     reference = {"DOTNET_TieredCompilation": "0"}
+    global count
+    # Exceptions, filters and finally blocks while the frames of the interpreter grow. Their output is fixed
+    for source in sorted((here / "frames").glob("*.cs")):
+        dll = work / f"{source.stem}.dll"
+        built = compile_cs(source, dll, "exe")
+        if not dll.exists():
+            failures.append(f"{source.stem} was not compiled")
+            print((built.stdout + built.stderr)[-3000:], flush=True)
+            continue
+        found = {m: run(f"random-{source.stem}", dll, m, reference if m == "jit" else {"UNUSED": "1"}, ("24", "80"))[1::3] for m in ("jit", "old", "new", "new-background")}
+        for m, (code, text) in found.items():
+            count += 1
+            right = code == "100" and text.strip() and text == found["jit"][1]
+            lines.append(f"- {source.stem} 24 80, {m}: exit code {code}, {'as compiled' if right else 'DIFFERENT'}")
+            print(lines[-1], flush=True)
+            if not right:
+                failures.append(f"{source.stem}/{m}")
+                print("=== output", text[-6000:], "=== compiled", found["jit"][1][-3000:], sep="\n", flush=True)
 
     def one(i):
         seed, kind = first + i, ("csharp", "il1", "csharp", "il2")[i % 4]
@@ -258,7 +281,6 @@ def random_programs(number, first):
                 failures.append(f"random {kind} {seed} {state}")
             if sum(results.values()) % 100 == 0:
                 print(sum(results.values()), "programs", dict(results), flush=True)
-    global count
     count += number
     lines.extend(f"- random programs, {k}, {s}: {n}" for (k, s), n in sorted(results.items()))
     lines.append(f"- {number} random programs with seeds from {first} on, results of methods: {dict(methods)}")
@@ -287,6 +309,24 @@ if a.abi:
                 (failures if others["old"][0] else excused_abi).append(f"abi {kind}/{mode}")
     if excused_abi:
         lines.append(f"- fail without the optimizer too: {excused_abi}")
+    finish()
+if a.proof:
+    def proof(name):
+        dll = programs[name]
+        return name, {title: [run(name, dll, mode, extra)[1] for _ in range(3)] for title, mode, extra in (
+            ("compiled", "jit", {}), ("optimizer off", "old", {}), ("first call", "new", {}), ("first call, DOTNET_JitNoInline=1", "new", {"DOTNET_JitNoInline": "1"}),
+            ("background, 1 call", "new-background", {}), ("default settings", "default", {}))}
+
+    chosen = {w: [n for n in programs if ("." + n).endswith("." + w)] for w in a.proof.split(",")}
+    failures += [f"{w}: {len(n)} tests with this name" for w, n in chosen.items() if len(n) != 1]
+    with ThreadPoolExecutor(a.jobs) as pool:
+        for name, found in pool.map(proof, sorted({n for names in chosen.values() for n in names})):
+            count += 1
+            lines += [f"- {name}", *(f"    - {title}: {', '.join(codes)}" for title, codes in found.items())]
+            print("PROOF", name, found, flush=True)
+            for title in ("first call, DOTNET_JitNoInline=1", "default settings"):
+                if set(found[title]) != {"100"}:
+                    failures.append(f"{name} {title}")
     finish()
 if a.random[0]:
     random_programs(*a.random)

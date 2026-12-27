@@ -14,3 +14,4 @@
   {"task": "r46-x64-random", "arch": "x64", "os": "windows-2022"},
   {"task": "r46-x64-unload", "arch": "x64", "os": "windows-2022"}
 ]
+
