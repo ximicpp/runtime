@@ -30,6 +30,7 @@ p.add_argument("--ahead-repeat", nargs=2, default=("", 0), metavar=("TEST", "TIM
 p.add_argument("--scripts", action="store_true", help="run each test with the script of the repo, so with its arguments, variables and other programs")
 p.add_argument("--first-call", action="store_true", help="only with the optimizer before the first call, not in the background")
 p.add_argument("--at-least", type=int, default=1, metavar="TESTS", help="fail if fewer tests were built")
+p.add_argument("--random", nargs=2, type=int, default=(0, 0), metavar=("PROGRAMS", "FIRST"), help="compile and run random programs, without --wait-repeat nothing else, half of them C# and half IL, with seeds from this one on")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -163,7 +164,7 @@ def run(name, dll, mode, extra={}, arguments=()):
     state = machine_state() if code != 100 and a.hunt and not WINDOWS else ""
     text = log.read_text(errors="replace") + state
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
-    if code != 100 and mode in (*CHECKED, "project") and not a.hunt and not a.late:
+    if code != 100 and mode in (*CHECKED, "project") and not a.hunt and not a.late and not name.startswith("random-"):
         print(f"--- {name} {mode}, exit code {code}, end of the output:", *(l[:300] for l in text.splitlines()[-20:]), "---", sep="\n", flush=True)
     if code == 100 and not extra:
         log.unlink()
@@ -198,6 +199,74 @@ def name_has_script(dll):
     return dll.with_suffix(".cmd" if WINDOWS else ".sh").exists()
 
 
+def random_programs(number, first):
+    """Every line of a program is the result of one method. With the optimizer it has to be the one of the interpreter without it or the
+    one of compiled code: these two differ in known cases, and a method that the JIT rejects runs without the optimizer"""
+    here, work = pathlib.Path(__file__).resolve().parent / "random", out / "work"
+    work.mkdir()
+    dotnet = pathlib.Path(a.repo) / ".dotnet" / ("dotnet.exe" if WINDOWS else "dotnet")
+    csc = next((pathlib.Path(a.repo) / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
+    ilasm = next(f for f in products.rglob("ilasm.exe" if WINDOWS else "ilasm") if f.is_file())
+    references = work / "references.rsp"
+    references.write_text("\n".join(f'-r:"{f}"' for pattern in ("System.*.dll", "Microsoft.*.dll") for f in core_root.glob(pattern) if ".Native" not in f.name))
+    compile_cs = lambda source, target, kind: subprocess.run([str(dotnet), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-o+", "-unsafe", f"-t:{kind}", f"-out:{target}", f"@{references}", str(source)], capture_output=True, text=True, errors="replace", timeout=300)
+    result = compile_cs(here / "Hlp.cs", work / "Hlp.dll", "library")
+    if not (work / "Hlp.dll").exists():
+        failures.append("the helper of the random programs was not compiled")
+        print(result.stdout[-3000:])
+        return
+    reference = {"DOTNET_TieredCompilation": "0"}
+
+    def one(i):
+        seed, kind = first + i, ("csharp", "il1", "csharp", "il2")[i % 4]
+        source, dll = work / f"{seed}.{'cs' if kind == 'csharp' else 'il'}", work / f"{seed}.dll"
+        made = subprocess.run([sys.executable, str(here / f"{kind}.py"), str(seed), "40"], capture_output=True, text=True, env={**os.environ, "PYTHONIOENCODING": "utf-8", **({"SF": "0"} if seed % 8 < 4 else {})}, encoding="utf-8")
+        source.write_text(made.stdout, encoding="utf-8")
+        built = compile_cs(source, dll, "exe") if kind == "csharp" else subprocess.run([str(ilasm), "-quiet", "-nologo", "-dll", f"-output:{dll}", str(source)], capture_output=True, text=True, errors="replace")
+        if not dll.exists():
+            return kind, seed, "not compiled", (made.stderr + built.stdout + built.stderr)[-1500:], 0
+        arguments, texts = ("11", "6") if kind == "csharp" else ("1",), {}
+        for mode in ("jit", "old", "new", "new-background"):
+            code, text = run(f"random-{seed}", dll, mode, reference if mode == "jit" else {"UNUSED": "1"}, arguments)[1::3]
+            # The output of an unhandled exception or assertion differs from run to run, the exit code does not
+            texts[mode] = [l for l in text.splitlines() if re.match(r"M\d+ ", l)] + [f"exit code {code}"]
+            (out / f"random-{seed}.{mode}.log").unlink(missing_ok=True)
+            if mode.startswith("new"):
+                full = text
+                wrong = [] if len(texts[mode]) in (len(texts["old"]), len(texts["jit"])) else [f"{len(texts[mode])} lines"]
+                for n, line in enumerate(texts[mode]):
+                    if not any(n < len(texts[m]) and texts[m][n] == line for m in ("old", "jit")):
+                        wrong.append(f"{line!r}, without the optimizer {texts['old'][n:n + 1]}, compiled {texts['jit'][n:n + 1]}")
+                if wrong:
+                    return kind, seed, f"{mode} differs", "\n".join(wrong[:8]) + "\n--- output\n" + full[-2500:], len(texts[mode])
+        for f in (source, dll):
+            f.unlink()
+        lines_ = len(texts["new"])
+        if texts["jit"] == texts["old"]:
+            return kind, seed, "same", "", lines_
+        return kind, seed, "same as one of the two", f"{sum(x != y for x, y in zip(texts['jit'], texts['old']))} lines", lines_
+
+    results, methods = Counter(), Counter()
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for future in as_completed([pool.submit(one, i) for i in range(number)]):
+            kind, seed, state, text, n = future.result()
+            results[(kind, state)] += 1
+            methods[kind] += n
+            if state not in ("same", "same as one of the two"):
+                print(f"=== {kind} {seed}: {state}", text, sep="\n", flush=True)
+                failures.append(f"random {kind} {seed} {state}")
+            if sum(results.values()) % 100 == 0:
+                print(sum(results.values()), "programs", dict(results), flush=True)
+    global count
+    count += number
+    lines.extend(f"- random programs, {k}, {s}: {n}" for (k, s), n in sorted(results.items()))
+    lines.append(f"- {number} random programs with seeds from {first} on, results of methods: {dict(methods)}")
+
+
+if a.random[0]:
+    random_programs(*a.random)
+    if not a.wait_repeat:
+        finish()
 if not programs:
     failures.append("no tests")
     finish()
