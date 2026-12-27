@@ -1,1 +1,1 @@
-[{"task": "released-host", "arch": "x64", "os": "ubuntu-24.04"}, {"task": "released-host-daily", "arch": "x64", "os": "ubuntu-24.04"}]
+[{"task":"dev-all-checked","arch":"arm64","os":"macos-15","keep":"dev"}]
