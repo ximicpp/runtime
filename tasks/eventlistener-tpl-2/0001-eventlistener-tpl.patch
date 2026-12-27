@@ -16,10 +16,10 @@ index 97314f3c0bd..24626dafeee 100644
  #endif
 diff --git a/src/tests/tracing/eventlistener/EventListenerFirstTask.cs b/src/tests/tracing/eventlistener/EventListenerFirstTask.cs
 new file mode 100644
-index 00000000000..664ca7b78ec
+index 00000000000..5cd9cc26db0
 --- /dev/null
 +++ b/src/tests/tracing/eventlistener/EventListenerFirstTask.cs
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,67 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -43,8 +43,10 @@ index 00000000000..664ca7b78ec
 +        {
 +            if (source.Name == "Microsoft-Windows-DotNETRuntime")
 +            {
-+                // This method is called while EventListenersLock is held. Let the other thread use its Task now.
++                // This method is called while EventListenersLock is held. Let the other thread use its Task now and give it
++                // time to get to the type initializer first.
 +                s_startTask = true;
++                Thread.Sleep(100);
 +                EnableEvents(source, EventLevel.Verbose, (EventKeywords)0x4 /* AssemblyLoader */);
 +            }
 +        }

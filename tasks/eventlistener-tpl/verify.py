@@ -1,4 +1,4 @@
-"""The new test tracing/eventlistener/EventListenerFirstTask three times before the change (it must find the deadlock) and ten times after it,
+"""The new test tracing/eventlistener/EventListenerFirstTask ten times before the change (it must find the deadlock) and after it,
 and the other tests of that directory. With --start-up only the time of an empty program, both versions of System.Private.CoreLib in turns"""
 import argparse, os, pathlib, platform, random, re, shutil, signal, statistics, subprocess, sys, time
 
@@ -131,7 +131,7 @@ def run(script, number):
 scripts = {s.stem: s for s in tests.rglob("*.cmd" if WINDOWS else "*.sh") if "eventlistener" in s.parts and root not in s.parents and s.with_suffix(".dll").exists()}
 print("tests:", sorted(scripts))
 new = scripts.pop("EventListenerFirstTask", None) or sys.exit("RESULT: the new test was not built")
-states = [run(new, i + 1) for i in range(10 if AFTER else 3)]
+states = [run(new, i + 1) for i in range(10)]
 others = {n: run(s, 1) for n, s in sorted(scripts.items())}
 bad = {n: s for n, s in others.items() if s != "pass"}
 print("other tests:", others)
