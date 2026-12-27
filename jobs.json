@@ -1,7 +1,6 @@
 [
-  {"task": "r47-abi-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-gc-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-loader-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-interop-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f"},
-  {"task": "r47-merged-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f"}
+  {"task": "one-il-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-cs-1-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "one-cs-2-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52095609696", "build": "one4"},
+  {"task": "r47-opt-shared", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f"}
 ]
