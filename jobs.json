@@ -1,1 +1,1 @@
-[{"task":"host-fix-mac","arch":"arm64","os":"macos-26"},{"task":"alloc-unwind","arch":"x64","os":"macos-15-intel"}]
+[{"task":"macos-rwlock-libs","arch":"arm64","os":"macos-26"}]
