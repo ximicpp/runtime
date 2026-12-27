@@ -1,0 +1,302 @@
+diff --git a/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.cs b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.cs
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.cs
+@@ -0,0 +1,273 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using Xunit;
++
++// Interpreted code calls interpreted methods, compiled methods and P/Invokes through function pointers and delegates.
++public static class IndirectCalls
++{
++    // The runtime remembers the method of an entry point at the first call
++    private const int Repeat = 5;
++
++    [Fact]
++    public static void FunctionPointers()
++    {
++        for (int i = 0; i < Repeat; i++)
++        {
++            Interpreted.CallPointers(interpreted: true);
++            Interpreted.CallPointers(interpreted: false);
++        }
++    }
++
++    [Fact]
++    public static void Delegates()
++    {
++        for (int i = 0; i < Repeat; i++)
++        {
++            Interpreted.CallDelegates(interpreted: true);
++            Interpreted.CallDelegates(interpreted: false);
++        }
++    }
++
++    [Fact]
++    public static void OneCallSiteManyTargets() => Interpreted.CallManyTargets();
++
++    [Fact]
++    public static void PInvokes() => Interpreted.CallPInvokes();
++
++    [Fact]
++    public static void Exceptions() => Interpreted.CatchFromPointer();
++
++    [Fact]
++    public static void Recursion() => Interpreted.Recurse();
++}
++
++public struct Mixed
++{
++    public string Text;
++    public long Number;
++    public double Float;
++
++    public Mixed(string text, long number, double value) => (Text, Number, Float) = (text, number, value);
++}
++
++public class Counter
++{
++    public int Count = 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public int Add(int value) => Count += value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public virtual Mixed Describe(string text, double value) => new(text, Count, value);
++}
++
++public class DerivedCounter : Counter
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override Mixed Describe(string text, double value) => new(text + "!", -Count, value);
++}
++
++public static class Native
++{
++    [DllImport("pinvoke")]
++    public static extern int sumTwoInts(int x, int y);
++
++    [DllImport("pinvoke")]
++    public static extern double sumTwoDoubles(double x, double y);
++}
++
++// The class of the methods that the JIT compiles
++public static unsafe class Compiled
++{
++    private static int s_field;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static int Subtract(int x, int y) => x - y;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static Mixed Combine(int number, Mixed mixed, float value, string text) =>
++        new(mixed.Text + text, mixed.Number + number, mixed.Float + value);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static long Sum(int a, long b, short c, byte d, int e, long f, int g, long h, int i, double j, float k, int l) =>
++        a + b + c + d + e + f + g + h + i + (long)j + (long)k + l;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static ref int GetField(int value)
++    {
++        s_field = value;
++        return ref s_field;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static string GetName<T>(T value) => typeof(T).Name + value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static string Prefix(string prefix, int value) => prefix + value;
++}
++
++// DOTNET_Interpreter selects this class and InterpretedCounter
++public static unsafe class Interpreted
++{
++    private static int s_field;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallPointers(bool interpreted)
++    {
++        delegate*<int, int, int> subtract = interpreted ? &Subtract : &Compiled.Subtract;
++        Assert.Equal(5, subtract(7, 2));
++
++        delegate*<int, Mixed, float, string, Mixed> combine = interpreted ? &Combine : &Compiled.Combine;
++        Assert.Equal(new Mixed("ab", 1L << 40 | 3, 2.75), combine(3, new Mixed("a", 1L << 40, 2.5), 0.25f, "b"));
++
++        delegate*<int, long, short, byte, int, long, int, long, int, double, float, int, long> sum = interpreted ? &Sum : &Compiled.Sum;
++        Assert.Equal((1L << 40) + 77, sum(1, 1L << 40, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13));
++
++        delegate*<int, ref int> getField = interpreted ? &GetField : &Compiled.GetField;
++        ref int field = ref getField(4);
++        field++;
++        Assert.Equal(5, interpreted ? s_field : Compiled.GetField(5));
++
++        delegate*<string, string> getStringName = interpreted ? &GetName<string> : &Compiled.GetName<string>;
++        Assert.Equal("String1", getStringName("1"));
++
++        delegate*<int, string> getIntName = interpreted ? &GetName<int> : &Compiled.GetName<int>;
++        Assert.Equal("Int321", getIntName(1));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallDelegates(bool interpreted)
++    {
++        Func<int, int, int> subtract = interpreted ? Subtract : Compiled.Subtract;
++        Assert.Equal(5, subtract(7, 2));
++
++        Func<int, Mixed, float, string, Mixed> combine = interpreted ? Combine : Compiled.Combine;
++        Assert.Equal(new Mixed("ab", 4, 2.75), combine(3, new Mixed("a", 1, 2.5), 0.25f, "b"));
++
++        Func<string, string> getName = interpreted ? GetName : Compiled.GetName;
++        Assert.Equal("String1", getName("1"));
++
++        // A static method with a bound first argument
++        Type type = interpreted ? typeof(Interpreted) : typeof(Compiled);
++        Func<int, string> prefix = type.GetMethod("Prefix").CreateDelegate<Func<int, string>>("p");
++        Assert.Equal("p2", prefix(2));
++
++        Counter counter = interpreted ? new InterpretedCounter() : new DerivedCounter();
++        Func<int, int> add = counter.Add;
++        Assert.Equal(4, add(3));
++
++        Func<string, double, Mixed> describe = counter.Describe;
++        Assert.Equal(new Mixed(interpreted ? "c?" : "c!", -4, 0.5), describe("c", 0.5));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallManyTargets()
++    {
++        delegate*<int, int, int>[] functions = [&Subtract, &Compiled.Subtract, &Native.sumTwoInts, &Second, &Math.Max];
++        Func<int, int, int>[] delegates = [Subtract, Compiled.Subtract, Native.sumTwoInts, Second, Math.Max];
++        int[] results = [6, 6, 12, 3, 9];
++
++        for (int i = 0; i < functions.Length * 20; i++)
++        {
++            int index = i % functions.Length;
++            Assert.Equal(results[index], functions[index](9, 3));
++            Assert.Equal(results[index], delegates[index](9, 3));
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallPInvokes()
++    {
++        delegate*<double, double, double> sum = &Native.sumTwoDoubles;
++
++        for (int i = 0; i < 5; i++)
++        {
++            Assert.Equal(3.5, sum(1, 2.5));
++
++            // A direct call prepares the P/Invoke in its own way. The pointer has to work before and after it.
++            Assert.Equal(4.5, Native.sumTwoDoubles(2, 2.5));
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CatchFromPointer()
++    {
++        delegate*<int, int> throwOdd = &ThrowOdd;
++        int caught = 0;
++
++        for (int i = 0; i < 10; i++)
++        {
++            try
++            {
++                Assert.Equal(i, throwOdd(i));
++            }
++            catch (ArgumentException e)
++            {
++                Assert.Equal(i.ToString(), e.Message);
++                caught++;
++            }
++        }
++
++        Assert.Equal(5, caught);
++    }
++
++    // Interpreted methods that call each other must not need the native stack
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void Recurse()
++    {
++        Assert.Equal(5000, RecurseWithPointer(5000));
++        Assert.Equal(5000, RecurseWithDelegate(5000));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int RecurseWithPointer(int depth)
++    {
++        delegate*<int, int> function = &RecurseWithPointer;
++        return depth == 0 ? 0 : function(depth - 1) + 1;
++    }
++
++    private static readonly Func<int, int> s_recurse = RecurseWithDelegate;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int RecurseWithDelegate(int depth) => depth == 0 ? 0 : s_recurse(depth - 1) + 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int ThrowOdd(int value) => (value & 1) == 0 ? value : throw new ArgumentException(value.ToString());
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Second(int x, int y) => y;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Subtract(int x, int y) => x - y;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Mixed Combine(int number, Mixed mixed, float value, string text) =>
++        new(mixed.Text + text, mixed.Number + number, mixed.Float + value);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long Sum(int a, long b, short c, byte d, int e, long f, int g, long h, int i, double j, float k, int l) =>
++        a + b + c + d + e + f + g + h + i + (long)j + (long)k + l;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static ref int GetField(int value)
++    {
++        s_field = value;
++        return ref s_field;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static string GetName<T>(T value) => typeof(T).Name + value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static string Prefix(string prefix, int value) => prefix + value;
++}
++
++public class InterpretedCounter : Counter
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override Mixed Describe(string text, double value) => new(text + "?", -Count, value);
++}
+diff --git a/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.csproj b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.csproj
+new file mode 100644
+--- /dev/null
++++ b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.csproj
+@@ -0,0 +1,19 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable and NativeProjectReference -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
++    <Optimize>true</Optimize>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="Interpreted*:*" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="IndirectCalls.cs" />
++    <NativeProjectReference Include="../CMakeLists.txt" />
++  </ItemGroup>
++</Project>

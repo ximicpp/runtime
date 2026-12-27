@@ -1,0 +1,167 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b68..052d07fd005f 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -61,7 +61,7 @@ struct InterpDispatchCacheEntry
+ #define DISPATCH_CACHE_MASK (DISPATCH_CACHE_SIZE - 1)
+ 
+ // A simple hash table that caches virtual method dispatch results.
+-// Maps (DispatchToken, MethodTable*) to MethodDesc*.
++// Maps (DispatchToken, MethodTable*) to MethodDesc*. Also maps entry points to MethodDesc*, see EntryPointToMethodDesc.
+ struct InterpDispatchCache
+ {
+     InterpDispatchCacheEntry* m_cache[DISPATCH_CACHE_SIZE];
+@@ -72,13 +72,21 @@ struct InterpDispatchCache
+     {
+         LIMITED_METHOD_CONTRACT;
+ 
++        InterpDispatchCacheEntry* pEntry = Find(dispatchToken, pMT, dispatchTokenHash);
++        return (pEntry != nullptr) ? pEntry->pTargetMD : NULL;
++    }
++
++    InterpDispatchCacheEntry* Find(size_t dispatchToken, void* pMT, uint16_t dispatchTokenHash)
++    {
++        LIMITED_METHOD_CONTRACT;
++
+         size_t idx = Hash(dispatchToken, pMT, dispatchTokenHash);
+ 
+         InterpDispatchCacheEntry* pEntry = VolatileLoadWithoutBarrier(&m_cache[idx]);
+         // Data dependency ensures field reads are ordered after loading of `pEntry`
+         // The entry struct is immutable once created, so these reads are safe
+         if (pEntry != nullptr && pEntry->pMT == pMT && pEntry->dispatchToken == dispatchToken)
+-            return pEntry->pTargetMD;
++            return pEntry;
+ 
+         return NULL;
+     }
+@@ -102,6 +110,21 @@ struct InterpDispatchCache
+             AddToDeadList(pOldEntry);
+     }
+ 
++    // Adds an entry only if its place is free. Two entries that keep replacing each other would allocate memory on every
++    // call, and only a GC frees it.
++    void InsertIfFree(size_t dispatchToken, MethodTable* pMT, MethodDesc* pTargetMD, uint16_t dispatchTokenHash)
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        size_t idx = Hash(dispatchToken, pMT, dispatchTokenHash);
++        if (VolatileLoadWithoutBarrier(&m_cache[idx]) != nullptr)
++            return;
++
++        InterpDispatchCacheEntry* pNewEntry = new (nothrow) InterpDispatchCacheEntry(pMT, dispatchToken, pTargetMD);
++        if (pNewEntry != nullptr && InterlockedCompareExchangeT(&m_cache[idx], pNewEntry, (InterpDispatchCacheEntry*)nullptr) != nullptr)
++            delete pNewEntry;
++    }
++
+     // Called during GC sync point to free dead entries
+     // At this point, no other threads are running, so it is safe to free
+     void ReclaimDeadEntries()
+@@ -158,8 +181,10 @@ struct InterpDispatchCache
+             if (pEntry == nullptr)
+                 continue;
+ 
+-            if (pEntry->pMT->GetLoaderAllocator() == pLoaderAllocator ||
+-                pEntry->pTargetMD->GetLoaderAllocator() == pLoaderAllocator)
++            // An entry without a target doesn't say who owns the entry point
++            if (pEntry->pTargetMD == NULL ||
++                pEntry->pTargetMD->GetLoaderAllocator() == pLoaderAllocator ||
++                (pEntry->pMT != NULL && pEntry->pMT->GetLoaderAllocator() == pLoaderAllocator))
+             {
+                 VolatileStoreWithoutBarrier(&m_cache[i], (InterpDispatchCacheEntry*)nullptr);
+                 // Given the EE is suspended, we can free the entry without worrying about races
+@@ -195,6 +220,54 @@ void InterpDispatchCache_ClearForLoaderAllocator(LoaderAllocator* pLoaderAllocat
+     g_InterpDispatchCache.ClearEntriesForLoaderAllocator(pLoaderAllocator);
+ }
+ 
++#ifndef FEATURE_PORTABLE_ENTRYPOINTS
++static uint16_t GetEntryPointHash(PCODE entryPoint)
++{
++    LIMITED_METHOD_CONTRACT;
++    return (uint16_t)((entryPoint >> 3) ^ (entryPoint >> 15));
++}
++
++// Finds the method of an entry point and remembers the result if there is room for it. Only the methods of precodes are
++// remembered: precodes belong to the loader allocator of their method, so ClearEntriesForLoaderAllocator drops them in
++// time. Jitted code can be freed on its own. For other entry points, the cache remembers that they have to be called as
++// they are. If that is not true any more because the memory has been reused, the call is slower but still correct.
++static NOINLINE MethodDesc* EntryPointToMethodDescSlow(PCODE entryPoint)
++{
++    WRAPPER_NO_CONTRACT;
++
++    MethodDesc* pMD = NULL;
++    RangeSection* pRS = ExecutionManager::FindCodeRange(entryPoint, ExecutionManager::GetScanFlags());
++    if ((pRS != NULL) && ((pRS->_flags & RangeSection::RANGE_SECTION_RANGELIST) != 0))
++        pMD = NonVirtualEntry2MethodDesc(entryPoint);
++
++    g_InterpDispatchCache.InsertIfFree((size_t)entryPoint, NULL, pMD, GetEntryPointHash(entryPoint));
++    return pMD;
++}
++
++// Returns the method that an entry point belongs to if it can be found cheaply, or NULL. Entry points share the table
++// with virtual calls, but have no MethodTable.
++static MethodDesc* EntryPointToMethodDesc(PCODE entryPoint)
++{
++    WRAPPER_NO_CONTRACT;
++
++    InterpDispatchCacheEntry* pEntry = g_InterpDispatchCache.Find((size_t)entryPoint, NULL, GetEntryPointHash(entryPoint));
++    return (pEntry != nullptr) ? pEntry->pTargetMD : EntryPointToMethodDescSlow(entryPoint);
++}
++#endif // !FEATURE_PORTABLE_ENTRYPOINTS
++
++// Same as NonVirtualEntry2MethodDesc, but faster for precodes that were looked up before
++static MethodDesc* FindMethodDesc(PCODE entryPoint)
++{
++    WRAPPER_NO_CONTRACT;
++
++#ifndef FEATURE_PORTABLE_ENTRYPOINTS
++    MethodDesc* pMD = EntryPointToMethodDesc(entryPoint);
++    if (pMD != NULL)
++        return pMD;
++#endif // !FEATURE_PORTABLE_ENTRYPOINTS
++    return NonVirtualEntry2MethodDesc(entryPoint);
++}
++
+ static size_t CreateDispatchTokenForMethod(MethodDesc* pMD)
+ {
+     WRAPPER_NO_CONTRACT;
+@@ -3530,13 +3603,19 @@ SWITCH_OPCODE:
+ #endif // FEATURE_CACHED_INTERFACE_DISPATCH
+ #ifndef FEATURE_PORTABLE_ENTRYPOINTS
+ // If we're not using portable entrypoints, we can use NonVirtualEntry2MethodDesc to figure out where tailcalls go. Since this is
+-// somewhat expensive, we only do it for tailcalls which are relatively rare.
+-// TODO-Interpreter: It is plausible that we might want to do the NonVirtualEntry2MethodDesc check for non-tailcall calli as well
+-//                   or possibly a slight variant where we build a path for NonVitualEntry2MethodDesc which is lock-free but might fail
++// somewhat expensive, we only do it for tailcalls which are relatively rare. Other calls use EntryPointToMethodDesc, which
++// remembers its results, but does not recognize every entry point.
+                     else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL)
+                     {
+                         goto CALL_INTERP_METHOD;
+                     }
++                    // Other targets are called through the cookie of this call. The call stub that CALL_INTERP_METHOD uses for them
++                    // can be wrong here: DynamicMethods are recycled with another signature, and INTOP_CALL_PINVOKE sets the native
++                    // function as the target.
++                    else if (!frameNeedsTailcallUpdate && (targetMethod = EntryPointToMethodDesc(calliFunctionPointer)) != NULL && targetMethod->GetInterpreterCode() != NULL)
++                    {
++                        goto CALL_INTERP_METHOD;
++                    }
+ #endif // !FEATURE_PORTABLE_ENTRYPOINTS
+                     else
+                     {
+@@ -3658,7 +3737,7 @@ SWITCH_OPCODE:
+                         }
+                         else
+                         {
+-                            targetMethod = NonVirtualEntry2MethodDesc(actualTarget);
++                            targetMethod = FindMethodDesc(actualTarget);
+                         }
+ 
+                         PTR_InterpByteCodeStart targetIp;
+@@ -3715,7 +3794,7 @@ SWITCH_OPCODE:
+                     OBJECTREF targetMethodObj = ((DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset))->GetTarget();
+                     SET_LOCAL_VAR_OBJREF(callArgsOffset, targetMethodObj);
+ 
+-                    if ((targetMethod = NonVirtualEntry2MethodDesc(targetAddress)) != NULL)
++                    if ((targetMethod = FindMethodDesc(targetAddress)) != NULL)
+                     {
+                         // In this case targetMethod holds a pointer to the MethodDesc that will be called by using targetMethodObj as
+                         // the this pointer. This may be the final method (in the case of instance method delegates), or it may be a
