@@ -4,6 +4,8 @@ Only the tests that fail with the bytecode of the JIT and not with the other one
 from collections import Counter
 import argparse, os, pathlib, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from evidence import Evidence, without_secrets
 
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
@@ -101,7 +103,8 @@ if a.beside:
     print("the build beside this one:", [(str(f), f.stat().st_size) for f in hosts.values()], flush=True)
 kits = [pathlib.Path(p) / "Windows Kits/10/Debuggers" / products.name.split(".")[1] / "cdb.exe" for p in (os.environ.get("ProgramFiles(x86)", "C:/"), os.environ.get("ProgramFiles", "C:/"))]
 cdb = next((k for k in kits if k.exists()), None) if WINDOWS else None
-base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+base = without_secrets({k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))})
+evidence = Evidence(out, [products, products / "PDB", core_root, core_root / "PDB"])
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 if a.long_gc:
     base["RunningLongGCTests"] = "1"
@@ -223,17 +226,8 @@ def run(name, dll, mode, extra={}, arguments=()):
         try:
             code = process.wait(a.timeout) if not a.memory else watch(process, f"{name} {mode}")
         except subprocess.TimeoutExpired:
-            if cdb and a.settings:
-                # What does it wait for? Without stopping it as a debugger would
-                folder = f"{products};{program.parent};{program.parent / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
-                try:
-                    shown = subprocess.run([str(cdb), "-pv", "-p", str(process.pid), "-y", folder, "-lines", "-c", f"!runaway 7; .time; ~*kn 80; .dump /ma /o {out / 'dumps' / (name[-60:].replace('/', '.') + '.hang.dump')}; q"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600).stdout
-                    time.sleep(30)
-                    again = subprocess.run([str(cdb), "-pv", "-p", str(process.pid), "-y", folder, "-lines", "-c", "!runaway 7; .time; ~*kn 80; q"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600).stdout
-                    shown += "\n=== 30 SECONDS LATER\n" + again
-                    print(f"=== HANG {name}", *(l[:240] for l in shown.splitlines()[:900]), "=== END", sep="\n", flush=True)
-                except subprocess.TimeoutExpired:
-                    print("cdb did not end", flush=True)
+            # What does it wait for? Before anything is ended
+            evidence.hang(process.pid, f"{name} {mode}", log, key=name)
             if WINDOWS:
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
             else:
@@ -258,6 +252,9 @@ def run(name, dll, mode, extra={}, arguments=()):
             code = 100
         else:
             code = int(actual[-1]) if actual and actual[-1] not in ("0", "100") else f"script {code}"
+    if code not in (100, "timeout", "memory") and not (a.crash_dumps or a.hunt or a.late):
+        # On the first failure and on every later one, no output is overwritten
+        evidence.crash(f"{name} {mode}", start, log, wait=15 if MAC and isinstance(code, int) and (code < 0 or code > 128) else 0, key=name)
     state = machine_state() if code != 100 and a.hunt and not WINDOWS else ""
     text = log.read_text(errors="replace") + state
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")

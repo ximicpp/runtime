@@ -15,7 +15,7 @@ work.mkdir()
 CHILD = "import threading,time\nt=[threading.Thread(target=time.sleep,args=(600,)) for _ in range(2)]\n[x.start() for x in t]\nprint('child waits',flush=True)\n[x.join() for x in t]\n"
 (work / "child.py").write_text(CHILD)
 (work / "hang.py").write_text("import subprocess,sys\nprint('parent waits',flush=True)\nsubprocess.run([sys.executable,'child.py'])\n")
-(work / "crash.py").write_text("import ctypes,sys\nprint('before the crash',flush=True)\nctypes.string_at(1)\n")
+(work / "crash.py").write_text("import ctypes,sys\nprint('before the crash',flush=True)\nctypes.windll.kernel32.RaiseFailFastException(None,None,0) if sys.platform=='win32' else ctypes.string_at(1)\n")
 for name in ("hang", "crash"):
     script = work / (f"{name}.cmd" if WINDOWS else f"{name}.sh")
     script.write_text(f'@"{python}" {name}.py\r\n@exit /b %ERRORLEVEL%\r\n' if WINDOWS else f'"{python}" {name}.py\nexit $?\n')
@@ -40,7 +40,7 @@ if stacks["hang"].count("--- look 1, process") < 2 or stacks["hang"].count("--- 
     problems.append("not both processes, twice")
 if not any(w in stacks["hang"] for w in ("sleep", "select", "Sleep", "WaitFor")):
     problems.append("no stack of the waiting threads")
-if "string_at" not in stacks["crash"] and "ffi" not in stacks["crash"] and "strlen" not in stacks["crash"]:
+if "string_at" not in stacks["crash"] and "ffi" not in stacks["crash"] and "strlen" not in stacks["crash"] and "FailFast" not in stacks["crash"]:
     problems.append("no stack of the crash")
 if len(list(evidence.out.glob("*.output.txt"))) != 2:
     problems.append("the outputs are missing")

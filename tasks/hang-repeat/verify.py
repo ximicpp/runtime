@@ -15,46 +15,20 @@ out, script = pathlib.Path(a.out) / a.phase, pathlib.Path(a.tests) / (a.test + "
 if not script.exists():
     print("RESULT: the test is missing", script)
     sys.exit(1)
-clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "CORE_"))}
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from evidence import Evidence, without_secrets
+clean = without_secrets({k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "CORE_"))})
 ON = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
 FIRST = {**ON, "DOTNET_InterpTieringThreshold": "1", "DOTNET_InterpTieringExcludeAssemblies": "InterpreterOptimizerExcludedLib"}
 MODES = {"jit": {}, "old": ON, "new": {**FIRST, "DOTNET_InterpTieredCompilation": "2"}, "background": {**FIRST, "DOTNET_InterpTieredCompilation": "1"}, "lookahead": {**FIRST, "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpLookahead": "2"}}
 builds = {"this": pathlib.Path(a.core_root), **dict([(a.beside.split("=")[0], pathlib.Path(a.beside.split("=")[1]))] if a.beside else [])}
-cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{'arm64' if 'ARM' in os.environ.get('PROCESSOR_ARCHITECTURE', '') else 'x64'}/cdb.exe")), None)
-print("debugger:", cdb)
+evidence = Evidence(out, [p for root in builds.values() for p in (root, root / "PDB")])
 work, results, lock, hangs = queue.Queue(), collections.Counter(), threading.Lock(), []
 plan = [(b, m) for m, n in (x.split("=") for x in a.runs.split(",")) for i in range(int(n)) for b in builds]
 # Mixed, so that every mode and build runs under the same conditions
 order = sorted(range(len(plan)), key=lambda i: (plan[:i].count(plan[i]) + 0.5) / plan.count(plan[i]))
 for number, i in enumerate(order):
     work.put((number, *plan[i]))
-
-
-def children(pid):
-    text = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json"], capture_output=True, text=True).stdout
-    processes, found = json.loads(text), [pid]
-    for x in found:
-        found += [q["ProcessId"] for q in processes if q["ParentProcessId"] == x and q["ProcessId"] not in found]
-    return [(q["ProcessId"], q["Name"]) for q in processes if q["ProcessId"] in found and q["Name"].lower() != "cmd.exe" and q["Name"].lower() != "conhost.exe"]
-
-
-def stacks(number, label, root, pid):
-    lines = [f"=== HANG {number} {label}"]
-    for child, name in children(pid):
-        for turn in range(2):
-            lines.append(f"--- process {child} {name}, look {turn + 1}")
-            dump = f".dump /ma /o {out / 'dumps' / f'{number}-{child}.dmp'}; " if turn == 0 and len(hangs) < 3 else ""
-            command = [str(cdb), "-pv", "-p", str(child), "-y", f"{root};{root / 'PDB'}", "-lines", "-c", f"!runaway 7; ~*kn 60; {dump}q"]
-            try:
-                text = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=300).stdout
-            except subprocess.TimeoutExpired:
-                text = "cdb did not end"
-            lines += [l[:220] for l in text.splitlines() if l.strip() and "ModLoad" not in l and "NatVis" not in l]
-            if turn == 0:
-                time.sleep(10)
-    text = "\n".join(lines) + "\n=== END"
-    (out / f"hang-{number}.txt").write_text(text, encoding="utf-8")
-    return text
 
 
 def worker(index):
@@ -71,10 +45,12 @@ def worker(index):
             try:
                 code, shown = process.wait(a.timeout), ""
             except subprocess.TimeoutExpired:
-                code, shown = "HANG", stacks(number, label, builds[build], process.pid) if cdb else ""
+                code, shown = "HANG", evidence.hang(process.pid, f"{number} {label}", log)
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
                 process.wait()
         text = log.read_text(errors="replace")
+        if code not in (0, "HANG"):
+            shown = evidence.crash(f"{number} {label}", start, log)
         good = code == 0 and "END EXECUTION - PASSED" in text
         with lock:
             state = "SKIPPED" if "SKIPPING EXECUTION" in text else "pass" if good else str(code)

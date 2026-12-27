@@ -11,6 +11,8 @@ The exit code is 1 if a test fails only here and is not in that file.
 A failed test also runs with the native JIT and, if the Core_Root contains it, with the original interpreter compiler."""
 import argparse, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from evidence import MAC, Evidence, without_secrets
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument("out"); p.add_argument("--root", required=True, type=pathlib.Path)
@@ -63,7 +65,9 @@ shard, shards = map(int, a.shard.split("/")); names = names[shard - 1::shards]
 done = {tuple(l.split("\t")[:2]) for l in open(a.out)} if os.path.exists(a.out) else set()
 logs = pathlib.Path(a.out).with_suffix(".logs"); logs.mkdir(exist_ok=True)
 out = open(a.out, "a", encoding="utf-8"); lock = threading.Lock(); stats = {}; begin = time.time()
-clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+clean = without_secrets({k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))})
+products = root.parents[4] / "bin/coreclr" / root.parents[1].name  # the symbols
+evidence = Evidence(pathlib.Path(a.out).resolve().parent, [products, products / "PDB", root, root / "PDB"])
 has_old = next(root.glob("*clrinterpreter*"), None) is not None
 
 def stop(q):
@@ -82,8 +86,10 @@ def run(name, mode):
         q = subprocess.Popen([*a.runner.split(), str(corerun), *args], cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, **({} if WINDOWS else {"start_new_session": True}))
         try: rc = str(q.wait(a.timeout))
         except subprocess.TimeoutExpired: rc = "timeout"
+        if rc == "timeout": evidence.hang(q.pid, f"{name} {mode}", log, key=name)
         if rc == "timeout" or not WINDOWS: stop(q)
         if rc == "timeout": q.wait()
+        elif rc != "100": evidence.crash(f"{name} {mode}", start, log, wait=15 if MAC and int(rc) < 0 else 0, key=name)
     lines = [l.strip()[:200] for l in log.read_text(errors="replace").splitlines()]; shutil.rmtree(work, ignore_errors=True)
     note = [l for l in lines if re.search(r"Assert failure|Assertion failed|^Interpreter (error|fallback)|(?i:skipping execution)", l)][:3]
     if rc != "100" and not note: note = [l for l in lines if re.search(r"Exception|(?i:fail|error)", l)][:2]

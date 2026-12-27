@@ -1,6 +1,12 @@
 [
   {"task": "evidence-check", "arch": "x64", "os": "windows-2022"},
   {"task": "evidence-check", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "evidence-check", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "evidence-check", "arch": "arm64", "os": "macos-15"}
+  {"task": "one-host-both", "arch": "x64", "os": "windows-2022"},
+  {"task": "one-host-both", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "one-host-only", "arch": "x64", "os": "windows-2022"},
+  {"task": "one-host-only", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "one-mac-checked", "arch": "arm64", "os": "macos-15"},
+  {"task": "one-mac-static", "arch": "arm64", "os": "macos-15"},
+  {"task": "one-mac-il", "arch": "arm64", "os": "macos-15"},
+  {"task": "one-mac-static-il", "arch": "arm64", "os": "macos-15"}
 ]

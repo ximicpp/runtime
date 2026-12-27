@@ -20,13 +20,14 @@ def call(*command, limit=300):
 
 
 class Evidence:
-    def __init__(self, out, symbols=(), program="corerun", dumps=4, reports=20, pause=10):
+    def __init__(self, out, symbols=(), program="corerun", dumps=4, reports=60, pause=10):
+        """reports: at most so many stacks. A test that fails in several modes gets the stacks of its first failure, and the output of each"""
         self.out = pathlib.Path(out).resolve() / "evidence"
         self.out.mkdir(parents=True, exist_ok=True)
         self.crashes = pathlib.Path(r"C:\crashes") if WINDOWS else pathlib.Path.home() / "Library/Logs/DiagnosticReports" if MAC else pathlib.Path("/tmp/crashes")
         self.crashes.mkdir(parents=True, exist_ok=True)
         self.symbols, self.program, self.pause = [pathlib.Path(s) for s in symbols], program, pause
-        self.dumps, self.reports, self.number, self.lock, self.claimed, self.ready = dumps, reports, 0, threading.Lock(), set(), False
+        self.dumps, self.reports, self.number, self.lock, self.claimed, self.ready, self.seen, self.shown = dumps, reports, 0, threading.Lock(), set(), False, set(), 0
         machine = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
         self.cdb = next(iter(glob.glob(rf"C:\Program Files*\Windows Kits\10\Debuggers\{machine}\cdb.exe")), None) if WINDOWS else None
         self.path = ";".join([*map(str, self.symbols), r"srv*C:\symbols*https://msdl.microsoft.com/download/symbols"])
@@ -78,7 +79,15 @@ class Evidence:
             self.number += 1
             number = self.number
         self.prepare()
-        return number, f"{number:02}-" + re.sub(r"[^\w.-]+", "-", label)[-90:]
+        return number, f"{number:03}-" + re.sub(r"[^\w.-]+", "-", label)[-90:]
+
+    def enough(self, key):
+        """The first crash of a test is the interesting one"""
+        with self.lock:
+            known = key is not None and key in self.seen
+            self.seen.add(key)
+            self.shown += not known
+            return known or self.shown > self.reports
 
     def may_dump(self):
         with self.lock:
@@ -125,10 +134,10 @@ class Evidence:
     def short(text):
         return [l[:240] for l in text.splitlines() if l.strip() and not re.search(r"ModLoad|NatVis|Extension|Repositor|Deferred|^\[New LWP|warning: ", l)]
 
-    def hang(self, pid, label, log=None):
+    def hang(self, pid, label, log=None, key=None):
         """Before the end of a run that takes too long"""
-        if self.number >= self.reports:
-            return f"no stacks, there are {self.reports} reports already"
+        if self.enough(key and ("hang", key)):
+            return self.write(self.start(label)[1], [], log, quiet=True)
         number, stem = self.start(label)
         processes = self.tree(pid)
         # The shell of a script only waits for the test
@@ -142,7 +151,7 @@ class Evidence:
         self.pack(stem)
         return self.write(stem, lines, log)
 
-    def crash(self, label, started, log=None, wait=0):
+    def crash(self, label, started, log=None, wait=0, key=None):
         """After a failed run. Finds the dumps that were written since it started; other runs can have crashed too, so the command line is shown"""
         pattern = f"{self.program}*.dmp" if WINDOWS else f"{self.program}*.ips" if MAC else "core.*"
         until = time.time() + wait
@@ -155,8 +164,11 @@ class Evidence:
             time.sleep(1)
         if not new:
             return self.write(self.start(label)[1], [f"=== NO CRASH REPORT {label}"], log, quiet=True) if log else ""
-        if self.number >= self.reports:
-            return f"no stacks, there are {self.reports} reports already"
+        if self.enough(key and ("crash", key)):
+            if not MAC:
+                for f in new:
+                    f.unlink() if WINDOWS else call("sudo", "rm", "-f", f)
+            return self.write(self.start(label)[1], [], log, quiet=True)
         number, stem = self.start(label)
         lines = [f"=== CRASH {number} {label}, {len(new)} reports"]
         for i, f in enumerate(new[:3]):
