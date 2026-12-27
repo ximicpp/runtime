@@ -141,6 +141,9 @@ if a.first_call:
 # As a user gets it: in the background, with the normal number of calls before a method is optimized
 MODES["default"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "1"}
 MODES["default-lookahead"] = {**MODES["default"], "DOTNET_InterpLookahead": "2"}
+# Optimized before the second and the third call: one call counts 0x20, and the numbers are hexadecimal
+for limit in ("40", "60"):
+    MODES[f"sync{limit}"] = {**NEW, "DOTNET_InterpTieringThreshold": limit}
 # Every loop switches to optimized bytecode at its 7th iteration
 MODES["osr7"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpOSRStress": "7"}
 if a.checked:

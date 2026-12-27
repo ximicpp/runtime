@@ -1,17 +1,12 @@
 [
  {
-  "task": "loop-branch",
+  "task": "handlers-section-mac",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "xcode-27"
  },
  {
-  "task": "loop-control",
+  "task": "handlers-section-mac",
   "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "loop-control",
-  "arch": "x64",
-  "os": "windows-2022"
+  "os": "macos-26"
  }
 ]
