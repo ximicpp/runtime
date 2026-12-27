@@ -436,9 +436,9 @@ def crash_dumps(test, settings):
     symbols = f"{products};{products / 'PDB'};{core_root};{core_root / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
     name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == test)
     variants = {"background": ("new-background", {}), "background-noinline": ("new-background", {"DOTNET_JitNoInline": "1"}), "background-default-threshold": ("default", {}),
-                "background-idle-at-exit": ("new-background", {"EXIT_WAIT": "5000"}), "background-threshold-1000": ("new-background", {"DOTNET_InterpTieringThreshold": "3E8"}),
+                "background-idle-at-exit": ("new-background", {"EXIT_WAIT": "7000"}), "background-threshold-1000": ("new-background", {"DOTNET_InterpTieringThreshold": "3E8"}),
                 "background-no-unload": ("new-background", {"NO_UNLOAD": "1"}), "background-only-unload": ("new-background", {"ONLY": "unload"}), "background-only-memory": ("new-background", {"ONLY": "memory"}),
-                "background-debugger": ("new-background", {}), "compiled-8": ("jit", {}), "optimizer-off-8": ("old", {}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
+                "background-debugger": ("new-background", {}), "background-stresslog": ("new-background", {}), "compiled-8": ("jit", {}), "compiled-busy": ("jit", {"DOTNET_TC_CallCountThreshold": "1", "DOTNET_TC_CallCountingDelayMs": "0", "DOTNET_TC_BackgroundWorkerTimeoutMs": "0"}), "optimizer-off-8": ("old", {}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
     global count
     for setting in settings:
         title, times = setting.split(":")
@@ -467,6 +467,39 @@ def crash_dumps(test, settings):
                 failures.append(f"{test}/{title}")
             for old in sorted(dumps.glob("debugger-*.dump"))[2:]:
                 old.unlink()
+            continue
+        if title == "background-stresslog":
+            # The runtime's own log in memory: exceptions, the order at the end, and optimizations that ended with an exception
+            reader = pathlib.Path(__file__).resolve().parent / "stresslog.py"
+
+            def logged(i):
+                file = out / f"stress-{i}.log"
+                ok, code, *rest = run(f"{name}.{title}-{i}", dll, mode, {"DOTNET_StressLog": "1", "DOTNET_LogFacility": "1404000", "DOTNET_LogLevel": "4", "DOTNET_StressLogSize": "100000",
+                                      "DOTNET_TotalStressLogSize": "8000000", "DOTNET_StressLogFilename": str(file)})
+                if not file.exists():
+                    return ok, code, [], "no log", rest[-1]
+                shown = subprocess.run([sys.executable, "-I", str(reader), "-a", str(file)], capture_output=True, text=True, errors="replace")
+                file.unlink()
+                text = shown.stdout.splitlines()
+                return ok, code, text, text[-1] if text else shown.stderr[-300:], rest[-1]
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                logs = list(pool.map(logged, range(int(times))))
+            bad = [x for x in logs if not x[0]]
+            count += 1
+            lines.append(f"- {test} {title}: {len(bad)} of {times} runs fail {dict(Counter(x[1] for x in bad))}")
+            lines.append(f"    - all runs: {dict(Counter(x[3] for x in logs))}")
+            lines.append(f"    - access violations seen by the runtime in runs that pass: {sum(any('c0000005' in l.lower() for l in x[2]) for x in logs if x[0])}")
+            print(*lines[-3:], sep="\n", flush=True)
+            for x in bad[:12]:
+                words = ("xception", "EEShutDown", "DETACH", "optimizing")
+                print(f"=== STRESS LOG {x[1]}, {len(x[2])} messages. Its output: {x[4][-300:]!r}", *[l for l in x[2] if any(w in l for w in words)][-60:], "--- last messages", *x[2][-40:], "=== END", sep="\n", flush=True)
+            good = next((x for x in logs if x[0]), None)
+            if good:
+                print("=== STRESS LOG OF A RUN THAT PASSES", *good[2][-60:], "=== END", sep="\n", flush=True)
+            if bad:
+                failures.append(f"{test}/{title}")
+            for log in out.glob(f"{name}.{title}-*.log"):
+                log.unlink()
             continue
         # Programs that only wait need no processor
         with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 2 if title.endswith("-8") else 1)) as pool:

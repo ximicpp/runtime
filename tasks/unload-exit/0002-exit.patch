@@ -1,5 +1,5 @@
 diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
-index 647c99b..e2ee1a3 100644
+index 647c99b..7f36b9a 100644
 --- a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
 +++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
 @@ -24,6 +24,10 @@ public class Program
@@ -35,7 +35,7 @@ index 647c99b..e2ee1a3 100644
              UnloadableAssemblyContext assemblyContext = UnloadableAssemblyContext.Create();
              assemblyContext.RunWithAssemblyLoadContext(
                  context =>
-@@ -68,12 +87,17 @@ public class Program
+@@ -68,10 +87,24 @@ public class Program
          }
          finally
          {
@@ -46,15 +46,22 @@ index 647c99b..e2ee1a3 100644
  
          Assert.False(Directory.Exists(directoryPath));
 +        WaitBeforeEnd();
++    }
++
++    private static bool s_waits;
++
++    // With this variable the process waits after Main, so the threads in the background have nothing left to do when it ends
++    private static void WaitBeforeEnd()
++    {
++        if (!s_waits && int.TryParse(Environment.GetEnvironmentVariable("EXIT_WAIT"), out int time))
++        {
++            s_waits = true;
++            AppDomain.CurrentDomain.ProcessExit += (_, _) => Thread.Sleep(time);
++        }
      }
  
-+    // With this variable the threads in the background have nothing left to do when the process ends
-+    private static void WaitBeforeEnd() => Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("EXIT_WAIT") ?? "0"));
-+
      private static int UnloadWait => int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0");
- 
-     private static bool TryDelete(string directoryPath)
-@@ -179,6 +203,10 @@ public class Program
+@@ -179,6 +212,10 @@ public class Program
      [MethodImpl(MethodImplOptions.NoInlining)]
      public static void InMemoryAssemblyOwnsItsBytes(bool useStream)
      {
@@ -65,7 +72,7 @@ index 647c99b..e2ee1a3 100644
          byte[] bytes = File.ReadAllBytes(typeof(Program).Assembly.Location);
          System.Reflection.Assembly assembly;
          if (useStream)
-@@ -195,6 +223,7 @@ public class Program
+@@ -195,6 +232,7 @@ public class Program
          Type type = assembly.GetType(nameof(Program), throwOnError: true)!;
          System.Reflection.MethodInfo method = type.GetMethod(nameof(GetMarker))!;
          Assert.Equal(nameof(Program), method.Invoke(null, null));
