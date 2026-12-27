@@ -41,6 +41,7 @@ p.add_argument("--settings", default="background:1000", metavar="LIST", help="th
 p.add_argument("--second", default="", metavar="CORE_ROOT", help="another build, for the settings that start with release/")
 p.add_argument("--second-host", default="", metavar="DIR", help="use the corerun of this other build for the settings that start with release/, with the same runtime")
 p.add_argument("--beside", default="", metavar="CORE_ROOT", help="another build for the settings that start with main/, and with the corerun of --second-host for main-release/")
+p.add_argument("--compare", default="", metavar="TEST ARGUMENTS", help="only run this test with these arguments, at the same time with this build and the one of --beside, interpreted without the optimizer and compiled")
 p.add_argument("--second-name", default="Release")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
@@ -90,7 +91,10 @@ if a.second_host:
 hosts = {"release/": second}
 if a.beside:
     hosts["main/"], hosts["main-release/"] = (pathlib.Path(a.beside) / n for n in ("corerun.exe", "corerun-release.exe"))
-    shutil.copy2(second, hosts["main-release/"])
+    if a.second_host:
+        shutil.copy2(second, hosts["main-release/"])
+    else:
+        del hosts["main-release/"], hosts["release/"]
     print("the build beside this one:", [(str(f), f.stat().st_size) for f in hosts.values()], flush=True)
 kits = [pathlib.Path(p) / "Windows Kits/10/Debuggers" / products.name.split(".")[1] / "cdb.exe" for p in (os.environ.get("ProgramFiles(x86)", "C:/"), os.environ.get("ProgramFiles", "C:/"))]
 cdb = next((k for k in kits if k.exists()), None) if WINDOWS else None
@@ -719,6 +723,22 @@ if a.proof:
             for title in ("first call, DOTNET_JitNoInline=1", "default settings"):
                 if set(found[title]) != {"100"}:
                     failures.append(f"{name} {title}")
+    finish()
+if a.compare:
+    test, *arguments = a.compare.split()
+    name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == test)
+    (out / "dumps").mkdir(exist_ok=True)
+
+    def compared(item):
+        build, mode = item
+        ok, code, _, seconds, text = run(f"{build}{name}.{mode}", dll, mode, {}, arguments)
+        lines.append(f"- {'the build beside' if build else 'this build'}, {'optimizer off' if mode == 'old' else 'compiled'}: {code}, {seconds} s")
+        print(lines[-1], "=== OUTPUT", text[-3000:], "=== END", sep="\n", flush=True)
+        return ok or f"{build}{mode}"
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(compared, [(b, m) for b in ("", "main.") for m in ("old", "jit")]))
+    count = len(results)
+    failures += [x for x in results if x is not True]
     finish()
 if a.crash_dumps:
     crash_dumps(a.crash_dumps, a.settings.split(","))
