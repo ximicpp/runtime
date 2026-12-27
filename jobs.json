@@ -1,57 +1,22 @@
 [
  {
-  "task": "one2-only",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "one2-only",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "one2-only-clang20",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "one2-mac",
+  "task": "rwlock-issue",
   "arch": "arm64",
   "os": "macos-15"
  },
  {
-  "task": "dev-methodical-1",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
+  "task": "rwlock-issue",
+  "arch": "arm64",
+  "os": "macos-26"
  },
  {
-  "task": "dev-regression",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
+  "task": "rwlock-issue",
+  "arch": "arm64",
+  "os": "xcode-27"
  },
  {
-  "task": "dev-directed",
+  "task": "rwlock-issue",
   "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-abi",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-gc",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
+  "os": "macos-26-intel"
  }
 ]
