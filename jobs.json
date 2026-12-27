@@ -1,4 +1,5 @@
 [
-  {"task": "async-catch-stress-s1", "arch": "x64", "os": "ubuntu-24.04"},
-  {"task": "async-catch-stress-s2", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-15", "n": 5},
+  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-14", "n": 6},
+  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-26", "n": 7}
 ]
