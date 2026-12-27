@@ -42,6 +42,7 @@ p.add_argument("--second", default="", metavar="CORE_ROOT", help="another build,
 p.add_argument("--second-host", default="", metavar="DIR", help="use the corerun of this other build for the settings that start with release/, with the same runtime")
 p.add_argument("--beside", default="", metavar="CORE_ROOT", help="another build for the settings that start with main/, and with the corerun of --second-host for main-release/")
 p.add_argument("--compare", default="", metavar="TEST ARGUMENTS", help="only run this test with these arguments, at the same time with this build and the one of --beside, interpreted without the optimizer and compiled")
+p.add_argument("--rounds", type=int, default=0, help="for --compare: this many rounds of four interpreted runs, two with each build")
 p.add_argument("--second-name", default="Release")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
@@ -734,13 +735,13 @@ if a.compare:
     (out / "dumps").mkdir(exist_ok=True)
 
     def compared(item):
-        build, mode = item
-        ok, code, _, seconds, text = run(f"{build}{name}.{mode}", dll, mode, {}, arguments)
+        build, mode, *number = item
+        ok, code, _, seconds, text = run(f"{build}{name}.{mode}{''.join(map(str, number))}", dll, mode, {}, arguments)
         lines.append(f"- {'the build beside' if build else 'this build'}, {'optimizer off' if mode == 'old' else 'compiled'}: {code}, {seconds} s")
         print(lines[-1], "=== OUTPUT", text[-3000:], "=== END", sep="\n", flush=True)
         return ok or f"{build}{mode}"
     with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(compared, [(b, m) for b in ("", "main.") for m in ("old", "jit")]))
+        results = list(pool.map(compared, [(b, "old", i, k) for i in range(a.rounds) for k in (0, 1) for b in ("", "main.")] if a.rounds else [(b, m) for b in ("", "main.") for m in ("old", "jit")]))
     count = len(results)
     failures += [x for x in results if x is not True]
     finish()
