@@ -114,6 +114,7 @@ KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a meth
          ("lifetime1", "new"): "Expects that an object can be collected right after its last use, that is not guaranteed"}
 # These collect ten times without waiting and then expect that an assembly was unloaded
 UNLOAD = ("GenericVirtualMethod", "ResolvedFromDifferentContext", "CollectibleStatics", "Delegates", "ByRefLocals", "CollectibleTLSStaticCollection", "collectible-alc")
+KNOWN.update({("rejit", mode): "The test expects that nothing is compiled twice. It passes with the default threshold" for mode in ("new-background", "new-lookahead")})
 KNOWN.update({(name, "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment" for name in UNLOAD})
 # The optimizer compiles every method, before its first call or in the background after it
 # A test of the optimizer expects that this assembly is excluded
@@ -134,6 +135,7 @@ if a.first_call:
     CHECKED = ["new"]
 # As a user gets it: in the background, with the normal number of calls before a method is optimized
 MODES["default"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "1"}
+MODES["default-lookahead"] = {**MODES["default"], "DOTNET_InterpLookahead": "2"}
 for mode in ("old", "new", "new-background"):
     MODES[f"{mode}-gcstress"] = {**MODES[mode], "DOTNET_GCStress": "3"}
 REFERENCE = "jit" if a.without_optimizer else "old"
