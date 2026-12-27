@@ -1,38 +1,87 @@
-"""Runs check.py on each build, then the random programs in random/ on both builds together. For that, the first phase keeps a copy of its Core_Root."""
-import os, pathlib, shutil, subprocess, sys
+"""The new test async/gc-after-catch and the check program AsyncResult.dll in interpreter modes 0, 1 and 3.
+Without the fix they should fail in mode 1 (it depends on where the compiler puts the GC frame, so on some platform
+main may pass), with the fix everything must pass, also with heap verification and GC stress."""
+import argparse, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
 
-arguments = sys.argv[1:]
-value = lambda name: pathlib.Path(arguments[arguments.index(name) + 1]).resolve()
-here, core_root, out = pathlib.Path(__file__).resolve().parent, value("--core-root"), value("--out")
-phase = arguments[arguments.index("--phase") + 1]
-kept = value("--repo").parent / "Core_Root_main"
-check = subprocess.run([sys.executable, "-u", str(here / "check.py"), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-print(check.stdout, flush=True)
-lines = [l for l in check.stdout.splitlines() if l.startswith("RESULT")]
-result = lines[-1] if lines else "RESULT: check.py ended without a result"
-if phase == "before":
-    if kept.exists():
-        shutil.rmtree(kept)
-    shutil.copytree(core_root, kept, ignore=shutil.ignore_patterns("*.pdb", "*.dbg", "PDB"))
-    # Only recorded, not part of the check: on Windows Arm64 this program ends with an assert in InterpMode=3, also on main
-    program = next((here.parent / "pr-gate" / "crashset").rglob("fz45/9.dll"), None)
-    if program:
-        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
-        env.update(CORE_ROOT=str(core_root), DOTNET_InterpMode="3", DOTNET_DbgEnableMiniDump="0")
-        with open(out / phase / "fz45-9-main.txt", "wb") as f:
-            try:
-                code = subprocess.run([str(core_root / ("corerun.exe" if os.name == "nt" else "corerun")), str(program), "11", "3"], cwd=program.parent, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=600).returncode
-            except subprocess.TimeoutExpired:
-                code = "timeout"
-            f.write(f"\nexit {code}\n".encode())
-else:
-    folder = out / phase / "random"
-    folder.mkdir(parents=True, exist_ok=True)
-    random = subprocess.run([sys.executable, "-u", str(here / "random" / "run.py"), "-j", "2", f"main={kept}", f"new={core_root}"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    print(random.stdout, flush=True)
-    (folder / "output.txt").write_text(random.stdout, encoding="utf-8")
-    with open(out / phase / "summary.md", "a", encoding="utf-8") as f:
-        f.write("\n## Random programs, exit code " + str(random.returncode) + "\n\n```\n" + random.stdout + "\n```\n")
-    if random.returncode:
-        result = "RESULT: NOT as expected, the random programs fail; " + result.removeprefix("RESULT: ")
+p = argparse.ArgumentParser()
+for name in ("repo", "phase", "out", "core-root", "tests"):
+    p.add_argument(f"--{name}")
+a = p.parse_args()
+WINDOWS, AFTER = os.name == "nt", a.phase == "after"
+core_root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
+here = pathlib.Path(__file__).resolve().parent
+out = pathlib.Path(a.out).resolve() / a.phase
+out.mkdir(parents=True, exist_ok=True)
+script = next(f for f in tests.rglob("gc-after-catch" + (".cmd" if WINDOWS else ".sh")) if "Core_Root" not in f.parts)
+corerun = str(core_root / ("corerun.exe" if WINDOWS else "corerun"))
+base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+base.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0", DOTNET_GCHeapHardLimit="0x80000000")
+rows, failures, timeouts = [], [], []
+sys.path.insert(0, str(here))
+from programs import build
+names = sorted(d.name for d in (here / "random/src").iterdir() if d.is_dir())
+build(here, a.repo, core_root, [(f"{n}.dll", [f"{n}.cs"], ()) for n in ("AsyncResult", "ResumeCatchAlloc", "ResumeCatchGC")])
+build(here / "random", a.repo, core_root, [x for n in names for x in ((f"programs/{n}/Q.dll", ["src/H.cs", f"src/{n}/Q.cs"], None), (f"programs/{n}/P.dll", [f"src/{n}/P.cs"], (f"programs/{n}/Q.dll",)))])
+
+def run(what, settings, must_pass, limit=600):
+    """must_pass: True or None (only shown)"""
+    if what == "gc-after-catch":
+        folder = pathlib.Path(tempfile.mkdtemp()) / what
+        shutil.copytree(script.parent, folder)
+        command, good = (["cmd", "/c"] if WINDOWS else ["bash"]) + [str(folder / script.name)], 0
+    else:
+        command, folder, good = [corerun, str(here / (what.split()[0] + ".dll")), what.split()[1]], here, 100
+    title = " ".join([what] + [f"{k}={v}" for k, v in settings.items()])
+    log = out / (f"{len(rows) + 1:02}-" + re.sub(r"[^\w]+", "-", title) + ".log")
+    # Output goes to a file: a program that is left over would keep a pipe open and this script would wait forever
+    with open(log, "wb") as f:
+        process = subprocess.Popen(command, cwd=folder, env={**base, **{"DOTNET_" + k: v for k, v in settings.items()}}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
+        try:
+            code = process.wait(limit)
+        except subprocess.TimeoutExpired:
+            code = "timeout"
+            if WINDOWS:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(60)
+    text = log.read_text(errors="replace")
+    # Before the fix, a failure is the bug, a hang is not
+    ok = must_pass is None or code == good
+    if must_pass is None and code not in (good, "timeout"):
+        failures.append(title)
+    if code == "timeout":
+        timeouts.append(title)
+    detail = " ".join([x.strip() for x in text.splitlines() if re.search(r"WRONG|Assert|Fatal|FAIL|checks,|calls |wrong of", x)][:4])[:300].replace("|", "/")
+    rows.append((title, must_pass, code, ok, detail))
+    print("OK " if ok else "BAD", title, "exit", code, detail, flush=True)
+
+for program in ("gc-after-catch", "AsyncResult 5", "ResumeCatchGC 100", "ResumeCatchAlloc 600"):
+    run(program, {"InterpMode": "0"}, True)
+    run(program, {"InterpMode": "1"}, True if AFTER else None)
+    run(program, {"InterpMode": "3"}, True if AFTER else None)
+if AFTER:
+    for mode in ("1", "3"):
+        for i in range(3):
+            run("gc-after-catch", {"InterpMode": mode, "GCgen0size": "40000"} if i else {"InterpMode": mode}, True)
+        run("AsyncResult 20", {"InterpMode": mode}, True)
+        run("AsyncResult 3", {"InterpMode": mode, "HeapVerify": "1"}, True)
+        run("AsyncResult 20", {"InterpMode": mode, "GCgen0size": "40000"}, True)
+        run("AsyncResult 1", {"InterpMode": mode, "GCStress": "0x3"}, True, 1500)
+# Random async programs, compared with twins that are not async. Before the fix the failures are only shown.
+name, log = "new" if AFTER else "main", out / "random.log"
+work = out / "random"
+shutil.copytree(here / "random", work)
+with open(log, "wb") as f:
+    code = subprocess.run([sys.executable, str(work / "run.py"), "-j", "3", f"{name}={core_root}"], cwd=work, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT).returncode
+text = log.read_text(errors="replace")
+shown = [x.strip() for x in text.splitlines() if x.startswith(name + ":")] or [f"no summary, exit {code}"]
+rows.append(("random programs", True if AFTER else None, code, code == 0 and not shown[0].startswith("no summary"), " ".join(shown)[:300].replace("|", "/")))
+print(text[-3000:])
+if not AFTER and not re.search(r": 0 of", shown[0]):
+    failures.append("random programs")
+good = all(r[3] for r in rows)
+result = "RESULT: NOT as expected" if not good else "RESULT: all checks pass" if AFTER else "RESULT: the bug is reproduced" if failures else "RESULT: NOT as expected, timeout before the fix: " + "; ".join(timeouts) if timeouts else "RESULT: main passes here, the bug is not visible on this platform"
+(out / "summary.md").write_text("| check | must pass | exit | as expected | detail |\n|---|---|---|---|---|\n" + "".join("| " + " | ".join(str(x) for x in r) + " |\n" for r in rows) + "\n" + result + "\n", encoding="utf-8")
 print(result)
+sys.exit(not good)

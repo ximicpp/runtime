@@ -7,6 +7,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--minutes", type=int, default=105, help="starts nothing new after this time")
+p.add_argument("--long", action="store_true", help="only the largest stack in InterpMode=3, with more time")
 a = p.parse_args()
 AFTER = a.phase == "after"
 core_root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -20,6 +21,8 @@ if not shutil.which("gdb"):
 shown, begin = collections.Counter(), time.time()
 # stack in KB, runs of each mode, seconds, modes
 PLAN = [(1536, 12, 300, "013"), (3072, 2, 900, "013"), (6144, 2, 1500, "013"), (8192, 1, 3600, "013" if AFTER else "0")]
+if a.long:
+    PLAN = [(8192, 2, 7200, "3")]
 
 
 def stacks(process):

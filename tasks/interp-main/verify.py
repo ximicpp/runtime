@@ -726,7 +726,11 @@ if a.proof:
     finish()
 if a.compare:
     test, *arguments = a.compare.split()
-    name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == test)
+    # From its source, a finished build does not have all tests
+    name, dll = test, out / "work" / f"{test}.dll"
+    dll.parent.mkdir(exist_ok=True)
+    made = compiler(dll.parent)(pathlib.Path(__file__).resolve().parent / f"{test}.cs", dll, "exe")
+    print(test, "compiled:", made.returncode, made.stdout, flush=True)
     (out / "dumps").mkdir(exist_ok=True)
 
     def compared(item):

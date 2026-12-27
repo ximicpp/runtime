@@ -1,4 +1,12 @@
 [
-  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-15", "n": 2},
-  {"task": "delegate-arguments-unix-x64-release", "arch": "x64", "os": "macos-15-intel", "n": 2}
+  {"task": "r46-partial-compaction", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 1},
+  {"task": "r46-partial-compaction", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "n": 2},
+  {"task": "async-catch-result", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "async-catch-result", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "async-catch-result", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "async-catch-result", "arch": "x64", "os": "windows-2022"},
+  {"task": "async-catch-result-release", "arch": "x64", "os": "ubuntu-24.04"},
+  {"task": "async-catch-result-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "filter-overflow-long", "arch": "arm64", "os": "ubuntu-24.04-arm", "n": 1},
+  {"task": "filter-overflow-long", "arch": "arm64", "os": "ubuntu-24.04-arm", "n": 2}
 ]

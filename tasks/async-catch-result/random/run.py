@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""run.py [-j jobs] name=core_root ...   Random runtime async programs for number 44, on each build. Outputs are in out/.
+"""run.py [-j jobs] name=core_root ...   Random runtime async programs, on each build. Outputs are in out/.
 Every program compares its results with twins that are not async; 100 = right. Exit code 0: the builds named new* and all* have no failure.
-Programs w* have shapes that need other fixes too (137662, 139854, 139877). They run only on builds named all*, which must have those fixes.
+Programs w* have shapes that need other fixes too. They run only on builds named all*, which must have those fixes.
 "main" should fail in mode1, mode3 and verify; if it never fails there, the programs prove nothing."""
 import sys,os,re,subprocess,collections
 from concurrent.futures import ThreadPoolExecutor
@@ -32,5 +32,5 @@ for b,j in L:
     if c!=100:
         bad[b]+=1; which[b][j[1]]+=1; w=[x.strip() for x in o.splitlines() if re.search(r'WRONG|Assert|Expression|Fatal|Unhandled|checks,',x)]; print(f"FAIL {b} | {j[0]} | {j[1]} | exit {c} | {len([x for x in w if x.startswith('WRONG')])} wrong | {' / '.join(w[:2])[:260]}")
 for b in B: print(f"{b}: {bad[b]} of {n[b]} fail, by mode {dict(which[b])}; {hits[b]} results after resume, own catch and GC")
-if any(which[b]['default'] for b in B): print('A failure in "default" (compiled code) is an error of the program or of the JIT, not of number 44.')
+if any(which[b]['default'] for b in B): print('A failure in "default" (compiled code) is an error of the program or of the JIT.')
 sys.exit(any(bad[b] for b in B if b.startswith(('new','all'))))
