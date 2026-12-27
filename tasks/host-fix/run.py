@@ -151,7 +151,7 @@ if a.cexit:
         text = file.read_text(encoding="utf-8")
         if text.count(old) != 1:
             finish(f"RESULT: {old} is {text.count(old)} times in {file.name}", 1)
-        file.write_text(text.replace(old, new), encoding="utf-8")
+        file.write_text(("#include <process.h>\n" if WINDOWS else "") + text.replace(old, new), encoding="utf-8")
     print(subprocess.run(["git", "diff"], cwd=repo, capture_output=True, text=True).stdout, flush=True)
     make("clr.native+host.native")
     bundles("cexit")
@@ -226,7 +226,7 @@ def start(key, app, arguments, env, sink="file", group=None):
     return code, text, time.time() - began
 
 
-name_of = lambda code: code if isinstance(code, str) else str(code) if -256 <= code <= 256 or not WINDOWS else hex(code & 0xFFFFFFFF)
+name_of = lambda code: code if isinstance(code, str) else "0xffffffff" if WINDOWS and code & 0xFFFFFFFF == 0xFFFFFFFF else str(code) if -256 <= code <= 256 or not WINDOWS else hex(code & 0xFFFFFFFF)
 # 1. Threads look up assemblies when Main has returned
 for plan in a.ask:
     variant, runs, memory = plan.split(":")
@@ -295,7 +295,7 @@ if a.codes:
     for code in (0, 1, 255, -1, 259, -2147483648):
         got = {v: collections.Counter(name_of(start(f"code {v}", apps[v, "ExitCases"], ["return", code], {})[0]) for _ in range(10)) for v in variants}
         say(f"- return {code}: " + "; ".join(f"{v} {dict(c)}" for v, c in got.items()))
-        if set(got["after"]) != {name_of(code)}:
+        if set(got["after"]) != {name_of(code & 0xFFFFFFFF if WINDOWS and code < 0 else code)}:
             wrong.append(f"return {code}: {dict(got['after'])}")
 # 3. Windows: the trace, errors at the start, a GUI app
 if a.start:
