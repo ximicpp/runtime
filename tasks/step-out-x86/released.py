@@ -12,7 +12,7 @@ script = work / "dotnet-install.ps1"
 script.write_bytes(urllib.request.urlopen("https://dot.net/v1/dotnet-install.ps1", timeout=120).read())
 install = ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", str(script)]
 subprocess.run([*install, "-Channel", "10.0", "-InstallDir", str(work / "sdk")], check=True)
-VERSIONS = {"11.0.1": work / "x86-11", "8.0.34": work / "x86-8"}
+VERSIONS = {"11.0.1": work / "x86-11", "10.0.16": work / "x86-10", "9.0.23": work / "x86-9"}
 for version, folder in VERSIONS.items():
     subprocess.run([*install, "-Architecture", "x86", "-Runtime", "dotnet", "-Version", version, "-InstallDir", str(folder)], check=True)
 lines, found, tested = [], [], 0
