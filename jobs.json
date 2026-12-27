@@ -1,1 +1,1 @@
-[{"task": "rwlock", "arch": "arm64", "os": "macos-26"},{"task": "rwlock", "arch": "x64", "os": "macos-15-intel"},{"task": "delegate-arguments-crash", "arch": "x64", "os": "macos-15-intel"}]
+[{"task":"macos-rwlock","arch":"arm64","os":"macos-15"},{"task":"macos-rwlock","arch":"x64","os":"macos-15-intel"},{"task":"macos-rwlock-libs","arch":"arm64","os":"macos-15"}]

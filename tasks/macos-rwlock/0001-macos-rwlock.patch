@@ -1,0 +1,145 @@
+diff --git a/src/native/minipal/rwlock.c b/src/native/minipal/rwlock.c
+index 35f2156eda4..09f812e1b53 100644
+--- a/src/native/minipal/rwlock.c
++++ b/src/native/minipal/rwlock.c
+@@ -16,6 +16,25 @@ bool minipal_rwlock_init(minipal_rwlock* rwlock)
+ #ifdef HOST_WINDOWS
+     InitializeSRWLock(&rwlock->_impl);
+     return true;
++#elif defined(__APPLE__)
++    MINIPAL_RWLOCK_IMPL* impl = &rwlock->_impl;
++    impl->readers = 0;
++    impl->waitingWriters = 0;
++    impl->hasWriter = false;
++
++    if (!minipal_nonrecursive_mutex_init(&impl->mutex))
++        return false;
++
++    if (minipal_condition_variable_init(&impl->readersCanEnter))
++    {
++        if (minipal_condition_variable_init(&impl->writerCanEnter))
++            return true;
++
++        minipal_condition_variable_destroy(&impl->readersCanEnter);
++    }
++
++    minipal_nonrecursive_mutex_destroy(&impl->mutex);
++    return false;
+ #elif HAVE_PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP
+     pthread_rwlockattr_t attributes;
+     int st = pthread_rwlockattr_init(&attributes);
+@@ -39,11 +58,15 @@ bool minipal_rwlock_init(minipal_rwlock* rwlock)
+ void minipal_rwlock_destroy(minipal_rwlock* rwlock)
+ {
+     assert(rwlock != NULL);
+-#ifndef HOST_WINDOWS
++#if defined(__APPLE__)
++    minipal_condition_variable_destroy(&rwlock->_impl.writerCanEnter);
++    minipal_condition_variable_destroy(&rwlock->_impl.readersCanEnter);
++    minipal_nonrecursive_mutex_destroy(&rwlock->_impl.mutex);
++#elif !defined(HOST_WINDOWS)
+     int st = pthread_rwlock_destroy(&rwlock->_impl);
+     assert(st == 0);
+     (void)st;
+-#endif // !HOST_WINDOWS
++#endif
+ }
+ 
+ bool minipal_rwlock_enter_read(minipal_rwlock* rwlock)
+@@ -51,6 +74,16 @@ bool minipal_rwlock_enter_read(minipal_rwlock* rwlock)
+     assert(rwlock != NULL);
+ #ifdef HOST_WINDOWS
+     AcquireSRWLockShared(&rwlock->_impl);
++#elif defined(__APPLE__)
++    MINIPAL_RWLOCK_IMPL* impl = &rwlock->_impl;
++    minipal_nonrecursive_mutex_enter(&impl->mutex);
++
++    // Waiting writers go first
++    while (impl->hasWriter || impl->waitingWriters != 0)
++        minipal_condition_variable_wait_nonrecursive(&impl->readersCanEnter, &impl->mutex, MINIPAL_CONDITION_VARIABLE_INFINITE);
++
++    impl->readers++;
++    minipal_nonrecursive_mutex_leave(&impl->mutex);
+ #else
+     int st = pthread_rwlock_rdlock(&rwlock->_impl);
+     if (st != 0)
+@@ -64,6 +97,15 @@ void minipal_rwlock_leave_read(minipal_rwlock* rwlock)
+     assert(rwlock != NULL);
+ #ifdef HOST_WINDOWS
+     ReleaseSRWLockShared(&rwlock->_impl);
++#elif defined(__APPLE__)
++    MINIPAL_RWLOCK_IMPL* impl = &rwlock->_impl;
++    minipal_nonrecursive_mutex_enter(&impl->mutex);
++    assert(impl->readers > 0);
++    impl->readers--;
++    if (impl->readers == 0 && impl->waitingWriters != 0)
++        minipal_condition_variable_signal(&impl->writerCanEnter);
++
++    minipal_nonrecursive_mutex_leave(&impl->mutex);
+ #else
+     int st = pthread_rwlock_unlock(&rwlock->_impl);
+     assert(st == 0);
+@@ -76,6 +118,17 @@ bool minipal_rwlock_enter_write(minipal_rwlock* rwlock)
+     assert(rwlock != NULL);
+ #ifdef HOST_WINDOWS
+     AcquireSRWLockExclusive(&rwlock->_impl);
++#elif defined(__APPLE__)
++    MINIPAL_RWLOCK_IMPL* impl = &rwlock->_impl;
++    minipal_nonrecursive_mutex_enter(&impl->mutex);
++
++    impl->waitingWriters++;
++    while (impl->hasWriter || impl->readers != 0)
++        minipal_condition_variable_wait_nonrecursive(&impl->writerCanEnter, &impl->mutex, MINIPAL_CONDITION_VARIABLE_INFINITE);
++
++    impl->waitingWriters--;
++    impl->hasWriter = true;
++    minipal_nonrecursive_mutex_leave(&impl->mutex);
+ #else
+     int st = pthread_rwlock_wrlock(&rwlock->_impl);
+     if (st != 0)
+@@ -89,6 +142,17 @@ void minipal_rwlock_leave_write(minipal_rwlock* rwlock)
+     assert(rwlock != NULL);
+ #ifdef HOST_WINDOWS
+     ReleaseSRWLockExclusive(&rwlock->_impl);
++#elif defined(__APPLE__)
++    MINIPAL_RWLOCK_IMPL* impl = &rwlock->_impl;
++    minipal_nonrecursive_mutex_enter(&impl->mutex);
++    assert(impl->hasWriter);
++    impl->hasWriter = false;
++    if (impl->waitingWriters != 0)
++        minipal_condition_variable_signal(&impl->writerCanEnter);
++    else
++        minipal_condition_variable_broadcast(&impl->readersCanEnter);
++
++    minipal_nonrecursive_mutex_leave(&impl->mutex);
+ #else
+     int st = pthread_rwlock_unlock(&rwlock->_impl);
+     assert(st == 0);
+diff --git a/src/native/minipal/rwlock.h b/src/native/minipal/rwlock.h
+index b5b2ee86999..887b8084c0b 100644
+--- a/src/native/minipal/rwlock.h
++++ b/src/native/minipal/rwlock.h
+@@ -15,7 +15,22 @@
+ #ifdef HOST_WINDOWS
+ #include <windows.h>
+ typedef SRWLOCK MINIPAL_RWLOCK_IMPL;
+-#else // !HOST_WINDOWS
++#elif defined(__APPLE__)
++#include "conditionvariable.h"
++#include "mutex.h"
++// A pthread_rwlock_t on Apple platforms can lose a wake-up if a waiting thread gets a signal, and all threads then wait
++// for a lock that nobody holds. The runtime sends signals to suspend threads, so don't use it. The mutex protects the
++// other members.
++typedef struct _minipal_apple_rwlock
++{
++    minipal_nonrecursive_mutex mutex;
++    minipal_condition_variable readersCanEnter;
++    minipal_condition_variable writerCanEnter;
++    int readers;
++    int waitingWriters;
++    bool hasWriter;
++} MINIPAL_RWLOCK_IMPL;
++#else // !HOST_WINDOWS && !__APPLE__
+ #include <pthread.h>
+ typedef pthread_rwlock_t MINIPAL_RWLOCK_IMPL;
+ #endif // HOST_WINDOWS
