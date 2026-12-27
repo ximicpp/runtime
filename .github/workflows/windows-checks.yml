@@ -309,9 +309,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - run: sw_vers; sysctl -n hw.ncpu hw.memsize; df -h /System/Volumes/Data
+      # Deleting takes long, and small programs need no space
       - name: Prepare the machine
+        if: ${{ !startsWith(matrix.job.task, 'rwlock') }}
         run: |
-          sw_vers; sysctl -n hw.ncpu hw.memsize; df -h /System/Volumes/Data
           # Large tools of the image that this build doesn't use
           current=$(realpath "$(xcode-select -p)/../..")
           for x in /Applications/Xcode*.app; do [ -L "$x" ] || [ "$x" = "$current" ] || sudo rm -rf "$x"; done
