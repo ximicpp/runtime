@@ -1,7 +1,3 @@
 [
-  {"task": "r46-host-both", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "base", "second": "52067400190", "beside": "base-release", "n": 1},
-  {"task": "r46-host-both", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "base", "second": "52067400190", "beside": "base-release", "n": 2},
-  {"task": "r46-host-both", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "base", "second": "52067400190", "beside": "base-release", "n": 3},
-  {"task": "r46-host-property", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "n": 1},
-  {"task": "r46-host-property", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "n": 2}
+  {"task": "r46-callbounds", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen"}
 ]
