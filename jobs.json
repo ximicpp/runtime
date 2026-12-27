@@ -1,4 +1,7 @@
 [
-  {"task": "r46-linux-simulator-4a", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "r46-linux-simulator-4b", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "r46-ci-p3", "arch": "x64", "os": "windows-2025-vs2026"},
+  {"task": "r46-ci-p4", "arch": "x64", "os": "windows-2025-vs2026"},
+  {"task": "r46-ci-p5", "arch": "x64", "os": "windows-2025-vs2026"},
+  {"task": "r46-linux-simulator-2a", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "r46-linux-simulator-2b", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]

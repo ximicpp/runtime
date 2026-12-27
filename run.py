@@ -123,6 +123,12 @@ def exact_build():
     # A command without a platform is for the one of the machine
     command = settings["command"].split() + ([] if "-arch" in settings["command"] else ["-arch", arch])
     code = run(*(["./build.sh"] if UNIX else ["cmd", "/d", "/c", "build.cmd"]), *command, check=False)
+    # A second command that needs the output of the first one, without the platform. Only if the first one worked
+    if code == 0 and "then" in settings:
+        print(f"First command: exit code 0 after {(time.time() - started) / 60:.0f} minutes", flush=True)
+        disk("after the first command")
+        first, *more = settings["then"].split()
+        code = run(*([first] if UNIX else ["cmd", "/d", "/c", first.replace("/", "\\")]), *more, check=False)
     minutes = (time.time() - started) / 60
     disk("after the build")
     versions = set()
