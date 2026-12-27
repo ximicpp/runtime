@@ -1,11 +1,13 @@
 """speed.py REPO RESULTS [--clang 23,20]: the 17 benchmarks of the interpreter with the optimizer, without and with fix.diff. All Release
 builds are made on this machine and measured in turns. On Linux also: which handlers of the loop contain conditional selects"""
-import argparse, math, os, pathlib, platform, re, shutil, statistics, subprocess, sys, time
+import argparse, hashlib, math, os, pathlib, platform, re, shutil, statistics, struct, subprocess, sys, time
 
 p = argparse.ArgumentParser()
 p.add_argument("repo", type=pathlib.Path)
 p.add_argument("results", type=pathlib.Path)
 p.add_argument("--clang", default="")
+p.add_argument("--plan", default="old,new", help="the builds with the first compiler: old, control = the same source again, new = fix.diff, loop = fix.diff and loop.diff")
+p.add_argument("--others", default="old,new", help="the same for the other compilers")
 p.add_argument("--rounds", type=int, default=9)
 a = p.parse_args()
 WINDOWS = os.name == "nt"
@@ -90,6 +92,46 @@ def handlers(name, clang):
     say(f"  - examples with a select: {[r for r in compare if r[2]][:6]}; without a jump: {[r[0] for r in compare if not r[3]][:6]}")
 
 
+def code_of(name):
+    """Are two builds the same? The hash of the code of the libraries, and on Windows also the code of InterpExecMethod"""
+    for library in sorted(product.iterdir()):
+        if not re.fullmatch(r"(lib)?(coreclr|clrinterpreter|clrjit|clrjit_universal_interp_\w+)\.(dll|so)", library.name):
+            continue
+        data = library.read_bytes()
+        if WINDOWS:
+            pe = struct.unpack_from("<I", data, 60)[0]
+            count, optional = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+            parts = [struct.unpack_from("<8sIIII", data, pe + 24 + optional + 40 * i) for i in range(count)]
+            code = b"".join(data[raw:raw + min(size, rawsize)] for n, size, _, rawsize, raw in parts if n.rstrip(b"\0") == b".text")
+        else:
+            start = struct.unpack_from("<Q", data, 40)[0]
+            size, count, names = struct.unpack_from("<HHH", data, 58)
+            heads = [struct.unpack_from("<IIQQQQ", data, start + size * i) for i in range(count)]
+            text = heads[names][4]
+            code = b"".join(data[h[4]:h[4] + h[5]] for h in heads if data[text + h[0]:text + h[0] + 5] == b".text")
+        say(f"- {name}: {library.name}, {len(code)} bytes of code, sha256 {hashlib.sha256(code).hexdigest()[:16]}")
+    if not WINDOWS:
+        return
+    script = repo / "artifacts/tool.cmd"
+    listing = place / f"{name}.asm"
+    script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch} >nul\n@dumpbin /nologo /disasm:nobytes /section:.text "{product}\\coreclr.dll" > "{listing}"\n'
+                      f'@powershell -NoProfile -ExecutionPolicy ByPass -File "{repo}\\src\\coreclr\\scripts\\pgocheck.ps1" "{product}\\coreclr.dll" "{product}\\clrjit.dll"\n')
+    say(f"- {name}: " + " | ".join(subprocess.run(["cmd", "/d", "/c", str(script)], capture_output=True, text=True, errors="replace").stdout.strip().splitlines()[-3:]))
+    found, current = {}, None
+    with open(listing, errors="replace") as f:
+        for line in f:
+            if line[:1] not in (" ", "\n", ""):
+                current = line.strip() if "InterpExecMethod" in line else None
+            elif current and line.strip():
+                found.setdefault(current, []).append(re.sub(r"\b[0-9A-F]{6,}h?\b", "X", line.split(":", 1)[-1].strip()))
+    for label, lines in found.items():
+        say(f"- {name}: {label[:80]} {len(lines)} instructions, without addresses sha256 {hashlib.sha256(chr(10).join(lines).encode()).hexdigest()[:16]}")
+        (out / f"InterpExecMethod-{name}-{len(lines)}.asm").write_text("\n".join(lines), encoding="utf-8")
+    if not found:
+        say(f"- {name}: no function InterpExecMethod in the disassembly")
+    listing.unlink(missing_ok=True)
+
+
 def core_root(name):
     target = place / name
     shutil.copytree(libraries, target)
@@ -99,17 +141,21 @@ def core_root(name):
     return target / ("corerun.exe" if WINDOWS else "corerun")
 
 
-def variants(name, clang):
-    """Without the fix, then with it"""
-    runtimes[f"{name}old"] = core_root(f"{name}old")
-    if not WINDOWS:
-        handlers(f"{name}old", clang)
-    run("git", "apply", here / "fix.diff")
-    rebuild_runtime()
-    runtimes[f"{name}new"] = core_root(f"{name}new")
-    if not WINDOWS:
-        handlers(f"{name}new", clang)
-    run("git", "apply", "-R", here / "fix.diff")
+def variants(name, clang, plan):
+    for i, kind in enumerate(plan.split(",")):
+        patches = {"new": ["fix.diff"], "loop": ["fix.diff", "loop.diff"]}.get(kind.rstrip("0123456789"), [])
+        for patch in patches:
+            run("git", "apply", here / patch)
+        if i:
+            # Also without a change: compiled and linked again
+            (repo / "src/coreclr/vm/interpexec.cpp").touch()
+            rebuild_runtime()
+        runtimes[name + kind] = core_root(name + kind)
+        code_of(name + kind)
+        if not WINDOWS:
+            handlers(name + kind, clang)
+        for patch in reversed(patches):
+            run("git", "apply", "-R", here / patch)
 
 
 runtimes = {}
@@ -126,7 +172,7 @@ for i, clang in enumerate(compilers):
             finish("RESULT: failed, no libraries", 1)
     if i and not list(product.glob("*clrjit_universal_interp*")):
         full_build("clr.interpjit", clang)
-    variants(f"clang{clang}-" if clang else "", clang)
+    variants(f"clang{clang}-" if clang else "", clang, a.others if i else a.plan)
 source = place / "InterpreterBenchmarks.cs"
 shutil.copy2(repo / "src/tests/JIT/interpreter/Benchmarks/InterpreterBenchmarks.cs", source)
 program = source.with_suffix(".dll")
@@ -183,7 +229,7 @@ mean = {n: math.exp(statistics.fmean(map(math.log, r))) - 1 for n, r in ratios.i
 say(f"\n- Geometric mean against {base}: " + ", ".join(f"{n} {m:+.1%}" for n, m in mean.items()))
 for clang in compilers:
     n = f"clang{clang}-" if clang else ""
-    if f"{n}old" in mean and f"{n}new" in mean:
-        say(f"- {n}new against {n}old: {(1 + mean[f'{n}new']) / (1 + mean[f'{n}old']) - 1:+.1%}")
+    for other in [x for x in mean if x.startswith(n) and x != f"{n}old" and f"{n}old" in mean and not x.endswith("-again")]:
+        say(f"- {other} against {n}old: {(1 + mean[other]) / (1 + mean[f'{n}old']) - 1:+.1%}")
 say(f"- Different checksums: {[t for t, s in sums.items() if len(s) > 1] or 'none'}. Failed runs: {bad or 'none'}")
 finish(f"RESULT: measured{' with failures' if bad else ''}, " + ", ".join(f"{n} {m:+.1%}" for n, m in mean.items()), 0)

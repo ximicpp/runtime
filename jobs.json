@@ -1,65 +1,17 @@
 [
  {
-  "task": "dev-abi",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-directed",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-regression",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-methodical-1",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-methodical-2",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-merged",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-opt",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-gc",
-  "arch": "x64",
-  "os": "windows-2022",
-  "prebuilt": "52125675714",
-  "build": "dev"
- },
- {
-  "task": "dev-methodical-1",
+  "task": "loop-branch",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm",
-  "prebuilt": "52125675714",
-  "build": "dev"
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "loop-control",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "loop-control",
+  "arch": "x64",
+  "os": "windows-2022"
  }
 ]

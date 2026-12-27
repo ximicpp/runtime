@@ -1,0 +1,13 @@
+diff --git a/src/coreclr/vm/interpexechandlers.h b/src/coreclr/vm/interpexechandlers.h
+index 1b4ae182..1fb22efa 100644
+--- a/src/coreclr/vm/interpexechandlers.h
++++ b/src/coreclr/vm/interpexechandlers.h
+@@ -139,7 +139,7 @@ FORCEINLINE uint64_t ReadBytecodeWords(const int32_t* ip)
+         const int32_t* target = ip + (offset); \
+         if (LIKELY(target == loopStart)) \
+         { \
+-            __asm__ ("" : "=r"(target) : "0"(loopStart)); \
++            __asm__ volatile("" : "=r"(target) : "0"(loopStart)); \
+         } \
+         else \
+         { \
