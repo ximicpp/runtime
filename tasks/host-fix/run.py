@@ -15,6 +15,7 @@ p.add_argument("--codes", action="store_true")
 p.add_argument("--start", action="store_true", help="Windows: the trace file, errors at the start, a GUI app")
 p.add_argument("--sanitize", action="store_true")
 p.add_argument("--cexit", type=int, default=0, metavar="RUNS", help="the end with _cexit() instead of fflush(NULL), in the single-file host and in corerun")
+p.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE", help="variables for all apps")
 p.add_argument("--limit", type=int, default=45)
 a = p.parse_args()
 BEFORE = "6b98a2d054f2305d9ad46e13a4e4e9d3fa0b47ed"
@@ -57,7 +58,7 @@ def run(*c, **k):
 
 
 def make(subset):
-    options = ["-s", subset, "-rc", a.configuration, "-lc", "Release", "-hc", a.hosts, "-arch", ARCH, *(["-fsanitize", "address"] if a.sanitize else [])]
+    options = ["-s", subset, "-rc", a.configuration, "-lc", "Release", "-hc", a.hosts, "-arch", ARCH, *(["-fsanitize", "address", "/p:UseNativeAotForComponents=false"] if a.sanitize else [])]
     run(*(["cmd", "/d", "/c", "build.cmd"] if WINDOWS else ["./build.sh"]), *options)
 
 
@@ -87,7 +88,8 @@ def compile(name, references):
     run(dotnet, "exec", sdk / "Roslyn/bincore/csc.dll", "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-langversion:preview", "-debug-", f"-out:{work / name}.dll", f"@{response}", here / f"{name}.cs")
 
 
-for name in ("HostAsk", "ExitCases"):
+PROGRAMS = ("HostAsk", "ExitCases", "ResolverAtExit")
+for name in PROGRAMS:
     compile(name, managed)
 compile("Bundle", [*(f for f in shared.glob("System*.dll") if ".Native" not in f.name), shared / "netstandard.dll", model])
 shutil.copy2(model, work / model.name)
@@ -112,7 +114,7 @@ def files_of(name):
 def bundles(variant):
     host = next(product.rglob(f"singlefilehost{EXE}"))
     say(f"- {variant}: {host.relative_to(repo).as_posix()}, {host.stat().st_size} bytes, sha256 {digest(host)}")
-    for name, look in (("HostAsk", "console"), ("ExitCases", "console"), *([("ExitCases", "gui")] if WINDOWS else [])):
+    for name, look in (*((n, "console") for n in PROGRAMS), *([("ExitCases", "gui")] if WINDOWS else [])):
         target = work / variant / (name if look == "console" else f"{name}-gui")
         run(dotnet, "exec", work / "Bundle.dll", host, work / f"{name}.dll", target, look, "single", *files_of(name))
         apps[variant, target.name] = target / f"{name}{EXE}"
@@ -163,6 +165,7 @@ if a.exit or a.codes or a.start or any(x.startswith("before") for x in a.ask):
 variants = [v for v in ("before", "after") if (v, "HostAsk") in apps]
 clean = without_secrets({k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "COREHOST_", "MALLOC"))})
 clean.update(DOTNET_DbgEnableMiniDump="0", DOTNET_MULTILEVEL_LOOKUP="0")
+clean.update(x.split("=", 1) for x in a.set)
 if a.sanitize:
     clean.update(ASAN_OPTIONS="detect_leaks=1:use_sigaltstack=0:handle_segv=0:allow_user_segv_handler=1:symbolize=1", ASAN_SYMBOLIZER_PATH=shutil.which("llvm-symbolizer") or "")
 OVERWRITE = {"MallocScribble": "1", "MallocPreScribble": "1"} if MAC else {} if WINDOWS else {"MALLOC_PERTURB_": "165"}
@@ -227,15 +230,15 @@ name_of = lambda code: code if isinstance(code, str) else str(code) if -256 <= c
 # 1. Threads look up assemblies when Main has returned
 for plan in a.ask:
     variant, runs, memory = plan.split(":")
-    app = "corerun" if memory == "corerun" else "HostAsk"
-    env, key = OVERWRITE if memory == "perturb" else {}, f"HostAsk {variant} {memory}"
+    app = {"corerun": "corerun", "resolver": "ResolverAtExit"}.get(memory, "HostAsk")
+    env, key = OVERWRITE if memory in ("perturb", "resolver") else {}, f"HostAsk {variant} {memory}"
     counts, lookups, sanitizer = collections.Counter(), 0, collections.Counter()
 
     def ask(i):
         ms, threads = (20, 50)[i % 2], (1, 4)[i // 2 % 2]
         if counts["hangs", "seen"] >= 12:
             return False
-        code, text, seconds = start(key, apps[variant, app], [*([apps[variant, app].parent / "HostAsk.dll"] if app == "corerun" else []), ms, threads], {**env, **({"CORE_ROOT": str(apps[variant, app].parent)} if app == "corerun" else {})})
+        code, text, seconds = start(key, apps[variant, app], [*([apps[variant, app].parent / "HostAsk.dll"] if app == "corerun" else []), ms, threads, *([framework / "System.Linq.dll"] if app == "ResolverAtExit" else [])], {**env, **({"CORE_ROOT": str(apps[variant, app].parent)} if app == "corerun" else {})})
         report = re.search(r"ERROR: \w+Sanitizer: (.*)", text)
         with lock:
             counts[f"{ms} ms, {threads} threads", name_of(code)] += 1
@@ -247,7 +250,7 @@ for plan in a.ask:
                     print(f"=== SANITIZER {key}", text[:9000], "=== END", sep="\n", flush=True)
             elif code != 100 and sum(n for (_, c), n in counts.items() if c != "100") <= 5:
                 print(f"NOT ENDED WELL {key} {i}, {ms} ms, {threads} threads: {name_of(code)}, {seconds:.0f} s, output {text[-500:]}", flush=True)
-        return bool(re.search(r"end [1-9]\d* lookups", text))
+        return bool(re.search(r"end [1-9]\d* (lookups|resolvers)", text))
 
     began = time.time()
     with ThreadPoolExecutor(4 if not MAC else 3) as pool:

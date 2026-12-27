@@ -21,15 +21,31 @@ objects = [next((o for o in sorted((repo / "artifacts/obj/coreclr").rglob(f"{n}.
 if None in objects:
     sys.exit(f"RESULT: the object files are missing: {objects}")
 program = out / "throw-through-helpers"
-made = subprocess.run(["clang++", "-O2", "-std=c++17", "-o", str(program), str(here / "throw-through-helpers.cpp"), *map(str, objects), *(["-Wl,-undefined,dynamic_lookup"] if MAC else ["-pthread"])], capture_output=True, text=True)
-print("objects", *[o.relative_to(repo) for o in objects], made.stderr[-3000:], sep="\n", flush=True)
-if made.returncode:
-    sys.exit("RESULT: the small program was not linked")
-done = subprocess.run([str(program)], capture_output=True, text=True)
-print(done.stdout, done.stderr, "exit code", done.returncode, flush=True)
-lost = {m[1]: int(m[2]) for m in re.finditer(r"^(\w+)\(.*wrong registers: (\d+)", done.stdout, re.M)}
-if len(lost) != 5:
+source = here / "throw-through-helpers.cpp"
+ways = [["-pthread", str(source), *map(str, objects)]]
+if MAC:
+    print(subprocess.run(["nm", "-m", *map(str, objects)], capture_output=True, text=True).stdout, flush=True)
+    own = out / "without-variable.cpp"
+    text = source.read_text()
+    if text.count("thread_local char t_runtime_thread_locals[4096];") != 1:
+        sys.exit("RESULT: the source of the small program has changed")
+    own.write_text(text.replace("thread_local char t_runtime_thread_locals[4096];", ""))
+    variable = str(here / "thread-locals-mac.s")
+    ways = [[*w, *flags] for flags in ([], ["-Wl,-undefined,dynamic_lookup"]) for w in ([str(source), *map(str, objects)], [str(own), variable, *map(str, objects)])]
+for way in ways:
+    made = subprocess.run(["clang++", "-O2", "-std=c++17", "-o", str(program), *way], capture_output=True, text=True)
+    print("clang++", *way, made.stderr[-3000:], sep="\n", flush=True)
+    if made.returncode:
+        continue
+    done = subprocess.run([str(program)], capture_output=True, text=True)
+    print(done.stdout, done.stderr, "exit code", done.returncode, flush=True)
+    if MAC:
+        print(subprocess.run(["nm", "-m", str(program)], capture_output=True, text=True).stdout, flush=True)
+    if len(re.findall(r"wrong registers", done.stdout)) == 5:
+        break
+else:
     sys.exit("RESULT: the small program didn't end")
+lost = {m[1]: int(m[2]) for m in re.finditer(r"^(\w+)\(.*wrong registers: (\d+)", done.stdout, re.M)}
 if MAC:
     rows = subprocess.run(["objdump", "--dwarf=frames", str(objects[0])], capture_output=True, text=True).stdout
     print("DW_CFA_offset lines of AllocFast:", rows.count("DW_CFA_offset"), flush=True)
