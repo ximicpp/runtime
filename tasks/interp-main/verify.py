@@ -133,7 +133,7 @@ skipped = {}
 
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
-    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and not extra and not arguments else None
+    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline"} and not arguments else None
     command = [*PREFIX, str(corerun), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
     # A test that was stopped while its program was compiled leaves this directory, the next run would wait for it
     if script and (dll.parent / "lock").is_dir():
@@ -492,6 +492,11 @@ with ThreadPoolExecutor(a.jobs) as pool:
                     if not reference:
                         excused.append(f"{name}/{mode} {found[mode][1]}")
                     reason = KNOWN.get((name.split(".")[-1], mode.replace("lookahead", "background")))
+                    if reference:
+                        # An object that stays reachable a little longer because its method was inlined is not an error of the optimizer
+                        again = [run(name, programs[name], mode, {"DOTNET_JitNoInline": "1"})[1] for _ in range(3)]
+                        notes.append(f"- {name} {mode} with DOTNET_JitNoInline=1, 3 runs: {again}")
+                        print(notes[-1], flush=True)
                     # A crash or a timeout is never a known failure
                     code = found[mode][1]
                     reason = reason if re.fullmatch(r"-?\w+", code) and code not in ("timeout", "skipped") and 0 < int(code, 0) < 256 else None
