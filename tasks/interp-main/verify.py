@@ -31,6 +31,7 @@ p.add_argument("--scripts", action="store_true", help="run each test with the sc
 p.add_argument("--first-call", action="store_true", help="only with the optimizer before the first call, not in the background")
 p.add_argument("--at-least", type=int, default=1, metavar="TESTS", help="fail if fewer tests were built")
 p.add_argument("--random", nargs=2, type=int, default=(0, 0), metavar=("PROGRAMS", "FIRST"), help="compile and run random programs, without --wait-repeat nothing else, half of them C# and half IL, with seeds from this one on")
+p.add_argument("--abi", type=int, default=0, metavar="CALLS", help="only run JIT/Stress/ABI with this number of random signatures of each kind. Its script would skip it")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -128,7 +129,7 @@ def machine_state():
         return f"\nSTATE: unknown, {error!r}\n"
 
 
-skipped = {}
+skipped, excused_abi = {}, []
 
 
 def run(name, dll, mode, extra={}, arguments=()):
@@ -263,6 +264,30 @@ def random_programs(number, first):
     lines.append(f"- {number} random programs with seeds from {first} on, results of methods: {dict(methods)}")
 
 
+if a.abi:
+    dll = next(d for n, d in programs.items() if n.split(".")[-1] == "pinvokes_do")
+    kinds_ = ("pinvokes", "tailcalls", "instantiatingstubs", "unboxingstubs", "sharedgenericunboxingstubs")
+
+    def signatures(item):
+        kind, mode = item
+        ok, shown, first, seconds, text = run(f"abi-{kind}", dll, mode, {}, (f"--{kind}", "--num-calls", str(a.abi), "--no-ctrlc-summary"))
+        done = re.search(r"Done with (\d+) mismatches", text)
+        return kind, mode, ok and bool(done) and done[1] == "0", f"exit code {shown}, {seconds} s, {done[0] if done else 'NOT FINISHED'}, {(re.findall(r'^.* tailcalls tested$', text, re.M) or [''])[-1]}", text
+
+    with ThreadPoolExecutor(a.jobs) as pool:
+        for kind, mode, ok, result, text in pool.map(signatures, [(k, m) for k in kinds_ for m in CHECKED]):
+            count += 1
+            lines.append(f"- {kind}, {a.abi} signatures, {mode}: {result}")
+            print(lines[-1], flush=True)
+            if not ok:
+                print("=== output", text[-12000:], sep="\n", flush=True)
+                others = {m: signatures((kind, m))[2:4] for m in ("old", "jit")}
+                lines.append(f"    - the same with the others: {others}")
+                print(lines[-1], flush=True)
+                (failures if others["old"][0] else excused_abi).append(f"abi {kind}/{mode}")
+    if excused_abi:
+        lines.append(f"- fail without the optimizer too: {excused_abi}")
+    finish()
 if a.random[0]:
     random_programs(*a.random)
     if not a.wait_repeat:
