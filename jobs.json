@@ -1,4 +1,5 @@
 [
-  {"task": "r46-host-exit", "arch": "x64", "os": "windows-2022", "keep": "host"},
-  {"task": "r46-host-base-release", "arch": "x64", "os": "windows-2022"}
+  {"task": "r46-host-base", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "base"},
+  {"task": "r46-host-property", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen"},
+  {"task": "r46-host-base-release", "arch": "x64", "os": "windows-2022", "keep": "base-release"}
 ]

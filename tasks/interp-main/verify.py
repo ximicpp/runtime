@@ -490,15 +490,18 @@ def crash_dumps(test, settings):
             # Another test with the settings of its own project
             target_name, target = next((n, d) for n, d in programs.items() if n.split(".")[-1] == title[8:])
             mode, extra = "project", {}
-        elif title.startswith("hostbusy-"):
-            # No interpreter: Main returns after so many milliseconds while another thread still loads assemblies. "p" is for the list of assemblies as a property
+        elif title.startswith(("hostbusy-", "tiering-")):
+            # No interpreter: Main returns after so many milliseconds while another thread, or the ordinary tiering thread, still loads assemblies. "p" is for the list of assemblies as a property
             work = out / "work"
-            target_name, target, wait = "HostBusy", work / "HostBusy.dll", title[9:]
+            target_name = "HostBusy" if title.startswith("h") else "TieringThreadAtExit"
+            target, wait = work / f"{target_name}.dll", title.split("-")[1]
             if not target.exists():
                 work.mkdir(exist_ok=True)
-                made = compiler(work)(pathlib.Path(__file__).resolve().parent / "HostBusy.cs", target, "exe")
-                print("HostBusy compiled:", made.returncode, made.stdout, flush=True)
+                made = compiler(work)(pathlib.Path(__file__).resolve().parent / f"{target_name}.cs", target, "exe", "-langversion:preview")
+                print(target_name, "compiled:", made.returncode, made.stdout, flush=True)
             mode, extra, arguments = "jit", {"APP_ASSEMBLIES": "PROPERTY"} if wait.startswith("p") else {}, (wait.lstrip("p"),)
+            if title.startswith("t"):
+                extra["DOTNET_TieredPGO"] = "0"
         else:
             mode, extra = variants[title]
             if a.scripts:

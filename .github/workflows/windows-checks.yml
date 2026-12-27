@@ -80,10 +80,12 @@ jobs:
         shell: cmd
     env:
       TASK: ${{ matrix.job.task }} ${{ matrix.job.arch }}
+      PREBUILT: ${{ matrix.job.prebuilt }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: Prepare the machine
+        if: ${{ !matrix.job.prebuilt && !matrix.job.dumps }}
         shell: pwsh
         run: |
           Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 1
@@ -100,6 +102,18 @@ jobs:
       - name: Check without the fix
         run: python run.py check-before %TASK%
       # "prebuilt" is the number of a run that kept its build of the same commit
+      - name: Wait for the finished build
+        if: ${{ matrix.job.prebuilt }}
+        timeout-minutes: 45
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while ($true) {
+            $names = gh api "repos/${{ github.repository }}/actions/runs/${{ matrix.job.prebuilt }}/artifacts?per_page=100" -q '.artifacts[].name'
+            if ($names -contains 'build-${{ matrix.job.build }}-${{ matrix.job.arch }}') { break }
+            Start-Sleep 30
+          }
       - name: Get the finished build
         if: ${{ matrix.job.prebuilt }}
         uses: actions/download-artifact@v7

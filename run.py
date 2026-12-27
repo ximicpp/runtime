@@ -218,7 +218,7 @@ def single_build():
         build_tests()
 
 
-if step == "source" and settings.get("no_source"):
+if step == "source" and (settings.get("no_source") or os.environ.get("PREBUILT")):
     repo.mkdir()
     print("This task needs no sources")
 elif step == "source":
