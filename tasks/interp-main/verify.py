@@ -138,7 +138,7 @@ def machine_state():
         return f"\nSTATE: unknown, {error!r}\n"
 
 
-skipped, excused_abi = {}, []
+skipped, excused_abi, direct = {}, [], set()
 
 
 def run(name, dll, mode, extra={}, arguments=()):
@@ -169,6 +169,11 @@ def run(name, dll, mode, extra={}, arguments=()):
         if code == 0 and reason:
             skipped[f"{name}/{mode}"] = reason[0].strip()
             return True, "skipped", "", round(time.time() - start, 1), text
+        if code == 0 and "END EXECUTION" not in text and "Microsoft.NETCore.App" in text:
+            # The tool that compares machine code needs another .NET. The test itself does not, so without its script
+            direct.add(name)
+            own = variables(dll)
+            return run(name, dll, mode, {"UNUSED": "1", "DOTNET_TieredCompilation": "0", **{k: v for k, v in own.items() if not k.startswith("DOTNET_Interp")}, **extra})
         if code == 0 and "END EXECUTION - PASSED" in text:
             code = 100
         else:
@@ -663,6 +668,7 @@ with ThreadPoolExecutor(a.jobs) as pool:
         (out / "summary.md").write_text("\n".join([products.name, "", *lines, "", f"NOT FINISHED. Failures until now: {', '.join(failures) or 'none'}"]) + "\n", encoding="utf-8")
 if a.scripts:
     lines += ["", f"{len({k.rsplit('/', 1)[0] for k in skipped})} tests were not run, their scripts say why:", *(f"- not run: {k}: {v}" for k, v in sorted(skipped.items()))]
+    lines.append(f"{len(direct)} tests ran without their script, only the comparison of the machine code was left out: {', '.join(sorted(direct))}")
 for name, dll in programs.items():
     last = name.split(".")[-1]
     if last == a.repeat[0]:
