@@ -1,8 +1,4 @@
 [
-  {"task": "r46-host-swap-base", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "base", "second": "52069843429", "beside": "release-host", "n": 1},
-  {"task": "r46-host-swap-base", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "base", "second": "52069843429", "beside": "release-host", "n": 2},
-  {"task": "r46-host-swap-base", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "base", "second": "52069843429", "beside": "release-host", "n": 3},
-  {"task": "r46-host-swap", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52069843429", "beside": "release-host", "n": 1},
-  {"task": "r46-host-swap", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52069843429", "beside": "release-host", "n": 2},
-  {"task": "r46-host-swap", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52069843429", "beside": "release-host", "n": 3}
+  {"task": "r46-host-property", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "n": 1},
+  {"task": "r46-host-property", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "n": 2}
 ]
