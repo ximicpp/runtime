@@ -1,1 +1,1 @@
-[{"task":"macos-rwlock-libs","arch":"x64","os":"macos-15-intel"},{"task":"macos-rwlock-libs","arch":"arm64","os":"macos-15"}]
+[{"task":"calli-direct","arch":"arm64","os":"macos-15"}]
