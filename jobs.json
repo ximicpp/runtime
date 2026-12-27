@@ -1,1 +1,1 @@
-[{"task": "delegate-arguments-crash", "arch": "x64", "os": "ubuntu-24.04"},{"task": "delegate-arguments-crash", "arch": "x64", "os": "macos-15-intel"}]
+[{"task": "osr-v4", "arch": "arm64", "os": "windows-11-arm"}]

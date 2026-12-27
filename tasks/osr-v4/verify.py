@@ -1,6 +1,6 @@
 """Checks that OSR methods are compiled in the background, on Windows and Linux. The phase after also builds the runtime once
 more with failure.diff, which makes the compilation of OSR methods fail, and compares with the phase before"""
-import argparse, hashlib, json, os, pathlib, re, shutil, signal, subprocess, sys, time
+import argparse, hashlib, json, os, pathlib, platform, re, shutil, signal, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 p = argparse.ArgumentParser()
@@ -9,6 +9,7 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 a = p.parse_args()
 here, out, repo = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.out).resolve(), pathlib.Path(a.repo).resolve()
 WINDOWS = os.name == "nt"
+ARCH = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
 layout, core_root = pathlib.Path(a.tests).resolve(), pathlib.Path(a.core_root).resolve()
 corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
 sys.path.insert(0, str(here.parent))
@@ -133,7 +134,7 @@ def command(*c):
 def copy_runtime():
     for name in names:
         (core_root / name).unlink(missing_ok=True)
-        shutil.copy2(repo / f"artifacts/bin/coreclr/{'windows' if WINDOWS else 'linux'}.x64.Checked" / name, core_root / name)
+        shutil.copy2(repo / f"artifacts/bin/coreclr/{'windows' if WINDOWS else 'linux'}.{ARCH}.Checked" / name, core_root / name)
     print("runtime", hashlib.sha256((core_root / names[0]).read_bytes()).hexdigest()[:16], flush=True)
 
 
@@ -149,11 +150,11 @@ both = [n for n in failed if n not in worse]
 print(f"Fail only with the change: {worse or 'none'}. Fail in both builds: {both or 'none'}.", flush=True)
 command("git", "apply", here / "failure.diff")
 if WINDOWS:
-    command("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command", "& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build /p:Subset=clr.runtime /p:RuntimeConfiguration=Checked /p:LibrariesConfiguration=Release /p:TargetArchitecture=x64; exit $LASTEXITCODE")
-    command("cmd", "/d", "/c", "src\\tests\\build.cmd", "x64", "checked", "dir", "JIT\\opt\\OSR")
+    command("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command", f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build /p:Subset=clr.runtime /p:RuntimeConfiguration=Checked /p:LibrariesConfiguration=Release /p:TargetArchitecture={ARCH}; exit $LASTEXITCODE")
+    command("cmd", "/d", "/c", "src\\tests\\build.cmd", ARCH, "checked", "dir", "JIT\\opt\\OSR")
 else:
     command("./build.sh", "-s", "clr.runtime", "-rc", "Checked", "-lc", "Release")
-    command("src/tests/build.sh", "x64", "checked", "-dir:JIT/opt/OSR")
+    command("src/tests/build.sh", ARCH, "checked", "-dir:JIT/opt/OSR")
 copy_runtime()
 forced, wrong = run_all("failure")
 good = not worse and not wrong and len(forced) == 8
