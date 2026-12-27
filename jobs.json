@@ -1,32 +1,12 @@
 [
  {
-  "task": "eventlistener-tpl",
+  "task": "osr-loops2",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "eventlistener-tpl-start",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "eventlistener-tpl-libs",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "async-return-buffer-v3-release",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "eventlistener-tpl",
+  "task": "osr-loops2",
   "arch": "x64",
   "os": "ubuntu-24.04"
- },
- {
-  "task": "eventlistener-tpl",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
  }
 ]
