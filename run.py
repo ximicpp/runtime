@@ -241,7 +241,7 @@ def show_interpreter_form(configuration, clang):
             print(f"interpexec.cpp with clang {version}: exit code {done.returncode}", done.stderr[-1500:], flush=True)
             if done.returncode == 0:
                 show(f"interpexec.cpp.o, clang {version}", target)
-    if found < 200 and arch == "arm64":  # On x64 the product has one large loop
+    if found < 200 and arch == "arm64" and configuration != "Debug":  # On x64 and in Debug builds the product has one large loop
         sys.exit(f"Only {found} functions with Handler_, this is not the form with one function per instruction")
 
 

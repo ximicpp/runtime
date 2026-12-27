@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--jobs", type=int, default=3)
 p.add_argument("--recursion-only", action="store_true")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
@@ -27,20 +28,29 @@ results = {}
 
 
 def frame():
-    if not WINDOWS:
-        return
-    dll = next((repo / "artifacts/bin/coreclr").glob("windows.*/coreclr.dll"))
-    script = repo / "artifacts/tool.cmd"
-    script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" x64 >nul\n@dumpbin /nologo /unwindinfo "{dll}"\n')
-    text = subprocess.run(["cmd", "/d", "/c", str(script)], capture_output=True, text=True, errors="replace").stdout
-    parts = re.split(r"^(?=\s+[0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{8})", text, flags=re.M)
-    found = [x for x in parts if "InterpExecMethod" in x.splitlines()[0]]
-    print(f"dumpbin: {len(parts)} functions, {len(found)} with InterpExecMethod in the name")
-    for x in found:
-        size = sum(int(m, 16) for m in re.findall(r"ALLOC_(?:SMALL|LARGE),? *size=0x([0-9A-Fa-f]+)", x))
-        print(f"FRAME {x.splitlines()[0].strip()[:150]}: {size} bytes allocated, {len(re.findall('PUSH_NONVOL', x))} registers saved", flush=True)
-        if "$" not in x.splitlines()[0]:
-            print("\n".join(x.splitlines()[:24]))
+    """The beginning of InterpExecMethod shows how much stack it takes"""
+    arch = root.parents[1].name.split(".")[1]
+    if WINDOWS:
+        source = next((repo / "artifacts/obj/coreclr").rglob("cee_wks_core.dir/__/interpexec.cpp.obj"), None)
+        dll = next((repo / "artifacts/bin/coreclr").glob("windows.*/coreclr.dll"))
+        script = repo / "artifacts/tool.cmd"
+        script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch} >nul\n@dumpbin /nologo /disasm:nobytes "{source}"\n@dumpbin /nologo /unwindinfo "{dll}"\n')
+        lines = subprocess.run(["cmd", "/d", "/c", str(script)], capture_output=True, text=True, errors="replace").stdout.splitlines()
+        shown = 0
+        for i, line in enumerate(lines):
+            if "InterpExecMethod" in line and not line.lstrip().startswith(("0", "call", "bl")) or "InterpExecMethod" in line and re.match(r"\s+[0-9A-F]{8} [0-9A-F]{8}", line):
+                shown += 1
+                if shown <= 6:
+                    print("FRAME", *lines[i:i + 40], "FRAME END", sep="\n", flush=True)
+        text = "\n".join(lines)
+    else:
+        library = next((repo / "artifacts/bin/coreclr").glob("linux.*/libcoreclr.so"))
+        symbols = library.with_name("libcoreclr.so.dbg")
+        names = subprocess.run(["nm", "-C", str(symbols if symbols.exists() else library)], capture_output=True, text=True).stdout
+        text = ""
+        for address in {int(m[1], 16) for m in re.finditer(r"^([0-9a-f]+) [tT] InterpExecMethod\(", names, re.M)}:
+            text = subprocess.run(["objdump", "-d", "--no-show-raw-insn", f"--start-address={address}", f"--stop-address={address + 160}", str(library)], capture_output=True, text=True).stdout
+            print("FRAME", text, "FRAME END", sep="\n", flush=True)
 
 
 def run(name, command, folder, settings, script, limit=1500):
@@ -73,8 +83,12 @@ if not a.recursion_only:
     scripts = {s.stem: s for s in sorted(tests.rglob("*.cmd" if WINDOWS else "*.sh")) if root not in s.parents and s.with_suffix(".dll").exists()}
     print(len(scripts), "tests:", ", ".join(scripts), flush=True)
     for mode, settings in {"compiled": {}, **MODES}.items():
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(a.jobs) as pool:
             list(pool.map(lambda s: run(f"{s[0]}, {mode}", [*(["cmd", "/c"] if WINDOWS else ["bash"]), s[1]], s[1].parent, settings, True), scripts.items()))
 failed = {n: r for n, r in results.items() if r.startswith("FAIL")}
+# What fails only in some modes is more interesting than what fails in all of them, compiled too
+names = {n.split(", ")[0] for n in failed}
+for n in sorted(names):
+    print(f"FAILS {n}:", "; ".join(f"{m.split(', ', 1)[1]} {r}" for m, r in results.items() if m.split(", ")[0] == n), flush=True)
 (out / "summary.md").write_text("\n".join(f"- {n}: {r}" for n, r in results.items()) + "\n")
 print("RESULT:", f"all {len(results)} runs pass" if not failed else f"{len(failed)} of {len(results)} runs fail: " + "; ".join(f"{n}: {r}" for n, r in failed.items()))

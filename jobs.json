@@ -1,1 +1,47 @@
-[{"task":"pr6-core-checked","arch":"x64","os":"windows-2022"},{"task":"pr6-core-checked","arch":"arm64","os":"windows-11-arm"},{"task":"pr6-core-checked-clang20","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[
+ {
+  "task": "final-official",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "final-official-lists",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "final-debug",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "final-debug",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "final-debug",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "final-debug-clang23",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "final-checked",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "final-checked",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "final-checked",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ }
+]
