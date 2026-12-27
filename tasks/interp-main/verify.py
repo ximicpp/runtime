@@ -436,14 +436,16 @@ def crash_dumps(test, settings):
     symbols = f"{products};{products / 'PDB'};{core_root};{core_root / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
     name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == test)
     variants = {"background": ("new-background", {}), "background-noinline": ("new-background", {"DOTNET_JitNoInline": "1"}), "background-default-threshold": ("default", {}),
-                "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
+                "background-idle-at-exit": ("new-background", {"EXIT_WAIT": "3000"}), "background-threshold-1000": ("new-background", {"DOTNET_InterpTieringThreshold": "3E8"}),
+                "background-no-unload": ("new-background", {"NO_UNLOAD": "1"}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
     global count
     for setting in settings:
         title, times = setting.split(":")
         mode, extra = variants[title]
         print("SETTING", title, {**MODES[mode], **extra, "DOTNET_DbgEnableMiniDump": "0"}, flush=True)
         started = time.time()
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
+        # Programs that only wait need no processor
+        with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 1)) as pool:
             results = list(pool.map(lambda i: run(f"{name}.{title}-{i}", dll, mode, extra), range(int(times))))
         wrong = Counter(x[1] for x in results if not x[0])
         count += 1

@@ -1,0 +1,53 @@
+diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
+index 647c99b..d596afc 100644
+--- a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
++++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
+@@ -46,6 +46,21 @@ public class Program
+         {
+             File.Copy(originalAssemblyPath, newAssemblyPath);
+ 
++            if (Environment.GetEnvironmentVariable("NO_UNLOAD") == "1")
++            {
++                // The same work in a context that is not collectible, nothing is unloaded. The file stays open, so it is not deleted
++                Action<AssemblyLoadContext> load = context => context.LoadFromAssemblyPath(newAssemblyPath);
++                load(new AssemblyLoadContext("NotCollectible"));
++                for (int i = 0; i < 3; i++)
++                {
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
++                }
++                Console.WriteLine("REPORT: nothing to unload");
++                WaitBeforeEnd();
++                return;
++            }
++
+             UnloadableAssemblyContext assemblyContext = UnloadableAssemblyContext.Create();
+             assemblyContext.RunWithAssemblyLoadContext(
+                 context =>
+@@ -68,12 +83,17 @@ public class Program
+         }
+         finally
+         {
+-            DeleteAndReport(directoryPath, newAssemblyPath);
++            if (Environment.GetEnvironmentVariable("NO_UNLOAD") != "1")
++                DeleteAndReport(directoryPath, newAssemblyPath);
+         }
+ 
+         Assert.False(Directory.Exists(directoryPath));
++        WaitBeforeEnd();
+     }
+ 
++    // With this variable the threads in the background have nothing left to do when the process ends
++    private static void WaitBeforeEnd() => Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("EXIT_WAIT") ?? "0"));
++
+     private static int UnloadWait => int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0");
+ 
+     private static bool TryDelete(string directoryPath)
+@@ -195,6 +215,7 @@ public class Program
+         Type type = assembly.GetType(nameof(Program), throwOnError: true)!;
+         System.Reflection.MethodInfo method = type.GetMethod(nameof(GetMarker))!;
+         Assert.Equal(nameof(Program), method.Invoke(null, null));
++        WaitBeforeEnd();
+     }
+ 
+     public static bool CanRunParallelFileLoads =>

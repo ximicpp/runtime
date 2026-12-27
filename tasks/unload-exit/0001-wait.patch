@@ -1,0 +1,220 @@
+diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
+index 0b75b8d..647c99b 100644
+--- a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
++++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
+@@ -68,12 +68,108 @@ public class Program
+         }
+         finally
+         {
+-            Directory.Delete(directoryPath, recursive: true);
++            DeleteAndReport(directoryPath, newAssemblyPath);
+         }
+ 
+         Assert.False(Directory.Exists(directoryPath));
+     }
+ 
++    private static int UnloadWait => int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0");
++
++    private static bool TryDelete(string directoryPath)
++    {
++        try
++        {
++            Directory.Delete(directoryPath, recursive: true);
++            return true;
++        }
++        catch (UnauthorizedAccessException)
++        {
++            return false;
++        }
++    }
++
++    private static void DeleteAndReport(string directoryPath, string assemblyPath)
++    {
++        if (TryDelete(directoryPath))
++        {
++            Console.WriteLine("REPORT: deleted at once");
++            return;
++        }
++        Console.WriteLine("REPORT: the file was still open after the unload");
++        for (int i = 1; i <= 100; i++)
++        {
++            Thread.Sleep(30);
++            if (TryDelete(directoryPath))
++            {
++                Console.WriteLine("REPORT: closed later without a collection");
++                return;
++            }
++        }
++        for (int i = 1; i <= 100; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++            Thread.Sleep(30);
++            if (TryDelete(directoryPath))
++            {
++                Console.WriteLine("REPORT: closed later by a collection");
++                return;
++            }
++        }
++        Console.WriteLine("REPORT: STILL OPEN after 6 seconds and 100 collections");
++        UnloadAnother();
++        for (int i = 1; i <= 100; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++            Thread.Sleep(30);
++            if (TryDelete(directoryPath))
++            {
++                Console.WriteLine("REPORT: closed when another assembly was unloaded");
++                break;
++            }
++        }
++        throw new Exception("The file stayed open: " + assemblyPath);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CollectMore(WeakReference context)
++    {
++        System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
++        for (int i = 1; i <= 400; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++            Thread.Sleep(10);
++            if (!context.IsAlive)
++            {
++                Console.WriteLine($"REPORT: the context is gone after {(i == 1 ? "1 more collection" : i <= 10 ? "2 to 10 more collections" : i <= 300 ? "11 to 300 more collections" : "another context was unloaded")}");
++                Console.WriteLine($"DETAIL: {i} collections, {time.ElapsedMilliseconds} ms");
++                return;
++            }
++            if (i == 300)
++            {
++                Console.WriteLine("REPORT: STILL ALIVE after 300 more collections");
++                UnloadAnother();
++            }
++        }
++        Console.WriteLine("REPORT: STILL ALIVE after 400 more collections and the unload of another context");
++        // Ends with a signal, so the native stacks of all threads are kept
++        if (Environment.GetEnvironmentVariable("UNLOAD_ABORT") == "1")
++        {
++            Environment.FailFast("The context is still alive");
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void UnloadAnother()
++    {
++        AssemblyLoadContext other = new AssemblyLoadContext("Other", isCollectible: true);
++        other.LoadFromStream(new MemoryStream(File.ReadAllBytes(typeof(Program).Assembly.Location)));
++        other.Unload();
++    }
++
+     [MethodImpl(MethodImplOptions.NoInlining)]
+     public static string GetMarker() => nameof(Program);
+ 
+@@ -184,9 +280,12 @@ public class Program
+             {
+                 GC.Collect();
+                 GC.WaitForPendingFinalizers();
++                Thread.Sleep(UnloadWait);
+ 
+                 if (i == maxRetries)
+                 {
++                    Console.WriteLine("REPORT: THE RETRY LOOP RAN OUT, alive: " + _weakAssemblyLoadContextReference.IsAlive);
++                    CollectMore(_weakAssemblyLoadContextReference);
+                     Assert.Fail("Could not unload AssemblyLoadContext.");
+                 }
+             }
+diff --git a/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs b/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
+index 786d4cc..6e29ded 100644
+--- a/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
++++ b/src/tests/Loader/CollectibleAssemblies/GenericVirtualMethod/GenericVirtualMethod.cs
+@@ -44,6 +44,7 @@ public class GenericVirtualMethodUnloading
+             {
+                 GC.Collect();
+                 GC.WaitForPendingFinalizers();
++                System.Threading.Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0"));
+             }
+ 
+             Assert.False(context.IsAlive, $"Context {iteration} did not unload.");
+diff --git a/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs b/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs
+index a623b40..1c53f9b 100644
+--- a/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs
++++ b/src/tests/Loader/CollectibleAssemblies/ResolvedFromDifferentContext/ResolvedFromDifferentContext.cs
+@@ -134,6 +134,7 @@ public class Test
+         {
+             GC.Collect();
+             GC.WaitForPendingFinalizers();
++            System.Threading.Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0"));
+         }
+ 
+         Type t = assembly.GetType("TestClass.Class");
+@@ -167,6 +168,21 @@ public class Test
+             {
+                 GC.Collect();
+                 GC.WaitForPendingFinalizers();
++                System.Threading.Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0"));
++            }
++
++            if (Environment.GetEnvironmentVariable("UNLOAD_WAIT") is string wait && wait != "0")
++            {
++                // The loop above ends as soon as alc2 is gone. Does alc1 go away with more collections?
++                Console.WriteLine($"REPORT: after the loop, alc2 alive: {assemblyRef.IsAlive}, alc1 alive: {interfaceAssemblyRef.IsAlive}");
++                int more = 0;
++                for (; (assemblyRef.IsAlive || interfaceAssemblyRef.IsAlive) && (more < 200); more++)
++                {
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
++                    System.Threading.Thread.Sleep(int.Parse(wait));
++                }
++                Console.WriteLine((assemblyRef.IsAlive || interfaceAssemblyRef.IsAlive) ? "REPORT: STILL LOADED after 200 more collections" : $"REPORT: both unloaded after {more} more collections");
+             }
+ 
+             if (assemblyRef.IsAlive)
+diff --git a/src/tests/async/collectible-alc/collectible-alc.cs b/src/tests/async/collectible-alc/collectible-alc.cs
+index 66eb116..e8c8124 100644
+--- a/src/tests/async/collectible-alc/collectible-alc.cs
++++ b/src/tests/async/collectible-alc/collectible-alc.cs
+@@ -23,6 +23,8 @@ public class Async2CollectibleAlc
+             GC.WaitForPendingFinalizers();
+         }
+ 
++        CollectMore(wr);
++
+         Assert.False(wr.IsAlive);
+     }
+ 
+@@ -45,6 +47,8 @@ public class Async2CollectibleAlc
+             GC.WaitForPendingFinalizers();
+         }
+ 
++        CollectMore(collectibleType);
++
+         Assert.False(collectibleType.IsAlive);
+     }
+ 
+@@ -125,6 +129,24 @@ public class Async2CollectibleAlc
+         return typeof(T).Name;
+     }
+ 
++    // Does the object go away with more collections?
++    private static void CollectMore(WeakReference reference)
++    {
++        string? wait = Environment.GetEnvironmentVariable("UNLOAD_WAIT");
++        if (string.IsNullOrEmpty(wait) || wait == "0" || !reference.IsAlive)
++        {
++            return;
++        }
++        int more = 0;
++        for (; reference.IsAlive && more < 200; more++)
++        {
++            System.Threading.Thread.Sleep(int.Parse(wait));
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++        Console.WriteLine(reference.IsAlive ? "REPORT: STILL ALIVE after 200 more collections" : $"REPORT: alive after the loop, gone after {more} more collections");
++    }
++
+     // Task[] to work around a compiler bug
+     private static async Task<string> FooAsync(Task[] t)
+     {
