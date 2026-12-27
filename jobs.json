@@ -1,5 +1,3 @@
 [
-  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-15", "n": 5},
-  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-14", "n": 6},
-  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-26", "n": 7}
+  {"task": "corerun-release-host", "arch": "x64", "os": "windows-2022", "host": "52069843429"}
 ]
