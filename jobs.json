@@ -1,1 +1,1 @@
-[{"task":"handlers-section-mac-tests","arch":"arm64","os":"macos-15"},{"task":"handlers-section-mac","arch":"arm64","os":"macos-15"}]
+[{"task":"pr6-core-checked","arch":"x64","os":"windows-2022"},{"task":"pr6-core-checked","arch":"arm64","os":"windows-11-arm"},{"task":"pr6-core-checked-clang20","arch":"arm64","os":"ubuntu-24.04-arm"}]
