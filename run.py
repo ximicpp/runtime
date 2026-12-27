@@ -136,12 +136,54 @@ def exact_build():
     (results / "after.txt").write_text(text)
 
 
+def show_interpreter_form(configuration, clang):
+    """With a new clang every instruction of the interpreter is a function of its own on Arm64. Shows the functions in the build, and in the same file compiled by clang 18"""
+    def show(name, file, *arguments):
+        names = subprocess.run(["nm", "-C", "--defined-only", str(file)], capture_output=True, text=True).stdout.splitlines()
+        handlers = sorted({l.split(" ", 2)[-1].split("(")[0] for l in names if re.search(r"\bHandler_|[Hh]andlers?::|Combin", l)})
+        single = [l for l in names if "Handler_" in l]
+        print(f"FORM {name}: {len(names)} symbols, {len(single)} functions with Handler_, {len(handlers)} with the names of handlers or combinations, InterpExecMethod: {sum('InterpExecMethod' in l for l in names)}", flush=True)
+        print("  for example", handlers[:4], handlers[-8:], flush=True)
+        return len(single)
+
+    product = repo / f"artifacts/bin/coreclr/{system}.{arch}.{configuration}"
+    library = product / "libcoreclr.so"
+    symbols = next((f for f in (product / "libcoreclr.so.dbg", library) if f.exists()))
+    print(subprocess.run(["readelf", "-p", ".comment", str(library)], capture_output=True, text=True).stdout, flush=True)
+    found = show(f"{symbols.name} of this build, clang {clang}", symbols)
+    objects = repo / f"artifacts/obj/coreclr/{system}.{arch}.{configuration}"
+    commands = subprocess.run(["ninja", "-C", str(objects), "-t", "commands", "coreclr"], capture_output=True, text=True).stdout.splitlines()
+    commands = [c for c in commands if re.search(r"-c \S*interpexec\.cpp$", c.strip())]
+    print(len(commands), "commands compile interpexec.cpp")
+    for command in commands[:1]:
+        for version in (clang, 18):
+            target = pathlib.Path(f"/tmp/interpexec-{version}.o")
+            text = re.sub(r"-o \S+", f"-o {target}", command.replace(f"clang++-{clang}", f"clang++-{version}"))
+            text = re.sub(r"-Werror\S*", "", text)
+            if f"clang++-{version}" not in text:
+                text = re.sub(r"^\S*clang\S*", f"clang++-{version}", text)
+            done = subprocess.run(["bash", "-c", text], cwd=objects, capture_output=True, text=True, errors="replace")
+            print(f"interpexec.cpp with clang {version}: exit code {done.returncode}", done.stderr[-1500:], flush=True)
+            if done.returncode == 0:
+                show(f"interpexec.cpp.o, clang {version}", target)
+    if found < 200:
+        sys.exit(f"Only {found} functions with Handler_, this is not the form with one function per instruction")
+
+
 def single_build():
     """A task with one build only. Its script does everything else"""
     configuration = settings.get("configuration", "Release")
     properties = f"/p:Subset={settings['release']} /p:Configuration=Release /p:RuntimeConfiguration={configuration} /p:TargetArchitecture={arch} {settings.get('arguments', '')}"
     if UNIX:
-        code = run("./build.sh", "-s", settings["release"], "-c", "Release", "-rc", configuration, "-arch", arch, *settings.get("arguments", "").split(), check=False)
+        clang = settings.get("clang")
+        if clang:
+            # From the normal package source of Ubuntu
+            run("sudo", "apt-get", "update", "-q")
+            run("sudo", "apt-get", "install", "-y", "-q", f"clang-{clang}", f"lld-{clang}", f"llvm-{clang}", f"libclang-rt-{clang}-dev")
+            run(f"clang-{clang}", "--version")
+        code = run("./build.sh", "-s", settings["release"], "-c", "Release", "-rc", configuration, "-arch", arch, *([f"-clang{clang}"] if clang else []), *settings.get("arguments", "").split(), check=False)
+        if clang and not code:
+            show_interpreter_form(configuration, clang)
     else:
         code = run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
                    f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build {properties}; exit $LASTEXITCODE", check=False)
