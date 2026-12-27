@@ -1,0 +1,327 @@
+diff --git a/src/coreclr/vm/amd64/asmconstants.h b/src/coreclr/vm/amd64/asmconstants.h
+index d6dd8a208dd1..39ae4f61c105 100644
+--- a/src/coreclr/vm/amd64/asmconstants.h
++++ b/src/coreclr/vm/amd64/asmconstants.h
+@@ -614,6 +614,9 @@ ASMCONSTANTS_C_ASSERT_OFFSET(PROFILE_PLATFORM_SPECIFIC_DATA, flags)
+ #undef ASMCONSTANTS_C_ASSERT_OFFSET
+ #endif  // PROFILING_SUPPORTED
+ 
++#define OFFSETOF__DelegateObject___methodPtrAux 0x20
++ASMCONSTANTS_C_ASSERT(OFFSETOF__DelegateObject___methodPtrAux == offsetof(DelegateObject, _methodPtrAux));
++
+ #undef ASMCONSTANTS_RUNTIME_ASSERT
+ #undef ASMCONSTANTS_C_ASSERT
+ #ifndef UNIX_AMD64_ABI
+diff --git a/src/coreclr/vm/amd64/unixasmhelpers.S b/src/coreclr/vm/amd64/unixasmhelpers.S
+index 53115def14a2..bc5e4e841187 100644
+--- a/src/coreclr/vm/amd64/unixasmhelpers.S
++++ b/src/coreclr/vm/amd64/unixasmhelpers.S
+@@ -163,3 +163,21 @@ LEAF_ENTRY JIT_PatchpointForced, _TEXT
+ LEAF_END JIT_PatchpointForced, _TEXT
+ 
+ #endif // FEATURE_TIERED_COMPILATION
++
++#ifndef FEATURE_DYNAMIC_CODE_COMPILED
++// ------------------------------------------------------------------
++// Delegate shuffle thunk for signatures without stack arguments: drops the delegate from the arguments and jumps to
++// its _methodPtrAux.
++//
++// rdi = delegate
++LEAF_ENTRY DelegateShuffleThunk, _TEXT
++        mov     rax, [rdi + OFFSETOF__DelegateObject___methodPtrAux]
++        lea     r11, [rdi + OFFSETOF__DelegateObject___methodPtrAux] // indirection cell for open virtual delegates
++        mov     rdi, rsi
++        mov     rsi, rdx
++        mov     rdx, rcx
++        mov     rcx, r8
++        mov     r8, r9
++        jmp     rax
++LEAF_END DelegateShuffleThunk, _TEXT
++#endif // !FEATURE_DYNAMIC_CODE_COMPILED
+diff --git a/src/coreclr/vm/arm64/asmconstants.h b/src/coreclr/vm/arm64/asmconstants.h
+index 361b31c8fba6..c5280636da7d 100644
+--- a/src/coreclr/vm/arm64/asmconstants.h
++++ b/src/coreclr/vm/arm64/asmconstants.h
+@@ -333,5 +333,8 @@ ASMCONSTANTS_C_ASSERT_OFFSET(PROFILE_PLATFORM_SPECIFIC_DATA, buffer)
+ #undef ASMCONSTANTS_C_ASSERT_OFFSET
+ #endif  // PROFILING_SUPPORTED
+ 
++#define OFFSETOF__DelegateObject___methodPtrAux 0x20
++ASMCONSTANTS_C_ASSERT(OFFSETOF__DelegateObject___methodPtrAux == offsetof(DelegateObject, _methodPtrAux));
++
+ #undef ASMCONSTANTS_RUNTIME_ASSERT
+ #undef ASMCONSTANTS_C_ASSERT
+diff --git a/src/coreclr/vm/arm64/asmhelpers.S b/src/coreclr/vm/arm64/asmhelpers.S
+index 134d2a3e7981..b304d479c318 100644
+--- a/src/coreclr/vm/arm64/asmhelpers.S
++++ b/src/coreclr/vm/arm64/asmhelpers.S
+@@ -3376,3 +3376,23 @@ NESTED_ENTRY IL_Rethrow, _TEXT, NoHandler
+     // Should never return
+     brk     #0
+ NESTED_END IL_Rethrow, _TEXT
++
++#ifndef FEATURE_DYNAMIC_CODE_COMPILED
++// ------------------------------------------------------------------
++// Delegate shuffle thunk for signatures without stack arguments: drops the delegate from the arguments and jumps to
++// its _methodPtrAux.
++//
++// x0 = delegate
++LEAF_ENTRY DelegateShuffleThunk, _TEXT
++    ldr     x16, [x0, #OFFSETOF__DelegateObject___methodPtrAux]
++    add     x11, x0, #OFFSETOF__DelegateObject___methodPtrAux // indirection cell for open virtual delegates
++    mov     x0, x1
++    mov     x1, x2
++    mov     x2, x3
++    mov     x3, x4
++    mov     x4, x5
++    mov     x5, x6
++    mov     x6, x7
++    EPILOG_BRANCH_REG x16
++LEAF_END DelegateShuffleThunk, _TEXT
++#endif // !FEATURE_DYNAMIC_CODE_COMPILED
+diff --git a/src/coreclr/vm/comdelegate.cpp b/src/coreclr/vm/comdelegate.cpp
+index 2db5b24ce58a..3c95bd8dd1b9 100644
+--- a/src/coreclr/vm/comdelegate.cpp
++++ b/src/coreclr/vm/comdelegate.cpp
+@@ -913,6 +913,12 @@ static bool NeedsClosedStaticRetBufThunk(MethodDesc* pTargetMD)
+ #endif
+ }
+ 
++#if !defined(FEATURE_DYNAMIC_CODE_COMPILED) && defined(TARGET_UNIX) && (defined(TARGET_AMD64) || defined(TARGET_ARM64))
++#define HAS_FIXED_SHUFFLE_THUNK
++// Moves all general purpose argument registers down by one and jumps to _methodPtrAux.
++extern "C" void STDCALL DelegateShuffleThunk();
++#endif
++
+ static PCODE SetupShuffleThunk(MethodTable * pDelMT, MethodDesc *pTargetMeth)
+ {
+     CONTRACTL
+@@ -954,6 +960,14 @@ static PCODE SetupShuffleThunk(MethodTable * pDelMT, MethodDesc *pTargetMeth)
+     else
+ #endif // FEATURE_PORTABLE_SHUFFLE_THUNKS || TARGET_X86
+     {
++#ifdef HAS_FIXED_SHUFFLE_THUNK
++        // Without stack arguments, dropping the delegate only moves the general purpose arguments down by one register.
++        MetaSig sig(pMD);
++        ArgIterator argit(&sig);
++        if (!isInstRetBuff && argit.SizeOfArgStack() == 0)
++            pShuffleThunk = GetEEFuncEntryPoint(DelegateShuffleThunk);
++        else
++#endif // HAS_FIXED_SHUFFLE_THUNK
+         pShuffleThunk = CreateILDelegateShuffleThunk(pMD, isInstRetBuff);
+     }
+ 
+diff --git a/src/tests/baseservices/delegates/ShuffleThunks/ShuffleThunks.cs b/src/tests/baseservices/delegates/ShuffleThunks/ShuffleThunks.cs
+new file mode 100644
+index 000000000000..4bea7ca68ed1
+--- /dev/null
++++ b/src/tests/baseservices/delegates/ShuffleThunks/ShuffleThunks.cs
+@@ -0,0 +1,197 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++// Delegates of static methods and open instance delegates have to remove the delegate object from the arguments.
++// Open virtual delegates also need the delegate itself to find the target. Covers signatures whose arguments
++// all stay in registers and signatures with stack arguments.
++public class ShuffleThunks
++{
++    public struct TwoInts { public int A, B; }
++    public struct DoubleLong { public double D; public long L; }
++    public struct ObjectDouble { public object O; public double D; }
++    public struct ThreeFloats { public float X, Y, Z; }
++    public struct FourLongs { public long A, B, C, D; }
++
++    private delegate void NoArguments();
++    private delegate long FiveLongs(long a, long b, long c, long d, long e);
++    private delegate long SevenLongs(long a, long b, long c, long d, long e, long f, long g);
++    private delegate string Mixed(double a, int b, string c, float d, byte e);
++    private delegate string Structs(DoubleLong a, ThreeFloats b, TwoInts c, ObjectDouble d);
++    private delegate string StackStructs(int a, DoubleLong b, ObjectDouble c, FourLongs d, DoubleLong e, short f);
++    private delegate FourLongs ReturnBuffer(long a, object b);
++    private delegate ref int RefReturn(ref int a, in long b, out string c);
++    private delegate Int128 Int128s(int a, Int128 b, Int128 c);
++
++    private delegate string OpenInstance(Base self, int a, string b);
++    private delegate FourLongs OpenReturnBuffer(Base self, long a);
++    private delegate string OpenInterface(IFoo self, int a, string b);
++    private delegate string OpenSevenLongs(Base self, long a, long b, long c, long d, long e, long f, long g);
++
++    public interface IFoo
++    {
++        string InterfaceMethod(int a, string b);
++    }
++
++    public class Base : IFoo
++    {
++        public int Value;
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public string Instance(int a, string b) => $"Instance {Value} {a} {b}";
++        public virtual string Virtual(int a, string b) => $"Base {Value} {a} {b}";
++        public virtual FourLongs VirtualReturnBuffer(long a) => new FourLongs { A = Value, B = a, C = 3, D = 4 };
++        public virtual string VirtualSevenLongs(long a, long b, long c, long d, long e, long f, long g)
++            => $"Base {Value} {a} {b} {c} {d} {e} {f} {g}";
++        public virtual string InterfaceMethod(int a, string b) => $"Base.InterfaceMethod {Value} {a} {b}";
++    }
++
++    public class Derived : Base
++    {
++        public override string Virtual(int a, string b) => $"Derived {Value} {a} {b}";
++        public override FourLongs VirtualReturnBuffer(long a) => new FourLongs { A = -Value, B = -a, C = -3, D = -4 };
++        public override string VirtualSevenLongs(long a, long b, long c, long d, long e, long f, long g)
++            => $"Derived {Value} {a} {b} {c} {d} {e} {f} {g}";
++        public override string InterfaceMethod(int a, string b) => $"Derived.InterfaceMethod {Value} {a} {b}";
++    }
++
++    private static int s_calls;
++
++    [Fact]
++    public static void StaticTargets()
++    {
++        s_calls = 0;
++        NoArguments noArguments = NoArgumentsTarget;
++        noArguments();
++        Assert.Equal(1, s_calls);
++
++        FiveLongs fiveLongs = FiveLongsTarget;
++        Assert.Equal(54321, fiveLongs(1, 2, 3, 4, 5));
++        SevenLongs sevenLongs = SevenLongsTarget;
++        Assert.Equal(7654321, sevenLongs(1, 2, 3, 4, 5, 6, 7));
++
++        Mixed mixed = MixedTarget;
++        Assert.Equal("1.5 2 c 4.5 5", mixed(1.5, 2, "c", 4.5f, 5));
++
++        DoubleLong doubleLong = new() { D = 1.5, L = 2 };
++        ObjectDouble objectDouble = new() { O = "o", D = 8.5 };
++        FourLongs fourLongs = new() { A = 9, B = 10, C = 11, D = 12 };
++        Structs structs = StructsTarget;
++        Assert.Equal("1.5 2 3.5 4.5 5.5 6 7 o 8.5",
++            structs(doubleLong, new ThreeFloats { X = 3.5f, Y = 4.5f, Z = 5.5f }, new TwoInts { A = 6, B = 7 }, objectDouble));
++        StackStructs stackStructs = StackStructsTarget;
++        Assert.Equal("1 1.5 2 o 8.5 9 10 11 12 1.5 2 -3", stackStructs(1, doubleLong, objectDouble, fourLongs, doubleLong, -3));
++
++        ReturnBuffer returnBuffer = ReturnBufferTarget;
++        AssertEqual((1, 2, 3, 4), returnBuffer(1, "ab"));
++
++        int value = 1;
++        RefReturn refReturn = RefReturnTarget;
++        ref int result = ref refReturn(ref value, 2, out string text);
++        result += 10;
++        Assert.Equal(13, value);
++        Assert.Equal("2", text);
++
++        Int128s int128s = Int128sTarget;
++        Assert.Equal(((Int128)5 << 70) + 4, int128s(1, (Int128)5 << 70, 3));
++    }
++
++    [Theory]
++    [InlineData(false)]
++    [InlineData(true)]
++    public static void OpenInstanceTargets(bool derived)
++    {
++        Base target = derived ? new Derived() : new Base();
++        target.Value = 5;
++        string name = derived ? "Derived" : "Base";
++
++        // Each delegate gets a second target of the other type to make sure that a virtual target isn't remembered.
++        Base other = derived ? new Base() : new Derived();
++        string otherName = derived ? "Base" : "Derived";
++
++        OpenInstance instance = typeof(Base).GetMethod(nameof(Base.Instance)).CreateDelegate<OpenInstance>();
++        Assert.Equal("Instance 5 1 b", instance(target, 1, "b"));
++
++        OpenInstance virtualMethod = typeof(Base).GetMethod(nameof(Base.Virtual)).CreateDelegate<OpenInstance>();
++        Assert.Equal($"{name} 5 1 b", virtualMethod(target, 1, "b"));
++        Assert.Equal($"{otherName} 0 2 c", virtualMethod(other, 2, "c"));
++
++        OpenReturnBuffer returnBuffer = typeof(Base).GetMethod(nameof(Base.VirtualReturnBuffer)).CreateDelegate<OpenReturnBuffer>();
++        AssertEqual(derived ? (-5, -1, -3, -4) : (5, 1, 3, 4), returnBuffer(target, 1));
++
++        OpenInterface interfaceMethod = typeof(IFoo).GetMethod(nameof(IFoo.InterfaceMethod)).CreateDelegate<OpenInterface>();
++        Assert.Equal($"{name}.InterfaceMethod 5 1 b", interfaceMethod(target, 1, "b"));
++        Assert.Equal($"{otherName}.InterfaceMethod 0 2 c", interfaceMethod(other, 2, "c"));
++
++        OpenSevenLongs sevenLongs = typeof(Base).GetMethod(nameof(Base.VirtualSevenLongs)).CreateDelegate<OpenSevenLongs>();
++        Assert.Equal($"{name} 5 1 2 3 4 5 6 7", sevenLongs(target, 1, 2, 3, 4, 5, 6, 7));
++
++        Assert.Throws<NullReferenceException>(() => virtualMethod(null, 1, "b"));
++    }
++
++    [Fact]
++    public static void MulticastTargets()
++    {
++        s_calls = 0;
++        NoArguments several = NoArgumentsTarget;
++        several += NoArgumentsTarget;
++        several += static () => s_calls += 10;
++        several();
++        Assert.Equal(12, s_calls);
++    }
++
++    [Fact]
++    public static void ExceptionFromStaticTarget()
++    {
++        Action<int, string> throws = ThrowingTarget;
++        ArgumentException exception = Assert.Throws<ArgumentException>(() => throws(1, "b"));
++        Assert.Equal("1 b", exception.Message);
++    }
++
++    private static void AssertEqual((long, long, long, long) expected, FourLongs actual)
++        => Assert.Equal(expected, (actual.A, actual.B, actual.C, actual.D));
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void NoArgumentsTarget() => s_calls++;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long FiveLongsTarget(long a, long b, long c, long d, long e)
++        => a + 10 * b + 100 * c + 1000 * d + 10000 * e;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long SevenLongsTarget(long a, long b, long c, long d, long e, long f, long g)
++        => a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f + 1000000 * g;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static string MixedTarget(double a, int b, string c, float d, byte e)
++        => FormattableString.Invariant($"{a} {b} {c} {d} {e}");
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static string StructsTarget(DoubleLong a, ThreeFloats b, TwoInts c, ObjectDouble d)
++        => FormattableString.Invariant($"{a.D} {a.L} {b.X} {b.Y} {b.Z} {c.A} {c.B} {d.O} {d.D}");
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static string StackStructsTarget(int a, DoubleLong b, ObjectDouble c, FourLongs d, DoubleLong e, short f)
++        => FormattableString.Invariant($"{a} {b.D} {b.L} {c.O} {c.D} {d.A} {d.B} {d.C} {d.D} {e.D} {e.L} {f}");
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static FourLongs ReturnBufferTarget(long a, object b)
++        => new FourLongs { A = a, B = ((string)b).Length, C = 3, D = 4 };
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static ref int RefReturnTarget(ref int a, in long b, out string c)
++    {
++        c = b.ToString();
++        a += (int)b;
++        return ref a;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Int128 Int128sTarget(int a, Int128 b, Int128 c) => a + b + c;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void ThrowingTarget(int a, string b) => throw new ArgumentException($"{a} {b}");
++}
+diff --git a/src/tests/baseservices/delegates/ShuffleThunks/ShuffleThunks.csproj b/src/tests/baseservices/delegates/ShuffleThunks/ShuffleThunks.csproj
+new file mode 100644
+index 000000000000..a8f3a8b5f02d
+--- /dev/null
++++ b/src/tests/baseservices/delegates/ShuffleThunks/ShuffleThunks.csproj
+@@ -0,0 +1,5 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <ItemGroup>
++    <Compile Include="ShuffleThunks.cs" />
++  </ItemGroup>
++</Project>
