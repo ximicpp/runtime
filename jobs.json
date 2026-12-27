@@ -1,3 +1,4 @@
 [
-  {"task": "r46-x64-stress", "arch": "x64", "os": "windows-2022"}
+  {"task": "delegate-arguments-unix-x64", "arch": "x64", "os": "macos-15-intel"},
+  {"task": "delegate-arguments-unix-x64-release", "arch": "x64", "os": "macos-15-intel"}
 ]

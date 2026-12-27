@@ -1,0 +1,277 @@
+diff --git a/src/coreclr/vm/comdelegate.cpp b/src/coreclr/vm/comdelegate.cpp
+index 2db5b24ce58..c56d16b1e5b 100644
+--- a/src/coreclr/vm/comdelegate.cpp
++++ b/src/coreclr/vm/comdelegate.cpp
+@@ -87,7 +87,6 @@ class ShuffleIterator
+         if (m_currentEightByte < m_argLocDesc->m_eightByteInfo.GetNumEightBytes())
+         {
+             SystemVClassificationType eightByte = m_argLocDesc->m_eightByteInfo.GetEightByteClassification(m_currentEightByte);
+-            unsigned int eightByteSize = m_argLocDesc->m_eightByteInfo.GetEightByteSize(m_currentEightByte);
+ 
+             m_currentEightByte++;
+ 
+@@ -101,10 +100,6 @@ class ShuffleIterator
+                 m_currentFloatRegIndex++;
+ 
+                 mask |= ShuffleEntry::FPREGMASK;
+-                if (eightByteSize == 4)
+-                {
+-                    mask |= ShuffleEntry::FPSINGLEMASK;
+-                }
+             }
+             else
+             {
+@@ -741,9 +736,7 @@ BOOL GenerateShuffleArray(MethodDesc* pInvoke, MethodDesc *pTargetMeth, SArray<S
+                 }
+                 else if (offset & ShuffleEntry::REGMASK)
+                 {
+-                    const char* type = (offset & ShuffleEntry::FPREGMASK)
+-                        ? ((offset & ShuffleEntry::FPSINGLEMASK) ? "single-FP register" : "FP register")
+-                        : "integer register";
++                    const char* type = (offset & ShuffleEntry::FPREGMASK) ? "FP register" : "integer register";
+                     return { type, offset & ShuffleEntry::OFSREGMASK };
+                 }
+                 else
+diff --git a/src/coreclr/vm/comdelegate.h b/src/coreclr/vm/comdelegate.h
+index 0f430c21091..68bc4ed55ce 100644
+--- a/src/coreclr/vm/comdelegate.h
++++ b/src/coreclr/vm/comdelegate.h
+@@ -153,7 +153,6 @@ struct ShuffleEntry
+     enum {
+         REGMASK      = 0x8000, // Register offset bit
+         FPREGMASK    = 0x4000, // Floating point register bit
+-        FPSINGLEMASK = 0x2000, // Single precising floating point register
+         OFSMASK      = 0x7fff, // Mask to get stack offset
+         OFSREGMASK   = 0x1fff, // Mask to get register index
+         SENTINEL     = 0xffff, // Indicates end of shuffle array
+diff --git a/src/coreclr/vm/i386/stublinkerx86.cpp b/src/coreclr/vm/i386/stublinkerx86.cpp
+index d420a275ec4..83ad0888bf8 100644
+--- a/src/coreclr/vm/i386/stublinkerx86.cpp
++++ b/src/coreclr/vm/i386/stublinkerx86.cpp
+@@ -393,24 +393,6 @@ VOID StubLinkerCPU::X64EmitMovSDToMem(X86Reg Xmmreg, X86Reg baseReg, int32_t ofs
+     X64EmitMovXmmWorker(0xF2, 0x11, Xmmreg, baseReg, ofs);
+ }
+ 
+-//---------------------------------------------------------------
+-// movss XmmN, [baseReg + offset]
+-//---------------------------------------------------------------
+-VOID StubLinkerCPU::X64EmitMovSSFromMem(X86Reg Xmmreg, X86Reg baseReg, int32_t ofs)
+-{
+-    STANDARD_VM_CONTRACT;
+-    X64EmitMovXmmWorker(0xF3, 0x10, Xmmreg, baseReg, ofs);
+-}
+-
+-//---------------------------------------------------------------
+-// movss [baseReg + offset], XmmN
+-//---------------------------------------------------------------
+-VOID StubLinkerCPU::X64EmitMovSSToMem(X86Reg Xmmreg, X86Reg baseReg, int32_t ofs)
+-{
+-    STANDARD_VM_CONTRACT;
+-    X64EmitMovXmmWorker(0xF3, 0x11, Xmmreg, baseReg, ofs);
+-}
+-
+ VOID StubLinkerCPU::X64EmitMovqRegXmm(X86Reg reg, X86Reg Xmmreg)
+ {
+     STANDARD_VM_CONTRACT;
+@@ -1072,9 +1054,18 @@ VOID StubLinkerCPU::EmitShuffleThunk(ShuffleEntry *pShuffleEntryArray)
+         {
+             if (pEntry->dstofs & ShuffleEntry::REGMASK)
+             {
+-                // movq dstReg, xmm8
+                 int dstRegIndex = pEntry->dstofs & ShuffleEntry::OFSREGMASK;
+-                X64EmitMovqRegXmm(c_argRegs[dstRegIndex], (X86Reg)kXMM8);
++
++                if (pEntry->dstofs & ShuffleEntry::FPREGMASK)
++                {
++                    // movaps dstReg, xmm8
++                    X64EmitMovXmmXmm((X86Reg)(kXMM0 + dstRegIndex), (X86Reg)kXMM8);
++                }
++                else
++                {
++                    // movq dstReg, xmm8
++                    X64EmitMovqRegXmm(c_argRegs[dstRegIndex], (X86Reg)kXMM8);
++                }
+             }
+             else
+             {
+@@ -1087,9 +1078,18 @@ VOID StubLinkerCPU::EmitShuffleThunk(ShuffleEntry *pShuffleEntryArray)
+         {
+             if (pEntry->srcofs & ShuffleEntry::REGMASK)
+             {
+-                // movq xmm8, srcReg
+                 int srcRegIndex = pEntry->srcofs & ShuffleEntry::OFSREGMASK;
+-                X64EmitMovqXmmReg((X86Reg)kXMM8, c_argRegs[srcRegIndex]);
++
++                if (pEntry->srcofs & ShuffleEntry::FPREGMASK)
++                {
++                    // movaps xmm8, srcReg
++                    X64EmitMovXmmXmm((X86Reg)kXMM8, (X86Reg)(kXMM0 + srcRegIndex));
++                }
++                else
++                {
++                    // movq xmm8, srcReg
++                    X64EmitMovqXmmReg((X86Reg)kXMM8, c_argRegs[srcRegIndex]);
++                }
+             }
+             else
+             {
+@@ -1129,16 +1129,8 @@ VOID StubLinkerCPU::EmitShuffleThunk(ShuffleEntry *pShuffleEntryArray)
+ 
+                 if (pEntry->srcofs & ShuffleEntry::FPREGMASK)
+                 {
+-                    if (pEntry->dstofs & ShuffleEntry::FPSINGLEMASK)
+-                    {
+-                        // movss [rax + dst], srcReg
+-                        X64EmitMovSSToMem((X86Reg)(kXMM0 + srcRegIndex), SCRATCH_REGISTER_X86REG, dstOffset);
+-                    }
+-                    else
+-                    {
+-                        // movsd [rax + dst], srcReg
+-                        X64EmitMovSDToMem((X86Reg)(kXMM0 + srcRegIndex), SCRATCH_REGISTER_X86REG, dstOffset);
+-                    }
++                    // movsd [rax + dst], srcReg
++                    X64EmitMovSDToMem((X86Reg)(kXMM0 + srcRegIndex), SCRATCH_REGISTER_X86REG, dstOffset);
+                 }
+                 else
+                 {
+@@ -1157,16 +1149,8 @@ VOID StubLinkerCPU::EmitShuffleThunk(ShuffleEntry *pShuffleEntryArray)
+ 
+             if (pEntry->dstofs & ShuffleEntry::FPREGMASK)
+             {
+-                if (pEntry->dstofs & ShuffleEntry::FPSINGLEMASK)
+-                {
+-                    // movss dstReg, [rax + src]
+-                    X64EmitMovSSFromMem((X86Reg)(kXMM0 + dstRegIndex), SCRATCH_REGISTER_X86REG, srcOffset);
+-                }
+-                else
+-                {
+-                    // movsd dstReg, [rax + src]
+-                    X64EmitMovSDFromMem((X86Reg)(kXMM0 + dstRegIndex), SCRATCH_REGISTER_X86REG, srcOffset);
+-                }
++                // movsd dstReg, [rax + src]
++                X64EmitMovSDFromMem((X86Reg)(kXMM0 + dstRegIndex), SCRATCH_REGISTER_X86REG, srcOffset);
+             }
+             else
+             {
+diff --git a/src/coreclr/vm/i386/stublinkerx86.h b/src/coreclr/vm/i386/stublinkerx86.h
+index 9c5592b3d91..8b06d1a3ff5 100644
+--- a/src/coreclr/vm/i386/stublinkerx86.h
++++ b/src/coreclr/vm/i386/stublinkerx86.h
+@@ -118,8 +118,6 @@ class StubLinkerCPU : public StubLinker
+         VOID X64EmitMovXmmXmm(X86Reg destXmmreg, X86Reg srcXmmReg);
+         VOID X64EmitMovSDFromMem(X86Reg Xmmreg, X86Reg baseReg, int32_t ofs = 0);
+         VOID X64EmitMovSDToMem(X86Reg Xmmreg, X86Reg baseReg, int32_t ofs = 0);
+-        VOID X64EmitMovSSFromMem(X86Reg Xmmreg, X86Reg baseReg, int32_t ofs = 0);
+-        VOID X64EmitMovSSToMem(X86Reg Xmmreg, X86Reg baseReg, int32_t ofs = 0);
+         VOID X64EmitMovqRegXmm(X86Reg reg, X86Reg Xmmreg);
+         VOID X64EmitMovqXmmReg(X86Reg Xmmreg, X86Reg reg);
+ 
+diff --git a/src/tests/Regressions/coreclr/GitHub_134217/test134217.cs b/src/tests/Regressions/coreclr/GitHub_134217/test134217.cs
+new file mode 100644
+index 00000000000..29f32332606
+--- /dev/null
++++ b/src/tests/Regressions/coreclr/GitHub_134217/test134217.cs
+@@ -0,0 +1,89 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System.Runtime.CompilerServices;
++using Xunit;
++
++// On Unix x64, a struct that needs both an integer and a floating point register is passed on the stack to the delegate
++// when the delegate object takes the last integer register, but in registers to a static target. The shuffle thunk then
++// has to move the floating point arguments too.
++public class Test134217
++{
++    public struct DoubleLong
++    {
++        public double D;
++        public long L;
++    }
++
++    public struct FloatFloatInt
++    {
++        public float F1;
++        public float F2;
++        public int I;
++    }
++
++    public struct Float
++    {
++        public float F;
++    }
++
++    private delegate void CycleDelegate(long l1, long l2, long l3, long l4, long l5, DoubleLong s,
++        double d1, double d2, double d3, double d4, double d5, double d6, double d7, double d8);
++
++    private delegate void ShortCycleDelegate(double d1, double d2, double d3, double d4, double d5, double d6, double d7,
++        long l1, long l2, long l3, long l4, long l5, DoubleLong s, double d8);
++
++    private delegate void MixedSizesDelegate(int i1, int i2, int i3, int i4, int i5, FloatFloatInt s, Float f);
++
++    // stack[0] -> xmm0 -> xmm1 -> ... -> xmm7 -> stack[0]
++    [Fact]
++    public static void FloatingPointRegistersInCycle()
++    {
++        CycleDelegate del = CycleTarget;
++        del(1, 2, 3, 4, 5, new DoubleLong { D = 6.5, L = 7 }, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CycleTarget(long l1, long l2, long l3, long l4, long l5, DoubleLong s,
++        double d1, double d2, double d3, double d4, double d5, double d6, double d7, double d8)
++    {
++        Assert.Equal((1, 2, 3, 4, 5), (l1, l2, l3, l4, l5));
++        Assert.Equal((6.5, 7), (s.D, s.L));
++        Assert.Equal((8.5, 9.5, 10.5, 11.5), (d1, d2, d3, d4));
++        Assert.Equal((12.5, 13.5, 14.5, 15.5), (d5, d6, d7, d8));
++    }
++
++    // stack[0] -> xmm7 -> stack[0]
++    [Fact]
++    public static void LastFloatingPointRegisterInCycle()
++    {
++        ShortCycleDelegate del = ShortCycleTarget;
++        del(1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8, 9, 10, 11, 12, new DoubleLong { D = 13.5, L = 14 }, 15.5);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void ShortCycleTarget(double d1, double d2, double d3, double d4, double d5, double d6, double d7,
++        long l1, long l2, long l3, long l4, long l5, DoubleLong s, double d8)
++    {
++        Assert.Equal((1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5), (d1, d2, d3, d4, d5, d6, d7));
++        Assert.Equal((8, 9, 10, 11, 12), (l1, l2, l3, l4, l5));
++        Assert.Equal((13.5, 14), (s.D, s.L));
++        Assert.Equal(15.5, d8);
++    }
++
++    // xmm0 holds the 4 bytes of f before the shuffle and the 8 bytes of s.F1 and s.F2 after it.
++    [Fact]
++    public static void FloatingPointRegisterWithDifferentSizes()
++    {
++        MixedSizesDelegate del = MixedSizesTarget;
++        del(1, 2, 3, 4, 5, new FloatFloatInt { F1 = 6.5f, F2 = 7.5f, I = 8 }, new Float { F = 9.5f });
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void MixedSizesTarget(int i1, int i2, int i3, int i4, int i5, FloatFloatInt s, Float f)
++    {
++        Assert.Equal((1, 2, 3, 4, 5), (i1, i2, i3, i4, i5));
++        Assert.Equal((6.5f, 7.5f, 8), (s.F1, s.F2, s.I));
++        Assert.Equal(9.5f, f.F);
++    }
++}
+diff --git a/src/tests/Regressions/coreclr/GitHub_134217/test134217.csproj b/src/tests/Regressions/coreclr/GitHub_134217/test134217.csproj
+new file mode 100644
+index 00000000000..ad41e371f0a
+--- /dev/null
++++ b/src/tests/Regressions/coreclr/GitHub_134217/test134217.csproj
+@@ -0,0 +1,5 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <ItemGroup>
++    <Compile Include="test134217.cs" />
++  </ItemGroup>
++</Project>
+-- 
+2.43.0
+

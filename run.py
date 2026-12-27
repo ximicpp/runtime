@@ -13,9 +13,9 @@ system = "osx" if MAC else "linux" if UNIX else "windows"
 repo = pathlib.Path(os.environ.get("REPO", r"C:\r"))
 results = pathlib.Path(os.environ.get("RESULTS", r"C:\results"))
 # Only tasks with one build can have tests of a Release build
-flavor = settings.get("configuration", "Release") if "release" in settings and "tests" in settings else "Checked"
+flavor = settings.get("configuration", "Release") if "release" in settings and "tests" in settings else settings.get("runtime", "Checked")
 layout = repo / f"artifacts/tests/coreclr/{system}.{arch}.{flavor}"
-product = repo / f"artifacts/bin/coreclr/{system}.{arch}.Checked"
+product = repo / f"artifacts/bin/coreclr/{system}.{arch}.{settings.get('runtime', 'Checked')}"
 
 
 def run(*command, cwd=repo, env=None, check=True):
@@ -32,10 +32,10 @@ def disk(when):
 
 def build(subset):
     if UNIX:
-        run("./build.sh", "-s", subset, "-rc", "Checked", "-lc", "Release", "-arch", arch)
+        run("./build.sh", "-s", subset, "-rc", settings.get("runtime", "Checked"), "-lc", "Release", "-arch", arch)
         disk(f"after {subset}")
         return
-    arguments = f"/p:Subset={subset} /p:RuntimeConfiguration=Checked /p:LibrariesConfiguration=Release /p:TargetArchitecture={arch}"
+    arguments = f"/p:Subset={subset} /p:RuntimeConfiguration={settings.get('runtime', 'Checked')} /p:LibrariesConfiguration=Release /p:TargetArchitecture={arch}"
     run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
         f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build {arguments}; exit $LASTEXITCODE")
     disk(f"after {subset}")
