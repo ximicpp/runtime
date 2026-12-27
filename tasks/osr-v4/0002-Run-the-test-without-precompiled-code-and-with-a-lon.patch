@@ -1,0 +1,29 @@
+diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.cs b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+index c1fd60e2829..e7875edd3aa 100644
+--- a/src/tests/JIT/opt/OSR/backgroundcompilation.cs
++++ b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+@@ -45,7 +45,7 @@ private static long Loop(int[] values, out int passes)
+ 
+             if (s_osrMethodLoaded)
+                 passesAfterLoad++;
+-            else if (Stopwatch.GetElapsedTime(startTimestamp).TotalSeconds > 60)
++            else if (Stopwatch.GetElapsedTime(startTimestamp).TotalMinutes > 5) // Long enough for GC stress
+                 break;
+         }
+ 
+diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.csproj b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
+index 5480a4ace61..81ac2123a90 100644
+--- a/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
++++ b/src/tests/JIT/opt/OSR/backgroundcompilation.csproj
+@@ -7,6 +7,8 @@
+     <NativeAotIncompatible>true</NativeAotIncompatible>
+     <!-- Interpreted code is not tiered -->
+     <InterpreterIncompatible>true</InterpreterIncompatible>
++    <!-- Precompiled code has no patchpoints -->
++    <CrossGenTest>false</CrossGenTest>
+     <!-- Needs the JIT and threads -->
+     <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
+   </PropertyGroup>
+-- 
+2.54.0 (Apple Git-157)
+

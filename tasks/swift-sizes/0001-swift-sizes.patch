@@ -1,0 +1,317 @@
+diff --git a/src/coreclr/vm/arm64/asmhelpers.S b/src/coreclr/vm/arm64/asmhelpers.S
+diff --git a/src/coreclr/vm/callstubgenerator.cpp b/src/coreclr/vm/callstubgenerator.cpp
+index 647c157ae97..e45391fcc4c 100644
+--- a/src/coreclr/vm/callstubgenerator.cpp
++++ b/src/coreclr/vm/callstubgenerator.cpp
+@@ -309,6 +309,9 @@ extern "C" void Load_D5_AtOffset();
+ extern "C" void Load_D6_AtOffset();
+ extern "C" void Load_D7_AtOffset();
+ extern "C" void Load_Stack_AtOffset();
++extern "C" void Load_Stack_1B_AtOffset();
++extern "C" void Load_Stack_2B_AtOffset();
++extern "C" void Load_Stack_4B_AtOffset();
+ extern "C" void Store_Stack_AtOffset();
+ extern "C" void Store_Stack_1B_AtOffset();
+ extern "C" void Store_Stack_2B_AtOffset();
+@@ -1364,6 +1367,25 @@ PCODE CallStubGenerator::GetSwiftIndirectResultRoutine()
+     return m_interpreterToNative ? (PCODE)Load_SwiftIndirectResult : (PCODE)Store_SwiftIndirectResult;
+ }
+ 
++static uint8_t GetSwiftLoweredElementSize(CorInfoType type)
++{
++    switch (type)
++    {
++        case CORINFO_TYPE_BYTE:
++        case CORINFO_TYPE_UBYTE:
++            return 1;
++        case CORINFO_TYPE_SHORT:
++        case CORINFO_TYPE_USHORT:
++            return 2;
++        case CORINFO_TYPE_INT:
++        case CORINFO_TYPE_UINT:
++        case CORINFO_TYPE_FLOAT:
++            return 4;
++        default:
++            return 8;
++    }
++}
++
+ PCODE CallStubGenerator::GetSwiftLoadGPAtOffsetRoutine(int regIndex)
+ {
+     static PCODE routines[] = {
+@@ -3451,7 +3473,8 @@ void CallStubGenerator::RewriteSignatureForSwiftLowering(MetaSig &sig, SigBuilde
+                             (uint16_t)lowering.offsets[i],
+                             isLast ? (uint16_t)structSize : (uint16_t)0,
+                             isFloat,
+-                            true
++                            true,
++                            GetSwiftLoweredElementSize(lowering.loweredElements[i])
+                         };
+                     }
+                     continue;
+@@ -3539,8 +3562,12 @@ void CallStubGenerator::EmitSwiftLoweredElementRoutine(SwiftLoweringElement &ele
+         pRoutines[m_routineIndex++] = m_interpreterToNative
+             ? GetSwiftLoadFPAtOffsetRoutine(regIndex)
+             : GetSwiftStoreFPAtOffsetRoutine(regIndex);
+-        // Pack offset (lower 16 bits) and structSize (bits 16-31)
++        // Pack offset (lower 16 bits), structSize (bits 16-31), and for a store the size of the element (bits 32-35)
+         PCODE packedData = (PCODE)elem.offset | ((PCODE)elem.structSize << 16);
++        if (!m_interpreterToNative)
++        {
++            packedData |= (PCODE)elem.size << 32;
++        }
+         pRoutines[m_routineIndex++] = packedData;
+ #if LOG_COMPUTE_CALL_STUB
+         LOG2((LF2_INTERPRETER, LL_INFO10000, "Swift lowered element %s FP reg: offset=%d, structSize=%d, reg=d%d\n",
+@@ -3553,8 +3580,12 @@ void CallStubGenerator::EmitSwiftLoweredElementRoutine(SwiftLoweringElement &ele
+         pRoutines[m_routineIndex++] = m_interpreterToNative
+             ? GetSwiftLoadGPAtOffsetRoutine(regIndex)
+             : GetSwiftStoreGPAtOffsetRoutine(regIndex);
+-        // Pack offset (lower 16 bits) and structSize (bits 16-31)
++        // Pack offset (lower 16 bits), structSize (bits 16-31), and for a store the size of the element (bits 32-35)
+         PCODE packedData = (PCODE)elem.offset | ((PCODE)elem.structSize << 16);
++        if (!m_interpreterToNative)
++        {
++            packedData |= (PCODE)elem.size << 32;
++        }
+         pRoutines[m_routineIndex++] = packedData;
+ #if LOG_COMPUTE_CALL_STUB
+         LOG2((LF2_INTERPRETER, LL_INFO10000, "Swift lowered element %s GP reg: offset=%d, structSize=%d, reg=x%d\n",
+@@ -3564,28 +3595,21 @@ void CallStubGenerator::EmitSwiftLoweredElementRoutine(SwiftLoweringElement &ele
+     else
+     {
+         // Spilled to stack
+-        if (m_interpreterToNative)
++        // The arguments are packed on the native stack, so each one has to be copied with its own size
++        switch (argLocDesc.m_byteStackSize)
+         {
+-            pRoutines[m_routineIndex++] = (PCODE)Load_Stack_AtOffset;
+-        }
+-        else
+-        {
+-            int stackSize = argLocDesc.m_byteStackSize;
+-            switch (stackSize)
+-            {
+-                case 1:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_1B_AtOffset;
+-                    break;
+-                case 2:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_2B_AtOffset;
+-                    break;
+-                case 4:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_4B_AtOffset;
+-                    break;
+-                default:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_AtOffset;
+-                    break;
+-            }
++            case 1:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_1B_AtOffset : (PCODE)Store_Stack_1B_AtOffset;
++                break;
++            case 2:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_2B_AtOffset : (PCODE)Store_Stack_2B_AtOffset;
++                break;
++            case 4:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_4B_AtOffset : (PCODE)Store_Stack_4B_AtOffset;
++                break;
++            default:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_AtOffset : (PCODE)Store_Stack_AtOffset;
++                break;
+         }
+         // Pack offset (lower 16 bits), structSize (bits 16-31), and stackOffset (bits 32-63)
+         PCODE packedData = (PCODE)elem.offset |
+@@ -3610,7 +3634,8 @@ void CallStubGenerator::EmitSwiftReturnLoweringRoutines(PCODE *pRoutines)
+         uint32_t offset = m_swiftReturnLowering.offsets[i];
+ 
+         _ASSERTE(offset <= 0xFFFF && "Swift return offset must fit in 16 bits");
+-        PCODE packedOffset = (PCODE)(offset & 0xFFFF);
++        // Pack offset (lower 16 bits) and the size of the element (bits 32-35)
++        PCODE packedOffset = (PCODE)(offset & 0xFFFF) | ((PCODE)GetSwiftLoweredElementSize(elemType) << 32);
+ 
+         bool isFloat = (elemType == CORINFO_TYPE_FLOAT || elemType == CORINFO_TYPE_DOUBLE);
+ 
+diff --git a/src/coreclr/vm/callstubgenerator.h b/src/coreclr/vm/callstubgenerator.h
+index 887d9836f65..f013491bbdd 100644
+--- a/src/coreclr/vm/callstubgenerator.h
++++ b/src/coreclr/vm/callstubgenerator.h
+@@ -227,6 +227,7 @@ class CallStubGenerator
+         uint16_t structSize;    // If non-zero, this is the last element, advance x9 by this amount
+         bool isFloat;           // True if this element goes in FP register
+         bool isLowered;         // True if this is part of a lowered struct
++        uint8_t size;           // Size of the element in bytes
+     };
+ 
+     void RewriteSignatureForSwiftLowering(MetaSig &sig, SigBuilder &swiftSigBuilder, CQuickArray<SwiftLoweringElement> &swiftLoweringInfo, int &swiftIndirectResultCount);
+diff --git a/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.cs b/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.cs
+new file mode 100644
+index 00000000000..fa60c66b641
+--- /dev/null
++++ b/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.cs
+@@ -0,0 +1,111 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Runtime.InteropServices.Swift;
++using Xunit;
++
++// A call of a Swift function must not change any memory next to its arguments and its result.
++public unsafe class SwiftCalls
++{
++    struct FloatUShort { public float F0; public ushort F1; }
++    struct ByteFloat { public byte F0; public float F1; }
++    struct LongFloatUShort { public long F0; public float F1; public ushort F2; }
++    struct FourFloats { public float F0, F1, F2, F3; }
++
++    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvSwift) })]
++    static FloatUShort GetFloatUShort(long x) => new FloatUShort { F0 = x, F1 = (ushort)x };
++
++    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvSwift) })]
++    static ByteFloat GetByteFloat(long x) => new ByteFloat { F0 = (byte)x, F1 = x };
++
++    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvSwift) })]
++    static LongFloatUShort GetLongFloatUShort(long x) => new LongFloatUShort { F0 = x, F1 = x, F2 = (ushort)x };
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void Use<T>(ref T t) { }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static long Value(long x) => x;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void CheckArguments(long a, long b, ushort c)
++    {
++        Assert.Equal(0x1111111122222222, a);
++        Assert.Equal(0x3333333344444444, b);
++        Assert.Equal(38017, (int)c);
++    }
++
++    // A local that has its address taken has a place of its own, and can be right behind the result.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnFloatUShort(delegate* unmanaged[Swift]<long, FloatUShort> f)
++    {
++        long local = -1;
++        Use(ref local);
++        FloatUShort r = f(38017);
++        Assert.Equal(-1L, local);
++        Assert.Equal(38017f, r.F0);
++        Assert.Equal(38017, (int)r.F1);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnByteFloat(delegate* unmanaged[Swift]<long, ByteFloat> f)
++    {
++        long local = -1;
++        Use(ref local);
++        ByteFloat r = f(201);
++        Assert.Equal(-1L, local);
++        Assert.Equal(201, (int)r.F0);
++        Assert.Equal(201f, r.F1);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnLongFloatUShort(delegate* unmanaged[Swift]<long, LongFloatUShort> f)
++    {
++        long local = -1;
++        Use(ref local);
++        LongFloatUShort r = f(-7);
++        Assert.Equal(-1L, local);
++        Assert.Equal(-7L, r.F0);
++        Assert.Equal(-7f, r.F1);
++        Assert.Equal(65529, (int)r.F2);
++    }
++
++    // The first two arguments have their final values already when the Swift function returns
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnBetweenArguments(delegate* unmanaged[Swift]<long, LongFloatUShort> f)
++    {
++        CheckArguments(Value(0x1111111122222222), Value(0x3333333344444444), f(38017).F2);
++    }
++
++    [DllImport("pinvoke", EntryPoint = "getSavedFramePointerOfCaller")]
++    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvSwift) })]
++    static extern nuint GetSavedFramePointerOfCaller(
++        double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7, FourFloats s, long x);
++
++    [Fact]
++    public static void TestReturnValues()
++    {
++        for (int i = 0; i < 50; i++)
++        {
++            ReturnFloatUShort(&GetFloatUShort);
++            ReturnByteFloat(&GetByteFloat);
++            ReturnLongFloatUShort(&GetLongFloatUShort);
++            ReturnBetweenArguments(&GetLongFloatUShort);
++        }
++    }
++
++    [Fact]
++    public static void TestStructOnStack()
++    {
++        for (int i = 0; i < 50; i++)
++        {
++            nuint framePointer = GetSavedFramePointerOfCaller(
++                1, 2, 3, 4, 5, 6, 7, 8, new FourFloats { F0 = 1, F1 = 2, F2 = 3, F3 = 4 }, -1);
++            Assert.NotEqual((nuint)0, framePointer);
++            Assert.Equal((nuint)0, framePointer % 16);
++        }
++    }
++}
+diff --git a/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.csproj b/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.csproj
+new file mode 100644
+index 00000000000..04160c2c805
+--- /dev/null
++++ b/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.csproj
+@@ -0,0 +1,22 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- The Swift calling convention is only supported on Apple arm64 -->
++    <DisableProjectBuild Condition="'$(TargetArchitecture)' != 'arm64' or ('$(TargetsOSX)' != 'true' and '$(TargetsAppleMobile)' != 'true')">true</DisableProjectBuild>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="SwiftCalls*:*" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="SwiftCalls.cs" />
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++    <NativeProjectReference Include="../CMakeLists.txt" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/interpreter/pinvoke.cpp b/src/tests/JIT/interpreter/pinvoke.cpp
+index 149a902e611..3faa1f8ecb3 100644
+--- a/src/tests/JIT/interpreter/pinvoke.cpp
++++ b/src/tests/JIT/interpreter/pinvoke.cpp
+@@ -21,3 +21,23 @@ EXPORT_IT double sumTwoDoubles (double x, double y)
+ {
+     return x + y;
+ }
++
++#if defined(__APPLE__) && defined(__aarch64__)
++struct FourFloats
++{
++    float F0, F1, F2, F3;
++};
++
++// The struct is on the stack, packed, and nothing is between it and the frame pointer that the caller has saved
++extern "C" DLL_EXPORT __attribute__((swiftcall)) uintptr_t getSavedFramePointerOfCaller(
++    double, double, double, double, double, double, double, double, FourFloats s, int64_t x)
++{
++    if ((s.F0 != 1) || (s.F1 != 2) || (s.F2 != 3) || (s.F3 != 4) || (x != -1))
++    {
++        return 0;
++    }
++
++    uintptr_t* callerFrame = *(uintptr_t**)__builtin_frame_address(0);
++    return *callerFrame;
++}
++#endif // __APPLE__ && __aarch64__

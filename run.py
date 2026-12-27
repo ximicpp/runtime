@@ -30,15 +30,63 @@ def disk(when):
     print(f"Free space {when}: {shutil.disk_usage(repo).free / 2**30:.1f} GB", flush=True)
 
 
+def install_clang(clang):
+    # From the normal package source of Ubuntu
+    run("sudo", "apt-get", "update", "-q")
+    run("sudo", "apt-get", "install", "-y", "-q", f"clang-{clang}", f"lld-{clang}", f"llvm-{clang}", f"libclang-rt-{clang}-dev")
+    run(f"clang-{clang}", "--version")
+
+
+def uses_interpreter():
+    """Does the script of this task switch the interpreter on? "interpreter": false in the task if it doesn't need it"""
+    script = kit / "tasks" / settings.get("script", directory.name) / "verify.py"
+    return settings.get("interpreter", script.exists() and bool(re.search(r"InterpMode|DOTNET_Interp", script.read_text(encoding="utf-8"))))
+
+
+def show_build(configuration):
+    """An official Release build has no interpreter unless it is asked for, and then every test of the interpreter passes. It happened"""
+    cache = repo / f"artifacts/obj/coreclr/{system}.{arch}.{configuration}/CMakeCache.txt"
+    lines = [l for l in cache.read_text(errors="replace").splitlines() if re.match(r"FEATURE_INTERPRETER:|HAVE_LTO_AND_PGO|CLR_CMAKE_PGO_OPTIMIZE:|CMAKE_CXX_COMPILER:", l)] if cache.exists() else []
+    print("BUILD SETTINGS", configuration, *lines, sep="\n  ", flush=True)
+    if configuration == "Release" and uses_interpreter() and not any(re.fullmatch(r"FEATURE_INTERPRETER:\w+=(1|ON|TRUE)", l) for l in lines):
+        sys.exit("RESULT: this Release build has no interpreter, but the task tests it. Add /p:FeatureInterpreter=true to its arguments")
+
+
+def check_interpreter():
+    """With the interpreter on and a wrong name for its library, only a runtime that really uses the interpreter stops"""
+    core_root = layout / "Tests/Core_Root"
+    corerun = core_root / ("corerun" if UNIX else "corerun.exe")
+    if not uses_interpreter() or not corerun.exists():
+        return
+    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+    environment.update(CORE_ROOT=str(core_root), DOTNET_DbgEnableMiniDump="0", DOTNET_InterpMode="3", DOTNET_InterpreterName="missing-on-purpose")
+    try:
+        made = subprocess.run([str(corerun), str(core_root / "System.Runtime.dll")], env=environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
+        text = made.stdout + made.stderr
+    except subprocess.TimeoutExpired:
+        text = "timeout"
+    works = "Failed to load interpreter" in text
+    print("INTERPRETER", "is in this runtime and is used" if works else f"NOT PROVED: {text[-600:]}", flush=True)
+    # Our own branches can load another library
+    if not works and "source" not in settings and arch != "x86":
+        results.mkdir(parents=True, exist_ok=True)
+        sys.exit("RESULT: the interpreter doesn't run in this build")
+
+
 def build(subset):
     more = settings.get("arguments", "")
     if UNIX:
-        run("./build.sh", "-s", subset, "-rc", settings.get("runtime", "Checked"), "-lc", "Release", "-arch", arch, *more.split())
+        clang = settings.get("clang")
+        if clang and not shutil.which(f"clang-{clang}"):
+            install_clang(clang)
+        run("./build.sh", "-s", subset, "-rc", settings.get("runtime", "Checked"), "-lc", "Release", "-arch", arch, *([f"-clang{clang}"] if clang else []), *more.split())
+        show_build(settings.get("runtime", "Checked"))
         disk(f"after {subset}")
         return
     arguments = f"/p:Subset={subset} /p:RuntimeConfiguration={settings.get('runtime', 'Checked')} /p:LibrariesConfiguration=Release /p:TargetArchitecture={arch} {more}"
     run("powershell", "-ExecutionPolicy", "ByPass", "-NoProfile", "-Command",
         f"& .\\eng\\common\\build.ps1 -msbuildMultiThreaded 0 -restore -build {arguments}; exit $LASTEXITCODE")
+    show_build(settings.get("runtime", "Checked"))
     disk(f"after {subset}")
 
 
@@ -56,6 +104,7 @@ def copy_runtime():
 
 def check(phase):
     results.mkdir(parents=True, exist_ok=True)
+    check_interpreter()
     # A task can use the patches of one directory and the script of another
     verify = kit / "tasks" / settings.get("script", directory.name) / "verify.py"
     command = [sys.executable, "-u", str(verify), "--repo", str(repo), "--phase", phase, "--out", str(results),
@@ -188,10 +237,7 @@ def single_build():
     if UNIX:
         clang = settings.get("clang")
         if clang:
-            # From the normal package source of Ubuntu
-            run("sudo", "apt-get", "update", "-q")
-            run("sudo", "apt-get", "install", "-y", "-q", f"clang-{clang}", f"lld-{clang}", f"llvm-{clang}", f"libclang-rt-{clang}-dev")
-            run(f"clang-{clang}", "--version")
+            install_clang(clang)
         code = run("./build.sh", "-s", settings["release"], "-c", "Release", "-rc", configuration, "-arch", arch, *([f"-clang{clang}"] if clang else []), *settings.get("arguments", "").split(), *(["-cmakeargs", settings["cmake"]] if "cmake" in settings else []), check=False)
         if clang and not code:
             show_interpreter_form(configuration, clang)
@@ -216,6 +262,7 @@ def single_build():
         print(f"{len(errors)} errors", *errors[:300], sep="\n", flush=True)
     if code:
         sys.exit(f"Failed with exit code {code}")
+    show_build(configuration)
     if "tests" in settings:
         build_tests()
     if "il" in settings:

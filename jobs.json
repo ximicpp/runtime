@@ -1,6 +1,17 @@
 [
-  {"task": "async-return-buffer-v3", "arch": "x64", "os": "windows-2022"},
-  {"task": "async-return-buffer-v3-release", "arch": "x64", "os": "windows-2022"},
-  {"task": "async-return-buffer-v3", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "async-return-buffer-v3", "arch": "arm64", "os": "windows-11-arm"}
+ {
+  "task": "async-catch-result-interp-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "async-catch-result-interp-pgo",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ },
+ {
+  "task": "osr-v4",
+  "arch": "x64",
+  "os": "windows-2022"
+ }
 ]

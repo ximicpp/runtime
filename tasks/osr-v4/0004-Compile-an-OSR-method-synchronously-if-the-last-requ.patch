@@ -1,0 +1,178 @@
+diff --git a/docs/design/features/OnStackReplacement.md b/docs/design/features/OnStackReplacement.md
+index 4c4db766f8a..465761c7bf0 100644
+--- a/docs/design/features/OnStackReplacement.md
++++ b/docs/design/features/OnStackReplacement.md
+@@ -352,7 +352,7 @@ profile.
+ 
+ #### 3.2.5 Trigger Implementation
+ 
+-In the current OSR implementation there is one local patchpoint counter per frame shared by all patchpoints; patchpoint IDs are IL offsets. When a patchpoint has been hit often enough, the runtime requests the OSR method from the tiering background worker, and the thread continues in the Tier0 method until it hits the patchpoint again after the OSR method is ready. OSR methods are created and transitioned to synchronously for partial compilation patchpoints, where the Tier0 method can't continue, and by default in debug and checked runtime builds, so that tests reliably run OSR methods. `DOTNET_OSR_BackgroundCompilation` overrides the default.
++In the current OSR implementation there is one local patchpoint counter per frame shared by all patchpoints; patchpoint IDs are IL offsets. When a patchpoint has been hit often enough, the runtime requests the OSR method from the tiering background worker, and the thread continues in the Tier0 method until it hits the patchpoint again after the OSR method is ready. If a thread runs several long loops one after another, and its last request is still pending when the next loop triggers, the OSR method for that loop is created synchronously, as otherwise the thread may leave each loop before the OSR method is ready. OSR methods are also created and transitioned to synchronously for partial compilation patchpoints, where the Tier0 method can't continue, and by default in debug and checked runtime builds, so that tests reliably run OSR methods. `DOTNET_OSR_BackgroundCompilation` overrides the default.
+ 
+ ### 3.3 OSR Methods
+ 
+diff --git a/docs/design/features/OsrDetailsAndDebugging.md b/docs/design/features/OsrDetailsAndDebugging.md
+index 150507c31a9..3f9f3dcb8b8 100644
+--- a/docs/design/features/OsrDetailsAndDebugging.md
++++ b/docs/design/features/OsrDetailsAndDebugging.md
+@@ -231,8 +231,9 @@ Eventually it may come back.
+ Once the method is ready, active frames transition to it as they hit the
+ patchpoint again.
+ 
+-By default in debug and checked runtime builds, and always for partial
+-compilation patchpoints, the OSR method is created synchronously on the
++By default in debug and checked runtime builds, always for partial
++compilation patchpoints, and when a thread reaches the limit in a loop
++while its last request is still pending, the OSR method is created synchronously on the
+ thread that triggers it, and that thread transitions to it immediately.
+ `DOTNET_OSR_BackgroundCompilation` overrides the default.
+ 
+diff --git a/src/coreclr/vm/jithelpers.cpp b/src/coreclr/vm/jithelpers.cpp
+index 9b98cb80bcd..96e55f80442 100644
+--- a/src/coreclr/vm/jithelpers.cpp
++++ b/src/coreclr/vm/jithelpers.cpp
+@@ -1177,6 +1177,14 @@ PCODE JitPatchpointWorker(MethodDesc* pMD, const EECodeInfo& codeInfo, int ilOff
+     return osrVariant;
+ }
+ 
++// The patchpoint for which the current thread last requested an OSR method from the background worker. Requests are not made for
++// methods whose code may be unloaded, so the patchpoint info stays valid.
++static thread_local PerPatchpointInfo* t_lastRequestedPatchpoint = nullptr;
++
++// The patchpoint that the current thread hit last without an OSR method, and the number of hits in a row up to the hit limit
++static thread_local PerPatchpointInfo* t_lastHitPatchpoint = nullptr;
++static thread_local int t_consecutiveHits = 0;
++
+ static PCODE PatchpointOptimizationPolicy(TransitionBlock* pTransitionBlock, int* counter, int ilOffset, PerPatchpointInfo * ppInfo, const EECodeInfo& codeInfo, bool *pIsNewMethod)
+ {
+     STATIC_CONTRACT_NOTHROW;
+@@ -1277,6 +1285,16 @@ static PCODE PatchpointOptimizationPolicy(TransitionBlock* pTransitionBlock, int
+         LOG((LF_TIEREDCOMPILATION, hitLogLevel, "PatchpointOptimizationPolicy: patchpoint [%d] (0x%p) hit %d in Method=0x%pM (%s::%s) [il offset %d] (limit %d)\n",
+             ppId, (void*)ip, hitCount, pMD, pMD->m_pszDebugClassName, pMD->m_pszDebugMethodName, ilOffset, hitLimit));
+ 
++        if (t_lastHitPatchpoint != ppInfo)
++        {
++            t_lastHitPatchpoint = ppInfo;
++            t_consecutiveHits = 0;
++        }
++        if (t_consecutiveHits < hitLimit)
++        {
++            t_consecutiveHits++;
++        }
++
+         // Defer, if we haven't yet reached the limit
+         if (hitCount < hitLimit)
+         {
+@@ -1330,14 +1348,29 @@ static PCODE PatchpointOptimizationPolicy(TransitionBlock* pTransitionBlock, int
+             // used (just like there is a chance that Tier1 methods are
+             // never called).
+             //
++            // A thread that runs several long loops one after another may
++            // leave each loop before its OSR method is ready, and the OSR
++            // method for the current loop would have to wait for the ones
++            // for the earlier loops. So if the last request of this thread
++            // is still pending, and this thread has hit only the current
++            // patchpoint since then often enough to reach the limit, it
++            // creates the OSR method synchronously.
++            //
+             // Checked builds create the OSR method synchronously by default
+             // to expose bugs in the jitted code for OSR methods.
+             LOG((LF_TIEREDCOMPILATION, LL_INFO10, "PatchpointOptimizationPolicy: patchpoint [%d] (0x%p) TRIGGER at count %d\n", ppId, (void*)ip, hitCount));
+ 
++            const bool isLastRequestPending =
++                t_lastRequestedPatchpoint != nullptr &&
++                t_lastRequestedPatchpoint->m_osrMethodCode == (PCODE)NULL &&
++                (t_lastRequestedPatchpoint->m_flags & PerPatchpointInfo::patchpoint_invalid) == 0;
++
+             if (g_pConfig->OSR_BackgroundCompilation() &&
++                !(isLastRequestPending && t_consecutiveHits >= hitLimit) &&
+                 GetAppDomain()->GetTieredCompilationManager()->TryAsyncCompileOSRMethod(ip, ilOffset, ppInfo))
+             {
+                 // The background worker will update the patchpoint info
++                t_lastRequestedPatchpoint = ppInfo;
+             }
+             else
+             {
+diff --git a/src/tests/JIT/opt/OSR/backgroundcompilation.cs b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+index e7875edd3aa..13a3c732f8e 100644
+--- a/src/tests/JIT/opt/OSR/backgroundcompilation.cs
++++ b/src/tests/JIT/opt/OSR/backgroundcompilation.cs
+@@ -7,13 +7,14 @@
+ using System.Diagnostics;
+ using System.Diagnostics.Tracing;
+ using System.Runtime.CompilerServices;
++using System.Threading;
+ 
+ using Xunit;
+ 
+ public static class BackgroundCompilation
+ {
+-    private static volatile bool s_osrMethodLoaded;
+-    private static long s_osrMethodLoadThreadId;
++    private static volatile bool s_osrMethodLoadedInBackground;
++    private static long s_loopThreadId;
+ 
+     [Fact]
+     public static void OSRMethodIsCompiledInBackground()
+@@ -23,11 +24,16 @@ public static void OSRMethodIsCompiledInBackground()
+         for (int i = 0; i < values.Length; i++)
+             values[i] = i;
+ 
+-        long sum = Loop(values, out int passes);
++        // Use a new thread. If a thread still waits for an OSR method that it requested earlier, it may compile the next one itself.
++        long sum = 0;
++        int passes = 0;
++        var thread = new Thread(() => sum = Loop(values, out passes));
++        thread.Start();
++        thread.Join();
+ 
+-        Assert.True(s_osrMethodLoaded, "The OSR method was not created");
++        Assert.NotEqual(0, s_loopThreadId);
++        Assert.True(s_osrMethodLoadedInBackground, "No OSR method was compiled in the background");
+         Assert.Equal(passes * 499500L, sum);
+-        Assert.NotEqual(listener.LoopThreadId, s_osrMethodLoadThreadId);
+     }
+ 
+     [MethodImpl(MethodImplOptions.NoInlining)]
+@@ -43,7 +49,7 @@ private static long Loop(int[] values, out int passes)
+             for (int i = 0; i < values.Length; i++)
+                 sum += values[i];
+ 
+-            if (s_osrMethodLoaded)
++            if (s_osrMethodLoadedInBackground)
+                 passesAfterLoad++;
+             else if (Stopwatch.GetElapsedTime(startTimestamp).TotalMinutes > 5) // Long enough for GC stress
+                 break;
+@@ -57,9 +63,6 @@ private sealed class OSRMethodListener : EventListener
+         private const EventKeywords JitKeyword = (EventKeywords)0x10;
+         private const uint OptimizedTier1OSR = 5;
+ 
+-        // The thread that runs the loop also loads the tier 0 code of the loop
+-        public long LoopThreadId { get; private set; }
+-
+         protected override void OnEventSourceCreated(EventSource source)
+         {
+             if (source.Name == "Microsoft-Windows-DotNETRuntime")
+@@ -77,12 +80,14 @@ protected override void OnEventWritten(EventWrittenEventArgs data)
+             uint flags = (uint)data.Payload[data.PayloadNames.IndexOf("MethodFlags")];
+             if (((flags >> 7) & 7) != OptimizedTier1OSR)
+             {
+-                LoopThreadId = data.OSThreadId;
+-                return;
++                // The thread that runs the loop loads its tier 0 code first
++                if (s_loopThreadId == 0)
++                    s_loopThreadId = data.OSThreadId;
++            }
++            else if (data.OSThreadId != s_loopThreadId)
++            {
++                s_osrMethodLoadedInBackground = true;
+             }
+-
+-            s_osrMethodLoadThreadId = data.OSThreadId;
+-            s_osrMethodLoaded = true;
+         }
+     }
+ }
+-- 
+2.54.0 (Apple Git-157)
+

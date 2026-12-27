@@ -6,6 +6,7 @@ import argparse, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--stress-last", action="store_true", help="the two slow programs at the end, on Linux with the fix only")
 a = p.parse_args()
 WINDOWS, AFTER = os.name == "nt", a.phase == "after"
 core_root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -73,7 +74,7 @@ name, log = "new" if AFTER else "main", out / "random.log"
 work = out / "random"
 shutil.copytree(here / "random", work)
 with open(log, "wb") as f:
-    code = subprocess.run([sys.executable, str(work / "run.py"), "-j", "3", f"{name}={core_root}"], cwd=work, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT).returncode
+    code = subprocess.run([sys.executable, str(work / "run.py"), "-j", "3", f"{name}={core_root}"], cwd=work, env={**os.environ, **({"WITHOUT_STRESS": "1"} if a.stress_last else {})}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT).returncode
 text = log.read_text(errors="replace")
 shown = [x.strip() for x in text.splitlines() if x.startswith(name + ":")] or [f"no summary, exit {code}"]
 rows.append(("random programs", True if AFTER else None, code, code == 0 and not shown[0].startswith("no summary"), " ".join(shown)[:300].replace("|", "/")))
@@ -84,8 +85,27 @@ if not AFTER and any("exit timeout" not in x for x in bad):
     failures.append("random programs")
 if not AFTER and any("exit timeout" in x for x in bad):
     timeouts.append("random programs")
-good = all(r[3] for r in rows)
+good, slow = all(r[3] for r in rows), []
+if a.stress_last and AFTER and not WINDOWS:
+    import time
+    running = []
+    for n in ("s1", "s2"):
+        settings = {"InterpMode": "1", "GCStress": "3", "GCHeapHardLimit": "0x40000000"}
+        f = open(out / f"stress-{n}.log", "w+b")
+        running.append((n, f, time.time(), subprocess.Popen([corerun, "P.dll", "0", "1"], cwd=work / "programs" / n, env={**base, "CORE_LIBRARIES": str(core_root), **{"DOTNET_" + k: v for k, v in settings.items()}}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)))
+    for n, f, start, process in running:
+        try:
+            code = process.wait(max(1, start + 3600 - time.time()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            code = "timeout"
+        f.seek(0)
+        print(f.read().decode(errors="replace")[-1500:])
+        slow.append(f"{n} " + ("did not end in 60 minutes" if code == "timeout" else f"exit {code} after {time.time() - start:.0f} s at most"))
+        good &= code in (100, "timeout")
 result = "RESULT: NOT as expected" if not good else "RESULT: all checks pass" if AFTER else "RESULT: the bug is reproduced" if failures else "RESULT: NOT as expected, timeout before the fix: " + "; ".join(timeouts) if timeouts else "RESULT: main passes here, the bug is not visible on this platform"
+result += "".join(f"; stress {x}" for x in slow)
 (out / "summary.md").write_text("| check | must pass | exit | as expected | detail |\n|---|---|---|---|---|\n" + "".join("| " + " | ".join(str(x) for x in r) + " |\n" for r in rows) + "\n" + result + "\n", encoding="utf-8")
 print(result)
 sys.exit(not good)

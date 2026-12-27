@@ -1,0 +1,228 @@
+diff --git a/src/coreclr/inc/clrconfigvalues.h b/src/coreclr/inc/clrconfigvalues.h
+index 8f157ab6523..7a73425ab9c 100644
+--- a/src/coreclr/inc/clrconfigvalues.h
++++ b/src/coreclr/inc/clrconfigvalues.h
+@@ -510,6 +510,7 @@ RETAIL_CONFIG_DWORD_INFO(INTERNAL_TC_DeleteCallCountingStubsAfter, W("TC_DeleteC
+ #endif // _DEBUG
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_BackgroundCompilation, W("OSR_BackgroundCompilation"), OSR_BackgroundCompilation, "Compile OSR methods on the tiering background worker instead of on the thread that hit the patchpoint. Off by default in debug/checked builds so that tests reliably run OSR methods.")
+ #undef OSR_BackgroundCompilation
++RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_TestFailure, W("OSR_TestFailure"), 0, "LOCAL TEST ONLY: OSR compilation fails with 1 = CORJIT_BADCODE, 2 = CORJIT_OUTOFMEM")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_CounterBump, W("OSR_CounterBump"), 1000, "Counter reload value when a patchpoint is hit")
+ RETAIL_CONFIG_DWORD_INFO(INTERNAL_OSR_HitLimit, W("OSR_HitLimit"), 10, "Number of times a patchpoint must call back to trigger an OSR transition")
+ CONFIG_DWORD_INFO(INTERNAL_OSR_LowId, W("OSR_LowId"), (DWORD)-1, "Low end of enabled patchpoint range (inclusive)");
+diff --git a/src/coreclr/vm/jitinterface.cpp b/src/coreclr/vm/jitinterface.cpp
+index 5303a6fcfd6..26911528cbf 100644
+--- a/src/coreclr/vm/jitinterface.cpp
++++ b/src/coreclr/vm/jitinterface.cpp
+@@ -13360,11 +13360,21 @@ static TADDR UnsafeJitFunctionWorker(
+ #endif // PERF_TRACK_METHOD_JITTIMES
+ 
+         LOG((LF_CORDB, LL_EVERYTHING, "Calling invokeCompileMethod...\n"));
+-        res = invokeCompileMethod(pJitMgr,
+-                                  pJitInfo,
+-                                  &nativeEntry,
+-                                  &sizeOfCode,
+-                                  nativeCodeVersion);
++        // LOCAL TEST ONLY: return a failure for OSR methods instead of calling the JIT
++        DWORD testFailure = nativeCodeVersion.GetOptimizationTier() == NativeCodeVersion::OptimizationTier1OSR ?
++            CLRConfig::GetConfigValue(CLRConfig::INTERNAL_OSR_TestFailure) : 0;
++        if (testFailure != 0)
++        {
++            res = testFailure == 1 ? CORJIT_BADCODE : CORJIT_OUTOFMEM;
++        }
++        else
++        {
++            res = invokeCompileMethod(pJitMgr,
++                                      pJitInfo,
++                                      &nativeEntry,
++                                      &sizeOfCode,
++                                      nativeCodeVersion);
++        }
+ 
+ #if FEATURE_PERFMAP
+         _ASSERTE(pSizeOfCode != NULL);
+diff --git a/src/tests/JIT/opt/OSR/osrjitfailure.cs b/src/tests/JIT/opt/OSR/osrjitfailure.cs
+new file mode 100644
+index 00000000000..98d045179bf
+--- /dev/null
++++ b/src/tests/JIT/opt/OSR/osrjitfailure.cs
+@@ -0,0 +1,146 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// LOCAL TEST ONLY, needs a runtime with DOTNET_OSR_TestFailure.
++// DOTNET_OSR_TestFailure: 0 = OSR compilation works (control), 1 = InvalidProgramException, 2 = OutOfMemoryException
++// Both settings have to be set.
++// DOTNET_OSR_BackgroundCompilation: 1 = the failure must not reach the loop, 0 = the exception must reach the loop (control)
++
++using System;
++using System.Diagnostics;
++using System.Diagnostics.Tracing;
++using System.Runtime.CompilerServices;
++using System.Threading;
++
++using Xunit;
++
++public static class OSRJitFailure
++{
++    private const int OptimizedTier1 = 4;
++    private const int OptimizedTier1OSR = 5;
++
++    private static volatile bool s_osrMethodLoaded;
++    private static volatile bool s_tier1MethodLoaded;
++    private static int s_jittingStartedCount;
++
++    [Fact]
++    public static void MethodContinuesInTier0()
++    {
++        int failure = Setting("DOTNET_OSR_TestFailure");
++        bool background = Setting("DOTNET_OSR_BackgroundCompilation") != 0;
++        using var listener = new MethodListener();
++        int[] values = new int[1000];
++        for (int i = 0; i < values.Length; i++)
++            values[i] = i;
++
++        Exception exception = null;
++        long sum = 0;
++        int passes = 0;
++        try
++        {
++            sum = Loop(values, 2000, out passes);
++        }
++        catch (Exception e)
++        {
++            exception = e;
++        }
++        // Tier 0 and the attempt to compile the OSR method. The events arrive with a delay.
++        WaitFor(() => Volatile.Read(ref s_jittingStartedCount) >= 2, "No OSR method was requested");
++        if (failure == 0)
++            WaitFor(() => s_osrMethodLoaded, "The OSR method was not loaded");
++        Console.WriteLine($"failure {failure}, background {background}: {passes} passes, OSR method loaded: {s_osrMethodLoaded}, exception: {exception?.GetType().Name ?? "none"}");
++
++        Type expected = background || failure == 0 ? null : failure == 1 ? typeof(InvalidProgramException) : typeof(OutOfMemoryException);
++        Assert.Equal(expected, exception?.GetType());
++        Assert.Equal(failure == 0, s_osrMethodLoaded);
++        if (exception == null)
++        {
++            Assert.True(passes > 0);
++            Assert.Equal(passes * 499500L, sum);
++        }
++
++        // The failure must not stop later calls or tier 1
++        long startTimestamp = Stopwatch.GetTimestamp();
++        while (!s_tier1MethodLoaded && Stopwatch.GetElapsedTime(startTimestamp).TotalMinutes < 5)
++        {
++            try
++            {
++                sum = Loop(values, 0, out passes);
++            }
++            catch (Exception e) when (!background && e.GetType() == expected)
++            {
++                // Loop has two patchpoints, and each of them fails once
++                continue;
++            }
++            Assert.Equal(1, passes);
++            Assert.Equal(499500L, sum);
++            Thread.Sleep(1);
++        }
++        Assert.True(s_tier1MethodLoaded, "The method did not get to tier 1");
++        Assert.Equal(499500L, Loop(values, 0, out _));
++        Assert.Equal(failure == 0, s_osrMethodLoaded);
++        Console.WriteLine("The method got to tier 1 afterwards");
++    }
++
++    private static int Setting(string name) => int.Parse(Environment.GetEnvironmentVariable(name) ?? throw new Exception($"Set {name}"));
++
++    private static void WaitFor(Func<bool> condition, string message)
++    {
++        long startTimestamp = Stopwatch.GetTimestamp();
++        while (!condition())
++        {
++            Assert.True(Stopwatch.GetElapsedTime(startTimestamp).TotalMinutes < 1, message);
++            Thread.Sleep(10);
++        }
++    }
++
++    // Runs at least one pass, and further passes until the time is over
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long Loop(int[] values, int milliseconds, out int passes)
++    {
++        long sum = 0;
++        long startTimestamp = Stopwatch.GetTimestamp();
++        passes = 0;
++        do
++        {
++            for (int i = 0; i < values.Length; i++)
++                sum += values[i];
++            passes++;
++        } while (Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds < milliseconds);
++
++        return sum;
++    }
++
++    private sealed class MethodListener : EventListener
++    {
++        private const EventKeywords JitKeyword = (EventKeywords)0x10;
++
++        protected override void OnEventSourceCreated(EventSource source)
++        {
++            if (source.Name == "Microsoft-Windows-DotNETRuntime")
++                EnableEvents(source, EventLevel.Verbose, JitKeyword);
++        }
++
++        protected override void OnEventWritten(EventWrittenEventArgs data)
++        {
++            bool jittingStarted = data.EventName?.StartsWith("MethodJittingStarted") == true;
++            if (!jittingStarted && data.EventName?.StartsWith("MethodLoadVerbose") != true ||
++                (string)data.Payload[data.PayloadNames.IndexOf("MethodName")] != nameof(Loop))
++            {
++                return;
++            }
++
++            if (jittingStarted)
++            {
++                Interlocked.Increment(ref s_jittingStartedCount);
++                return;
++            }
++
++            uint tier = ((uint)data.Payload[data.PayloadNames.IndexOf("MethodFlags")] >> 7) & 7;
++            if (tier == OptimizedTier1OSR)
++                s_osrMethodLoaded = true;
++            else if (tier == OptimizedTier1)
++                s_tier1MethodLoaded = true;
++        }
++    }
++}
+diff --git a/src/tests/JIT/opt/OSR/osrjitfailure.csproj b/src/tests/JIT/opt/OSR/osrjitfailure.csproj
+new file mode 100644
+index 00000000000..edaac9dc2cb
+--- /dev/null
++++ b/src/tests/JIT/opt/OSR/osrjitfailure.csproj
+@@ -0,0 +1,24 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>True</Optimize>
++    <!-- On-stack replacement is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Interpreted code is not tiered -->
++    <InterpreterIncompatible>true</InterpreterIncompatible>
++    <!-- Precompiled code has no patchpoints -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- Needs the JIT and threads -->
++    <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++
++    <CLRTestEnvironmentVariable Include="DOTNET_TieredCompilation" Value="1" />
++    <!-- Methods are not tiered when all code is unoptimized -->
++    <CLRTestEnvironmentVariable Include="DOTNET_JITMinOpts" Value="0" />
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_QuickJitForLoops" Value="1" />
++    <CLRTestEnvironmentVariable Include="DOTNET_TC_OnStackReplacement" Value="1" />
++  </ItemGroup>
++</Project>
+-- 
+2.54.0 (Apple Git-157)
+

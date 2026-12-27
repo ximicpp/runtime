@@ -12,6 +12,7 @@ B={n:os.path.abspath(r) for n,r in (x.split('=',1) for x in a)}
 V={'HeapVerify':'1','GCgen0size':'0x20000'}; ONE={'InterpMode':'1'}; THREE={'InterpMode':'3'}; P={'Interpreter':'PStart'}; Q={'Interpreter':'QStart'}
 # mode: settings, rounds and threads after the first single-threaded round, number of programs. split P interprets only P.dll, split Q only Q.dll, the other half is compiled
 M={'default':({},2,4,6),'mode1':(ONE,2,1,6),'mode3':(THREE,1,1,6),'split P':(P,2,1,6),'split Q':(Q,2,1,6),'mode1 threads':(ONE,2,4,6),'mode3 threads':(THREE,1,4,6),'mode1 verify':({**ONE,**V},0,1,6),'mode3 verify':({**THREE,**V},0,1,4),'split P verify':({**P,**V},0,1,4),'split Q verify':({**Q,**V},0,1,4),'mode1 stress3':({**ONE,'GCStress':'3'},0,1,2)}
+if os.environ.get('WITHOUT_STRESS'): del M['mode1 stress3']
 F=sorted(os.listdir(D+'/programs')); J=[(s,m) for m,(e,r,t,n) in M.items() for s in [x for x in F if x[0]=='s'][:n]+[x for x in F if x[0]=='w']]
 def limit():
     import resource; resource.setrlimit(resource.RLIMIT_CORE,(0,resource.getrlimit(resource.RLIMIT_CORE)[1]))
