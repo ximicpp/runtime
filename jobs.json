@@ -1,7 +1,8 @@
 [
-  {"task": "interp-sync-unload-resolved", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-unload-generic", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-unload-async", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-build-without-interpreter", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-sync-build-without-interpreter", "arch": "x64", "os": "ubuntu-24.04"}
+  {"task": "interp-sync-all-regression-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-sync-all-methodical-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-sync-all-directed-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-sync-all-regression-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-sync-all-methodical-release", "arch": "x64", "os": "windows-2022"},
+  {"task": "interp-sync-all-directed-release", "arch": "x64", "os": "windows-2022"}
 ]
