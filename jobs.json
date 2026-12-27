@@ -1,6 +1,4 @@
 [
-  {"task": "r46-windows-long-gc-1", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-windows-long-gc-2", "arch": "x64", "os": "windows-2022"},
-  {"task": "r46-windows-long-gc-1", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "r46-windows-long-gc-2", "arch": "arm64", "os": "windows-11-arm"}
+  {"task": "r46-windows-long-gc-3", "arch": "x64", "os": "windows-2022"},
+  {"task": "r46-windows-long-gc-3", "arch": "arm64", "os": "windows-11-arm"}
 ]
