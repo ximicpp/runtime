@@ -247,12 +247,13 @@ def stress():
         print("native library:", " ".join(command), "exit code", done.returncode, (done.stdout + done.stderr)[-3000:], flush=True)
         if done.returncode:
             failures.append("the native library was not compiled")
+        made.append((here / "taildrv.cs", work / "callbounds/taildrv.dll", "exe"))
         made += [(source / f"a{s}.cs", work / f"callbounds/a{s}.dll", "library") for s in seeds]
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             list(pool.map(lambda m: compile_cs(*m), made))
         made += [(source / f"m{s}.cs", work / f"callbounds/m{s}.dll", "exe") for s in seeds]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        for m, done in zip(made, pool.map(lambda m: m[1].exists() or compile_cs(*m, *([f"-r:{work / 'callbounds' / m[0].name.replace('m', 'a', 1).replace('.cs', '.dll')}"] if m[1].parent.name == "callbounds" else [])), made)):
+        for m, done in zip(made, pool.map(lambda m: m[1].exists() or compile_cs(*m, *([f"-r:{work / 'callbounds' / m[0].name.replace('m', 'a', 1).replace('.cs', '.dll')}"] if m[1].parent.name == "callbounds" and m[1].name[0] == "m" else [])), made)):
             if not m[1].exists():
                 print(f"{m[0].name} was not compiled", (done.stdout + done.stderr)[-1500:], flush=True)
                 failures.append(f"{m[0].name} was not compiled")
@@ -263,7 +264,7 @@ def stress():
             continue
         global count
         count += 1
-        option = {"callbounds": "--count", "unload": "--rounds", "soak": "--minutes"}[name]
+        option = {"callbounds": "--count", "tailcalls": "--count", "unload": "--rounds", "soak": "--minutes"}[name]
         process = subprocess.Popen([sys.executable, "-u", str(work / "stress.py"), name, "--core-root", str(core_root), option, str(number), "--out", str(out / "stress-out"), "--native", str(work / "native")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=base)
         for line in process.stdout:
             print(line, end="", flush=True)

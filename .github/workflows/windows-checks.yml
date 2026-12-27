@@ -126,7 +126,7 @@ jobs:
     name: ${{ matrix.job.task }}, linux ${{ matrix.job.arch }}
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 12
       matrix:
         job: ${{ fromJSON(needs.list.outputs.linux) }}
     runs-on: ${{ matrix.job.os }}
