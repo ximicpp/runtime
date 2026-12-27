@@ -78,8 +78,12 @@ text = log.read_text(errors="replace")
 shown = [x.strip() for x in text.splitlines() if x.startswith(name + ":")] or [f"no summary, exit {code}"]
 rows.append(("random programs", True if AFTER else None, code, code == 0 and not shown[0].startswith("no summary"), " ".join(shown)[:300].replace("|", "/")))
 print(text[-3000:])
-if not AFTER and not re.search(r": 0 of", shown[0]):
+# A timeout is not the bug
+bad = [x for x in text.splitlines() if x.startswith("FAIL ")]
+if not AFTER and any("exit timeout" not in x for x in bad):
     failures.append("random programs")
+if not AFTER and any("exit timeout" in x for x in bad):
+    timeouts.append("random programs")
 good = all(r[3] for r in rows)
 result = "RESULT: NOT as expected" if not good else "RESULT: all checks pass" if AFTER else "RESULT: the bug is reproduced" if failures else "RESULT: NOT as expected, timeout before the fix: " + "; ".join(timeouts) if timeouts else "RESULT: main passes here, the bug is not visible on this platform"
 (out / "summary.md").write_text("| check | must pass | exit | as expected | detail |\n|---|---|---|---|---|\n" + "".join("| " + " | ".join(str(x) for x in r) + " |\n" for r in rows) + "\n" + result + "\n", encoding="utf-8")

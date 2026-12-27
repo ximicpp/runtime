@@ -1,13 +1,4 @@
 [
-  {"task": "r47-all-checked", "arch": "x64", "os": "windows-2022", "keep": "r47pr"},
-  {"task": "r47-all-checked", "arch": "arm64", "os": "windows-11-arm", "keep": "r47pr"},
-  {"task": "r47-all-checked", "arch": "arm64", "os": "ubuntu-24.04-arm", "keep": "r47pr"},
-  {"task": "r47-core-release", "arch": "x64", "os": "windows-2022", "keep": "r47pr-release"},
-  {"task": "r47-core-release", "arch": "arm64", "os": "windows-11-arm", "keep": "r47pr-release"},
-  {"task": "one-all-checked", "arch": "x64", "os": "windows-2022", "keep": "one"},
-  {"task": "one-all-checked", "arch": "arm64", "os": "windows-11-arm", "keep": "one"},
-  {"task": "one-all-checked", "arch": "arm64", "os": "ubuntu-24.04-arm", "keep": "one"},
-  {"task": "one-only-checked", "arch": "x64", "os": "windows-2022"},
-  {"task": "one-only-checked", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "one-only-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "async-catch-stress-s1", "arch": "x64", "os": "windows-2022"},
+  {"task": "async-catch-stress-s2", "arch": "x64", "os": "windows-2022"}
 ]
