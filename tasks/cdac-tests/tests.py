@@ -11,13 +11,27 @@ STEPS = {"unit": ["-s", "tools.cdactests", "-c", "Release", "-test", "/p:TestArc
          # The build doesn't generate the dumps, see tests/DumpTests/README.md
          "generate": ["msbuild", "src/native/managed/cdac/tests/DumpTests/Microsoft.Diagnostics.DataContractReader.DumpTests.csproj", "/t:GenerateAllDumps", "/p:DumpVersions=local", "/p:Configuration=Release",
                       "/p:TestHostConfiguration=Release", "/p:RuntimeConfiguration=Checked", "/p:LibrariesConfiguration=Release", "/v:minimal"],
-         "dump": ["-s", "tools.cdacdumptests", "-c", "Release", "-rc", "checked", "-lc", "Release", "-test", *DUMPS]}
+         # -test doesn't run them either
+         "dump": ["test", "src/native/managed/cdac/tests/DumpTests/Microsoft.Diagnostics.DataContractReader.DumpTests.csproj", "-c", "Release", "-p:TargetArchitecture=x64", "-p:RuntimeConfiguration=Checked",
+                  "-p:LibrariesConfiguration=Release", "-p:SkipDumpVersions=net10.0", "-p:UseCdacDumpCollectProvider=true", "--logger", "trx", "--results-directory", "artifacts/TestResults"]}
+if "--dumps" in sys.argv:
+    del STEPS["unit"]
 found, problems = {}, []
 
 
 def read(phase, step):
     """One line for each project, and the result of each test"""
     tests = {}
+    for file in sorted((repo / "artifacts/TestResults").glob("**/*.trx")):
+        space = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
+        for test in xml.parse(file).getroot().iter(space + "UnitTestResult"):
+            tests[test.get("testName")] = test.get("outcome")
+            if test.get("outcome") == "Failed":
+                print("  FAILED", test.get("testName"), (test.findtext(f".//{space}Message") or "")[:300].replace("\n", " / "), flush=True)
+        kept = results / phase / step
+        kept.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(file, kept / file.name)
+        print(phase, step, {o: list(tests.values()).count(o) for o in set(tests.values())}, flush=True)
     for file in sorted((repo / "artifacts").glob("TestResults/**/*.xml")) + sorted((repo / "artifacts/bin").glob("**/testResults.xml")):
         try:
             assemblies = xml.parse(file).getroot().iter("assembly")
@@ -48,7 +62,7 @@ for phase in ("before", "after"):
             old.unlink()
         started = time.time()
         print("==", phase, step, *command, flush=True)
-        code = subprocess.run([".dotnet/dotnet", *command] if step == "generate" else ["./build.sh", *command, "-arch", "x64"], cwd=repo).returncode
+        code = subprocess.run([".dotnet/dotnet", *command] if step in ("generate", "dump") else ["./build.sh", *command, "-arch", "x64"], cwd=repo).returncode
         print(f"{phase} {step}: exit code {code}, {(time.time() - started) / 60:.0f} minutes, {shutil.disk_usage(repo).free / 2**30:.0f} GB free", flush=True)
         if step == "dump-build" and code:
             problems.append(f"{phase}: the dump tests can't be built")
@@ -65,7 +79,7 @@ for phase in ("before", "after"):
         found[phase, step] = read(phase, step)
         if not found[phase, step]:
             problems.append(f"{phase}: no results of the {step} tests")
-for step in ("unit", "dump"):
+for step in ("unit", "dump") if "unit" in STEPS else ("dump",):
     old, new = found.get(("before", step), {}), found.get(("after", step), {})
     different = [f"{n}: {old.get(n)} before, {new.get(n)} after" for n in sorted(old.keys() | new.keys()) if old.get(n) != new.get(n)]
     print(f"{step}: {len(old)} tests before, {len(new)} after, {len(different)} different", *different[:100], sep="\n")
