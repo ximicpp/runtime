@@ -723,5 +723,6 @@
   "step-out-released": {"directory": "step-out", "no_source": true, "release": "none", "interpreter": false, "program": ["released.py"], "after": "RESULT: "},
   "composite-generics2": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "tests": [{"dirs": ["readytorun/CompositeUnrelatedGenerics"], "standalone": true}], "before": "RESULT: the crash is reproduced", "after": "RESULT: all checks pass"},
   "alloc-unwind": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "tests": [{"dirs": ["Exceptions", "baseservices/exceptions"], "tree": true, "standalone": true}], "test_arguments": ["-priority1"], "before": "RESULT: the caller loses a register", "after": "RESULT: nothing is lost and nothing is worse"},
-  "step-out-x86": {"no_source": true, "release": "none", "interpreter": false, "program": ["released.py"], "after": "RESULT: "}
+  "step-out-x86": {"no_source": true, "release": "none", "interpreter": false, "program": ["released.py"], "after": "RESULT: "},
+  "step-out-fix": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "runtime": "Release", "interpreter": false, "tests": [{"dirs": ["Regressions/coreclr/GitHub_16833"], "tree": true, "standalone": true}], "before": "RESULT: the fault is there", "after": "RESULT: the fault is gone", "after_build": "clr.native"}
 }
