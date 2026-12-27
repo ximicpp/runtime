@@ -1,12 +1,42 @@
 [
  {
-  "task": "released-resolver-daily",
+  "task": "host-fix-linux",
   "arch": "x64",
   "os": "ubuntu-24.04"
  },
  {
-  "task": "released-resolver",
+  "task": "host-fix-win-checked",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "host-fix-win",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "host-fix-linux-checked",
   "arch": "x64",
   "os": "ubuntu-24.04"
+ },
+ {
+  "task": "host-fix-linux-arm64",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "host-fix-win-arm64",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "host-fix-asan",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ },
+ {
+  "task": "host-fix-mac",
+  "arch": "arm64",
+  "os": "macos-15"
  }
 ]
