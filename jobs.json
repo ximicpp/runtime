@@ -1,1 +1,22 @@
-[{"task":"cc-linux-repeat","arch":"x64","os":"ubuntu-24.04"},{"task":"mcj-threads","arch":"x64","os":"windows-2022"},{"task":"mcj-threads","arch":"x64","os":"ubuntu-24.04"}]
+[
+ {
+  "task": "dev2-core",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "dev2-core",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "dev2-core-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "dev2-core",
+  "arch": "arm64",
+  "os": "macos-15"
+ }
+]
