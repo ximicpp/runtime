@@ -48,7 +48,7 @@ for line in process.stdout:
 code = process.wait()
 (out / "purerun.txt").write_text("\n".join(lines), encoding="utf-8")
 count = next((re.match(r"(\d+) tests, (\d+) runs", l) for l in lines if re.match(r"\d+ tests, \d+ runs", l)), None)
-new = [l.split(" ") for l in lines if l.startswith("ONLY HERE")]
+new = [l.replace("ONLY THE ORIGINAL COMPILER PASSES, the native JIT fails too:", "ONLY HERE").split(" ") for l in lines if l.startswith(("ONLY HERE", "ONLY THE ORIGINAL"))]
 if not count or code not in (0, 1) or bool(code) != bool(new):
     result(f"the runs did not end, exit code {code}")
 rows = [l.rstrip("\n").split("\t") for l in open(out / "runs.tsv", encoding="utf-8")]

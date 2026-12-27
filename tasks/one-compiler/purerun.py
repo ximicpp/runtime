@@ -33,6 +33,7 @@ MODES = {
     "debug": {**COUNT, "DOTNET_JitDebuggable": "1"},  # debuggable code, Checked builds only
     "count3": {**COUNT, "DOTNET_InterpMode": "3"},  # the framework is interpreted too
     "look": {**COUNT, "DOTNET_InterpLookahead": "2"},  # methods are compiled before their first call
+    "look2": {**STRICT, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1", "DOTNET_InterpLookahead": "2"},  # the same, optimized at once
     "stress": {**COUNT, "DOTNET_InterpTieringThreshold": "1000000", "DOTNET_GCStress": "3"},  # only the first version, a GC at each allocation
     "own": {"DOTNET_InterpOneCompiler": "2", "DOTNET_InterpReportFallbacks": "1"},  # the settings of the test
     "old": ALL, "jit": {"DOTNET_TieredCompilation": "0"}}
@@ -105,9 +106,10 @@ print(f"{time.time() - begin:.0f} s", dict(sorted(stats.items())))
 known = [l.rstrip("\n").split("\t") for l in open(a.known, encoding="utf-8") if l.strip()] if a.known else []; bad = 0
 for r in rows:
     if r[1] in ("jit", "old") or r[2] == "100": continue
-    reference = [result.get((r[0], m)) for m in ("jit", "old") if (r[0], m) in result]
-    if "100" not in reference: continue
+    passes = [m for m in ("jit", "old") if result.get((r[0], m)) == "100"]
+    if not passes: continue
     reason = next((k[1] for k in known if re.search(k[0], r[0]) and (len(k) < 3 or r[1] in k[2].split(","))), None)
     if reason: print("KNOWN", r[0], r[1], r[2], reason)
+    elif passes == ["old"]: bad += 1; print("ONLY THE ORIGINAL COMPILER PASSES, the native JIT fails too:", *r)
     else: bad += 1; print("ONLY HERE", *r)
 sys.exit(bad > 0)
