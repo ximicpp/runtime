@@ -1,1 +1,37 @@
-[{"task": "r47-optimizer-default", "arch": "arm64", "os": "ubuntu-24.04-arm", "prebuilt": "52094075051", "build": "r47f"}]
+[
+ {
+  "task": "loop-fix-clang",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "loop-head-checked",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "loop-fix-checked-clang23",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "loop-fix",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "loop-fix",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "loop-fix-checked",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "loop-fix-checked",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ }
+]

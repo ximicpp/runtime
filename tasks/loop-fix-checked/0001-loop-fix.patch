@@ -1,0 +1,85 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index dd1e5d52..868082d9 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -5136,7 +5136,8 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+                     { \
+                         INTOP_POLL(); \
+                     } \
+-                    InstructionEnd end = Instructions::Run(ip, stack, pFrame); \
++                    InstructionEnd end; \
++                    Instructions::Run(ip, stack, pFrame, end); \
+                     if (UNLIKELY(end.exception != kNoException)) \
+                     { \
+                         ip += end.next; \
+diff --git a/src/coreclr/vm/interpexecinstructions.h b/src/coreclr/vm/interpexecinstructions.h
+index ba54ffbf..31f43352 100644
+--- a/src/coreclr/vm/interpexecinstructions.h
++++ b/src/coreclr/vm/interpexecinstructions.h
+@@ -208,6 +208,8 @@ struct InstructionOperands
+ #define INDIRECT_ADDRESS o.address
+ #include "interpinstructionbodies.inl"
+ 
++// Filled in by reference: a returned structure is packed into registers, and Clang 23 for x64 then computes the next ip from the
++// result of a comparison instead of from a branch, so the processor can't predict it.
+ struct InstructionEnd
+ {
+     int32_t next; // the position of the next instruction, or of the one that throws
+@@ -217,16 +219,17 @@ struct InstructionEnd
+ 
+ // Runs the last or only instruction, except for the change of ip and of the frame
+ template <typename Instruction, int Start, int Link, typename TInput>
+-static FORCEINLINE InstructionEnd RunLastInstruction(InstructionPointer ip, int8_t* stack, InterpMethodContextFrame* pFrame, TInput input)
++static FORCEINLINE void RunLastInstruction(InstructionPointer ip, int8_t* stack, InterpMethodContextFrame* pFrame, TInput input, InstructionEnd& end)
+ {
+     InstructionOperands<Start, Link, TInput, /* Store */ true> operands = { ip, stack, pFrame, input, Start + Instruction::Length, false, nullptr };
+     RuntimeExceptionKind exception = Instruction::Check(operands);
+-    if (exception != kNoException)
++    if (UNLIKELY(exception != kNoException))
+     {
+-        return { Start, false, exception };
++        end = { Start, false, exception };
++        return;
+     }
+     Instruction::Run(operands);
+-    return { operands.next, operands.taken, kNoException };
++    end = { operands.next, operands.taken, kNoException };
+ }
+ 
+ template <typename Instruction>
+@@ -236,9 +239,9 @@ struct SingleInstruction
+     using Last = Instruction;
+     static constexpr int LastPosition = 0;
+ 
+-    static FORCEINLINE InstructionEnd Run(InstructionPointer ip, int8_t* stack, InterpMethodContextFrame* pFrame)
++    static FORCEINLINE void Run(InstructionPointer ip, int8_t* stack, InterpMethodContextFrame* pFrame, InstructionEnd& end)
+     {
+-        return RunLastInstruction<Instruction, 0, INTERP_LINK_N>(ip, stack, pFrame, NoResult());
++        RunLastInstruction<Instruction, 0, INTERP_LINK_N>(ip, stack, pFrame, NoResult(), end);
+     }
+ };
+ 
+@@ -249,18 +252,19 @@ struct CombinedInstructions
+     using Last = SecondInstruction;
+     static constexpr int LastPosition = First::Length;
+ 
+-    static FORCEINLINE InstructionEnd Run(InstructionPointer ip, int8_t* stack, InterpMethodContextFrame* pFrame)
++    static FORCEINLINE void Run(InstructionPointer ip, int8_t* stack, InterpMethodContextFrame* pFrame, InstructionEnd& end)
+     {
+         static_assert(First::Kind == InstructionKind::Other, "The first instruction can't be a branch");
+         constexpr bool store = (Link == INTERP_LINK_N) || ((Link & INTERP_LINK_KEEP) != 0);
+         InstructionOperands<0, INTERP_LINK_N, NoResult, store> operands = { ip, stack, pFrame, NoResult(), First::Length, false, nullptr };
+         RuntimeExceptionKind exception = First::Check(operands);
+-        if (exception != kNoException)
++        if (UNLIKELY(exception != kNoException))
+         {
+-            return { 0, false, exception };
++            end = { 0, false, exception };
++            return;
+         }
+         auto result = First::Run(operands);
+-        return RunLastInstruction<Last, First::Length, Link>(ip, stack, pFrame, result);
++        RunLastInstruction<Last, First::Length, Link>(ip, stack, pFrame, result, end);
+     }
+ };
+ 

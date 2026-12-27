@@ -32,6 +32,10 @@ def disk(when):
 
 def install_clang(clang):
     # From the normal package source of Ubuntu
+    if int(clang) > 20:
+        # Ubuntu 24.04 has none newer than 20, so from the packages of the LLVM project
+        run("bash", "-c", "curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null", cwd=kit)
+        run("bash", "-c", f"echo 'deb https://apt.llvm.org/noble/ llvm-toolchain-noble-{clang} main' | sudo tee /etc/apt/sources.list.d/llvm-{clang}.list", cwd=kit)
     run("sudo", "apt-get", "update", "-q")
     run("sudo", "apt-get", "install", "-y", "-q", f"clang-{clang}", f"lld-{clang}", f"llvm-{clang}", f"libclang-rt-{clang}-dev")
     run(f"clang-{clang}", "--version")
@@ -302,6 +306,8 @@ elif step == "source":
 elif step in ("build-before", "check-before") and "release" in settings:
     print("Nothing to do, this task has only one build")
 elif step == "build-after" and "program" in settings:
+    for clang in settings.get("clangs", []):
+        install_clang(clang)
     run(sys.executable, "-u", directory / settings["program"][0], repo, results, *settings["program"][1:], cwd=kit)
 elif step == "check-after" and "program" in settings:
     print("Nothing to do")
