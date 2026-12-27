@@ -436,16 +436,40 @@ def crash_dumps(test, settings):
     symbols = f"{products};{products / 'PDB'};{core_root};{core_root / 'PDB'};srv*C:\\symbols*https://msdl.microsoft.com/download/symbols"
     name, dll = next((n, d) for n, d in programs.items() if n.split(".")[-1] == test)
     variants = {"background": ("new-background", {}), "background-noinline": ("new-background", {"DOTNET_JitNoInline": "1"}), "background-default-threshold": ("default", {}),
-                "background-idle-at-exit": ("new-background", {"EXIT_WAIT": "3000"}), "background-threshold-1000": ("new-background", {"DOTNET_InterpTieringThreshold": "3E8"}),
-                "background-no-unload": ("new-background", {"NO_UNLOAD": "1"}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
+                "background-idle-at-exit": ("new-background", {"EXIT_WAIT": "5000"}), "background-threshold-1000": ("new-background", {"DOTNET_InterpTieringThreshold": "3E8"}),
+                "background-no-unload": ("new-background", {"NO_UNLOAD": "1"}), "background-only-unload": ("new-background", {"ONLY": "unload"}), "background-only-memory": ("new-background", {"ONLY": "memory"}),
+                "background-debugger": ("new-background", {}), "compiled-8": ("jit", {}), "optimizer-off-8": ("old", {}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
     global count
     for setting in settings:
         title, times = setting.split(":")
         mode, extra = variants[title]
         print("SETTING", title, {**MODES[mode], **extra, "DOTNET_DbgEnableMiniDump": "0"}, flush=True)
         started = time.time()
+        if title == "background-debugger":
+            # The debugger also sees a crash that is too late for the error reports. It shows every access violation when it happens
+            def debug(i):
+                script = f'sxe -c ".echo === ACCESS VIOLATION; .exr -1; r; kn 60; .echo === ALL THREADS; ~*kn 40; .dump /ma /o {dumps}\\debugger-{i}.dump; gn" av; g; .echo === THE END; .lastevent; lm; q'
+                try:
+                    return subprocess.run([str(cdb), "-y", symbols, "-lines", "-c", script, str(corerun), str(dll)], cwd=dll.parent, env={**base, **MODES[mode], "_NO_DEBUG_HEAP": "1"}, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=300).stdout
+                except subprocess.TimeoutExpired:
+                    return "TIMEOUT"
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                texts = list(pool.map(debug, range(int(times))))
+            bad = [t for t in texts if "=== ACCESS VIOLATION" in t]
+            ends = Counter(next((l.strip().split(", code ")[-1] for l in t.splitlines() if "Exit process" in l), "no end") for t in texts)
+            lines.append(f"- {test} {title}: {len(bad)} of {times} runs have an access violation, codes at the end {dict(ends)}")
+            print(lines[-1], flush=True)
+            for t in bad[:6]:
+                print("=== DEBUGGER", t[-45000:], "=== END", sep="\n", flush=True)
+            print("=== A RUN WITHOUT ONE", next((t for t in texts if t not in bad), "none")[-9000:], sep="\n", flush=True)
+            count += 1
+            if bad:
+                failures.append(f"{test}/{title}")
+            for old in sorted(dumps.glob("debugger-*.dump"))[2:]:
+                old.unlink()
+            continue
         # Programs that only wait need no processor
-        with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 1)) as pool:
+        with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 2 if title.endswith("-8") else 1)) as pool:
             results = list(pool.map(lambda i: run(f"{name}.{title}-{i}", dll, mode, extra), range(int(times))))
         wrong = Counter(x[1] for x in results if not x[0])
         count += 1
@@ -471,6 +495,11 @@ def crash_dumps(test, settings):
                 dump.rename(dumps / f"{title}-{i}.dump")
             else:
                 dump.unlink()
+        if wrong:
+            events = subprocess.run(["wevtutil", "qe", "Application", "/q:*[System[(EventID=1000)]]", "/c:200", "/rd:true", "/f:text"], capture_output=True, text=True, errors="replace").stdout
+            places = Counter(re.findall(r"Faulting module name: ([^,\r\n]*).*?Exception code: (\S+).*?Fault offset: (\S+)", events, re.S))
+            lines.append(f"    - event log until now, module, code, offset: {dict(places)}")
+            print(lines[-1], flush=True)
         if wrong and not found:
             print(subprocess.run(["wevtutil", "qe", "Application", "/q:*[System[(EventID=1000)]]", "/c:4", "/rd:true", "/f:text"], capture_output=True, text=True, errors="replace").stdout, flush=True)
     for pdb in products.rglob("*.pdb"):

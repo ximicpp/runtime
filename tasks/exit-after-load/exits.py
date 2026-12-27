@@ -44,7 +44,7 @@ for at_once in (4, 8):
         say(f"- {' '.join(arguments)}, {at_once} at once: {bad} of {runs} fail, (exit code, printed 'done'): {dict(found)}, {time.time() - started:.0f} s")
 print(subprocess.run(["wevtutil", "qe", "Application", "/q:*[System[(EventID=1000)]]", "/c:3", "/rd:true", "/f:text"], capture_output=True, text=True, errors="replace").stdout, flush=True)
 # Which libraries of the scanner are in the process? And the stacks of crashes, also of those too late for error reports
-cdb = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe")
+cdb = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers") / os.environ["PROCESSOR_ARCHITECTURE"].lower().replace("amd64", "x64") / "cdb.exe"
 if cdb.exists():
     for arguments in (["memory", "busy"], ["disk", "busy"]):
         text = subprocess.run([str(cdb), "-y", r"srv*C:\symbols*https://msdl.microsoft.com/download/symbols", "-g", "-c", ".echo at the end; lm; q", *program, *arguments], env={**env, "_NO_DEBUG_HEAP": "1"}, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=300).stdout

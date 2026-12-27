@@ -1,8 +1,19 @@
 diff --git a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
-index 647c99b..d596afc 100644
+index 647c99b..e2ee1a3 100644
 --- a/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
 +++ b/src/tests/Loader/CollectibleAssemblies/AssemblyOnDisk/Program.cs
-@@ -46,6 +46,21 @@ public class Program
+@@ -24,6 +24,10 @@ public class Program
+     [MethodImpl(MethodImplOptions.NoInlining)]
+     private static void LoadAssemblyOnDisk(bool deleteFile, bool replaceFile)
+     {
++        // Only the loads from memory?
++        if (Environment.GetEnvironmentVariable("ONLY") == "memory")
++            return;
++
+         string originalAssemblyPath = typeof(Program).Assembly.Location;
+         if (originalAssemblyPath.Length == 0)
+         {
+@@ -46,6 +50,21 @@ public class Program
          {
              File.Copy(originalAssemblyPath, newAssemblyPath);
  
@@ -24,7 +35,7 @@ index 647c99b..d596afc 100644
              UnloadableAssemblyContext assemblyContext = UnloadableAssemblyContext.Create();
              assemblyContext.RunWithAssemblyLoadContext(
                  context =>
-@@ -68,12 +83,17 @@ public class Program
+@@ -68,12 +87,17 @@ public class Program
          }
          finally
          {
@@ -43,7 +54,18 @@ index 647c99b..d596afc 100644
      private static int UnloadWait => int.Parse(Environment.GetEnvironmentVariable("UNLOAD_WAIT") ?? "0");
  
      private static bool TryDelete(string directoryPath)
-@@ -195,6 +215,7 @@ public class Program
+@@ -179,6 +203,10 @@ public class Program
+     [MethodImpl(MethodImplOptions.NoInlining)]
+     public static void InMemoryAssemblyOwnsItsBytes(bool useStream)
+     {
++        if (Environment.GetEnvironmentVariable("ONLY") == "unload")
++            return;
++
++        Console.WriteLine("REPORT: a load from memory");
+         byte[] bytes = File.ReadAllBytes(typeof(Program).Assembly.Location);
+         System.Reflection.Assembly assembly;
+         if (useStream)
+@@ -195,6 +223,7 @@ public class Program
          Type type = assembly.GetType(nameof(Program), throwOnError: true)!;
          System.Reflection.MethodInfo method = type.GetMethod(nameof(GetMarker))!;
          Assert.Equal(nameof(Program), method.Invoke(null, null));
