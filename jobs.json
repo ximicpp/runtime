@@ -1,12 +1,20 @@
 [
  {
-  "task": "osr-rules2",
+  "task": "cpu-forms",
   "arch": "x64",
-  "os": "windows-2022"
+  "os": "ubuntu-24.04",
+  "n": "-1"
  },
  {
-  "task": "osr-rules2",
+  "task": "cpu-forms",
   "arch": "x64",
-  "os": "ubuntu-24.04"
+  "os": "ubuntu-24.04",
+  "n": "-2"
+ },
+ {
+  "task": "cpu-forms",
+  "arch": "x64",
+  "os": "ubuntu-24.04",
+  "n": "-3"
  }
 ]

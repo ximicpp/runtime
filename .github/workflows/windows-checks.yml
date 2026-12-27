@@ -279,14 +279,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: results-${{ matrix.job.task }}-linux-${{ matrix.job.arch }}
+          name: results-${{ matrix.job.task }}-linux-${{ matrix.job.arch }}${{ matrix.job.n }}
           path: /home/runner/results
           retention-days: 7
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: build-logs-${{ matrix.job.task }}-linux-${{ matrix.job.arch }}
+          name: build-logs-${{ matrix.job.task }}-linux-${{ matrix.job.arch }}${{ matrix.job.n }}
           path: /home/runner/r/artifacts/log
           retention-days: 3
           if-no-files-found: ignore

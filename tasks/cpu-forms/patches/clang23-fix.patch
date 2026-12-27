@@ -1,0 +1,23 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index dd1e5d52..9c966bda 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -5126,7 +5126,8 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+ #include "interpexecjops.inl"
+ 
+ #if USE_INSTRUCTION_CLASSES
+-                // Runs one or two instructions of interpexecinstructions.h
++                // Runs one or two instructions of interpexecinstructions.h. Only a switch takes the next ip from `end`: Clang keeps `next` and
++                // `taken` in one register, so with it the ip can depend on the result of a comparison, and the next instruction has to wait for it.
+ #define RUN_INSTRUCTIONS(opcode, ...) \
+                 INTOP_CASE(opcode) \
+                 { \
+@@ -5158,7 +5159,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+                     { \
+                         INTOP_EXIT_FRAME_NO_LOCALLOC; \
+                     } \
+-                    ip += end.next; \
++                    ip += (Instructions::Last::Length != 0) ? Instructions::LastPosition + Instructions::Last::Length : end.next; \
+                     INTOP_NEXT; \
+                 }
+ #define INTERP_INSTRUCTION(name) RUN_INSTRUCTIONS(INTOP_ ## name, SingleInstruction<Instruction_ ## name>)

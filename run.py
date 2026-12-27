@@ -295,6 +295,12 @@ if step == "source" and (settings.get("no_source") or os.environ.get("PREBUILT")
     print("This task needs no sources")
 elif step == "source":
     repo.mkdir()
+    if "processor" in settings:
+        # The machines differ. On the wrong one, the job ends before it costs anything
+        name = re.search(r"model name\s*: (.*)", pathlib.Path("/proc/cpuinfo").read_text())[1]
+        print("PROCESSOR", name, flush=True)
+        if settings["processor"] not in name:
+            sys.exit(f"RESULT: not a machine with {settings['processor']}")
     run("git", "init", "-q")
     run("git", "config", "core.autocrlf", "false")
     run("git", "config", "core.longpaths", "true")
