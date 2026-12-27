@@ -59,6 +59,17 @@ for m in re.finditer(r"^(OTHER|NOT TESTED|BAD) +(\S+?),? (?:breakpoint in line (
     for f in (target / m[2]).glob(f"{label}.*"):
         (out / "logs" / m[2]).mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, out / "logs" / m[2] / f.name)
+# The same random sessions a second time: which of them change without any change of the code? The traces of all of them stay
+again = work / f"{a.phase}-again"
+second = subprocess.run([sys.executable, "-u", str(here / "stepcheck.py"), "--root", str(root), *debugger, "--sdk", str(repo / ".dotnet"), "--work", str(again), "--steps", "stepOut"], capture_output=True, text=True, errors="replace")
+print("AGAIN", *second.stdout.strip().splitlines()[-2:], sep="\n", flush=True)
+noise = subprocess.run([sys.executable, str(here / "stepcheck.py"), "--diff", str(target), str(again)], capture_output=True, text=True, errors="replace").stdout
+print("DIFF OF TWO RUNS OF THE SAME BUILD", noise, sep="\n", flush=True)
+(out / "diff-same-build.txt").write_text(noise, encoding="utf-8")
+for run in (target, again):
+    for f in run.glob("*/random-*.trace"):
+        (out / "traces" / run.name / f.parent.name).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out / "traces" / run.name / f.parent.name / f.name)
 wrong = counts["OTHER"] + counts["NOT TESTED"] + counts["BAD"]
 enough = counts["right"] + counts["FAULT 89"] >= 140 and counts["done"] == 42
 if AFTER:

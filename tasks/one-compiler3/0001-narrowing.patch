@@ -1,0 +1,15 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -7405,7 +7405,10 @@
+     {
+         for (int32_t i = m_lclOffset[lclNum] / 8; (m_lclOffset[lclNum] >= 0) && (i <= lastSlot(lclNum)); i++)
+         {
+-            users[i] = min(users[i] + 1, 2);
++            if (users[i] < 2)
++            {
++                users[i]++;
++            }
+         }
+     }
+ 
