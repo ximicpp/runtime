@@ -38,6 +38,7 @@ p.add_argument("--long-gc", action="store_true", help="also run the GC tests tha
 p.add_argument("--gc-simulator", action="store_true", help="also run the GC simulator, its scripts skip it otherwise")
 p.add_argument("--crash-dumps", default="", metavar="TEST", help="Windows: only repeat this test and show the native stacks of its crashes")
 p.add_argument("--settings", default="background:1000", metavar="LIST", help="the settings for --crash-dumps, each NAME:TIMES, separated by commas")
+p.add_argument("--second", default="", metavar="CORE_ROOT", help="another build, for the settings that start with release/")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
 p.add_argument("--memory", type=float, default=0, metavar="GB", help="Linux: show the memory of each test and stop a test that needs more than this")
@@ -78,6 +79,7 @@ if failures or not core_root.exists():
 if (products / OPTIMIZER).exists():
     shutil.copy2(products / OPTIMIZER, core_root / OPTIMIZER)
 corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
+second = pathlib.Path(a.second) / corerun.name
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
 if a.long_gc:
@@ -184,13 +186,14 @@ memory = {}
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
     script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation"} and not arguments else None
-    command = [*PREFIX, str(corerun), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
+    program = second if name.startswith("release.") else corerun
+    command = [*PREFIX, str(program), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
     # A test that was stopped while its program was compiled leaves this directory, the next run would wait for it
     if script and (dll.parent / "lock").is_dir():
         shutil.rmtree(dll.parent / "lock", ignore_errors=True)
     start = time.time()
     with open(log, "wb") as f:
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, cwd=pathlib.Path(dll).parent, env={**base, **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, cwd=pathlib.Path(dll).parent, env={**base, "CORE_ROOT": str(program.parent), "CORE_LIBRARIES": str(program.parent), **MODES[mode], **extra}, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
         try:
             code = process.wait(a.timeout) if not a.memory else watch(process, f"{name} {mode}")
         except subprocess.TimeoutExpired:
@@ -421,6 +424,9 @@ def crash_dumps(test, settings):
     import winreg
     dumps = out / "dumps"
     dumps.mkdir()
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+        lines.append(f"- machine: {winreg.QueryValueEx(key, 'ProcessorNameString')[0].strip()}, {os.cpu_count()} processors")
+        print(lines[-1], flush=True)
     # Error reporting writes the dumps. The programs inherit the error mode, and the machine's service can have turned the reports off
     ctypes.windll.kernel32.SetErrorMode(0)
     with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\Windows Error Reporting", 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as key:
@@ -440,8 +446,11 @@ def crash_dumps(test, settings):
                 "background-no-unload": ("new-background", {"NO_UNLOAD": "1"}), "background-only-unload": ("new-background", {"ONLY": "unload"}), "background-only-memory": ("new-background", {"ONLY": "memory"}),
                 "background-debugger": ("new-background", {}), "background-stresslog": ("new-background", {}), "background-property": ("new-background", {"APP_ASSEMBLIES": "PROPERTY"}), "compiled-8": ("jit", {}), "compiled-busy": ("jit", {"DOTNET_TC_CallCountThreshold": "1", "DOTNET_TC_CallCountingDelayMs": "0", "DOTNET_TC_BackgroundWorkerTimeoutMs": "0"}), "optimizer-off-8": ("old", {}), "first-call": ("new", {}), "optimizer-off": ("old", {}), "compiled": ("jit", {})}
     global count
+    shown_stacks = Counter()
     for setting in settings:
         title, times = setting.split(":")
+        other = title.startswith("release/")
+        title = title.removeprefix("release/")
         if title == "codes":
             # The exit code and a large redirected output have to arrive complete
             work = out / "work"
@@ -566,19 +575,19 @@ def crash_dumps(test, settings):
             continue
         # Programs that only wait need no processor
         with ThreadPoolExecutor(os.cpu_count() * (4 if "EXIT_WAIT" in extra else 2 if title.endswith("-8") else 1)) as pool:
-            results = list(pool.map(lambda i: run(f"{target_name}.{title}-{i}", target, mode, extra, arguments), range(int(times))))
+            results = list(pool.map(lambda i: run(f"{'release.' if other else ''}{target_name}.{title}-{i}", target, mode, extra, arguments), range(int(times))))
         wrong = Counter(x[1] for x in results if not x[0])
         good, bad = sorted(x[3] for x in results if x[0]), sorted(x[3] for x in results if not x[0])
         print("seconds of the runs that pass, shortest, middle, longest:", good[:1], good[len(good) // 2:len(good) // 2 + 1], good[-1:], "- of the others:", bad[:100], flush=True)
         count += 1
-        lines.append(f"- {target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
+        lines.append(f"- {'Release, ' if other else ''}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
         print(lines[-1], flush=True)
         if target_name == "HostBusy":
             ends = Counter(next((l for l in x[4].splitlines() if l.startswith("end ")), "no line") for x in results)
             print("ends:", ends.most_common(8), flush=True)
         if wrong:
-            failures.append(f"{test}/{title}")
-        for log in out.glob(f"{target_name}.{title}-*.log"):
+            failures.append(f"{target_name.split('.')[-1]}/{title}{' Release' if other else ''}")
+        for log in out.glob(f"*{target_name}.{title}-*.log"):
             log.unlink()
         found = sorted(dumps.glob("corerun*.dmp"))
         commands = out / "commands.txt"
@@ -611,7 +620,8 @@ q
 """)
         print("dumps:", [(d.name, d.stat().st_size >> 20) for d in found], flush=True)
         for i, dump in enumerate(found):
-            if cdb and i < 3:
+            shown_stacks[target_name] += 1
+            if cdb and i < 3 and shown_stacks[target_name] <= 3:
                 stacks = out / f"stacks-{title}-{i}.txt"
                 with open(stacks, "wb") as f:
                     try:
