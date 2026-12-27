@@ -442,6 +442,30 @@ def crash_dumps(test, settings):
     global count
     for setting in settings:
         title, times = setting.split(":")
+        if title == "codes":
+            # The exit code and a large redirected output have to arrive complete
+            work = out / "work"
+            work.mkdir(exist_ok=True)
+            made = compiler(work)(pathlib.Path(__file__).resolve().parent / "ExitCodes.cs", work / "ExitCodes.dll", "exe")
+            print("ExitCodes compiled:", made.returncode, made.stdout, flush=True)
+
+            def ended(item):
+                code, number, i = item
+                with open(work / f"codes-{code}-{number}-{i}.txt", "w+b") as f:
+                    actual = subprocess.run([str(corerun), str(work / "ExitCodes.dll"), str(code), str(number)], env=base, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=300).returncode
+                    f.seek(0)
+                    data = f.read().replace(b"\r\n", b"\n")
+                pathlib.Path(f.name).unlink()
+                return code, number, actual & 0xFFFFFFFF == code & 0xFFFFFFFF and len(data) == number * 100 and (not number or data[-100:-92] == b"%08d" % (number - 1)), actual, len(data)
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                results = list(pool.map(ended, [(c, n, i) for c in (0, 1, 100, -1) for n in (0, 50000) for i in range(int(times))]))
+            wrong = Counter(x[:2] + x[3:] for x in results if not x[2])
+            count += 1
+            lines.append(f"- exit codes 0, 1, 100, -1, without output and with 5 MB: {sum(wrong.values())} of {len(results)} runs are wrong {dict(wrong) or ''}")
+            print(lines[-1], flush=True)
+            if wrong:
+                failures.append("exit codes")
+            continue
         if title.startswith("exit-"):
             # The program ends in this way while the optimizer still has much to do
             way = title[5:]
