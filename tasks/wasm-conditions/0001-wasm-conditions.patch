@@ -12,7 +12,7 @@ index 955572943e1..33260871294 100644
  Inlining a method with large structs could still make a recursion overflow, even if the inlined method is never called. A method
  therefore stays in tier 0 if its frame would be more than eight times as large as its own locals and evaluation stack, or larger
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 583c0e10f3c..cc996a05b38 100644
+index 583c0e10f3c..222f97504af 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
 @@ -514,6 +514,8 @@ MethodDesc* GetTargetPInvokeMethodDesc(PCODE target)
@@ -45,6 +45,18 @@ index 583c0e10f3c..cc996a05b38 100644
  #endif // !TARGET_WASMARCH
  
  #ifdef _DEBUG
+@@ -929,9 +938,9 @@ InterpThreadContext::InterpThreadContext(Thread *pThread)
+     pStackMaxEnd = pStack + INTERP_STACK_SIZE - INTERP_STACK_SLACK_SIZE;
+ 
+     // Enough for the runtime's own calls and for printing the stack trace of a stack overflow, but less than what
+-    // RuntimeHelpers.EnsureSufficientExecutionStack guarantees
++    // RuntimeHelpers.EnsureSufficientExecutionStack guarantees: 128 KB, or 64 KB on 32-bit
+     nativeStackLimit = dac_cast<TADDR>(pThread->GetCachedStackLimit());
+-    nativeStackReserve = min((size_t)(64 * 1024), (size_t)(dac_cast<TADDR>(pThread->GetCachedStackBase()) - nativeStackLimit) / 4);
++    nativeStackReserve = min((size_t)(8 * 1024 * sizeof(void*)), (size_t)(dac_cast<TADDR>(pThread->GetCachedStackBase()) - nativeStackLimit) / 4);
+     this->pThread = pThread;
+     unusedContinuation = NULL;
+     interruptedHandler = {};
 @@ -2229,7 +2238,13 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
      // Calls from a frame at or below this address start another InterpExecMethod. It depends on the calling frame only, not on
      // whether that already has a next one: INTOP_CALL_FINALLY can add a frame here too. A P/Invoke method is the exception,
