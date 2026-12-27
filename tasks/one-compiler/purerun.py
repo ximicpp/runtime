@@ -48,8 +48,8 @@ def load_tests():
     for script in a.tests.rglob("*.cmd" if WINDOWS else "*.sh"):
         dll = script.with_suffix(".dll")
         if "Core_Root" in script.parts or not dll.exists(): continue
-        text = script.read_text(errors="replace")
-        line = r"^\s*set (?:\"?)((?:DOTNET|COMPlus)_\w+)=([^\"\r\n]*)" if WINDOWS else r"^\s*export ((?:DOTNET|COMPlus)_\w+)=([^\"\r\n]*)"
+        text = script.read_text(errors="replace")  # indented lines are in branches that are not taken
+        line = r"^set (?:\"?)((?:DOTNET|COMPlus)_\w+)=([^\"\r\n]*)" if WINDOWS else r"^export ((?:DOTNET|COMPlus)_\w+)=([^\"\r\n]*)"
         env = {k: v.strip().strip("'\"") for k, v in re.findall(line, text, re.M) if "$" not in v and "%" not in v and v.strip()}
         found[".".join(dll.relative_to(a.tests).with_suffix("").parts)] = ([str(dll.resolve())], env)
     return found

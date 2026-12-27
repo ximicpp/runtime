@@ -1,7 +1,8 @@
 [
-  {"task": "r47-all-checked", "arch": "x64", "os": "windows-2022", "keep": "r47f"},
-  {"task": "r47-core-release", "arch": "x64", "os": "windows-2022", "keep": "r47f-release"},
-  {"task": "r47-all-checked", "arch": "arm64", "os": "windows-11-arm", "keep": "r47f"},
-  {"task": "r47-core-release", "arch": "arm64", "os": "windows-11-arm", "keep": "r47f-release"},
-  {"task": "r47-all-checked", "arch": "arm64", "os": "ubuntu-24.04-arm", "keep": "r47f"}
+  {"task": "one-all-checked", "arch": "x64", "os": "windows-2022", "keep": "one4"},
+  {"task": "one-all-checked", "arch": "arm64", "os": "windows-11-arm", "keep": "one4"},
+  {"task": "one-all-checked", "arch": "arm64", "os": "ubuntu-24.04-arm", "keep": "one4"},
+  {"task": "one-only-checked", "arch": "x64", "os": "windows-2022"},
+  {"task": "one-only-checked", "arch": "arm64", "os": "windows-11-arm"},
+  {"task": "one-only-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]
