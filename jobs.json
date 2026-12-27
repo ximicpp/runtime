@@ -1,1 +1,12 @@
-[{"task":"pr6-core-checked","arch":"x64","os":"windows-2022"},{"task":"pr6-core-checked","arch":"arm64","os":"windows-11-arm"},{"task":"pr6-core-checked-clang20","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[
+ {
+  "task": "osr-rules2",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "osr-rules2",
+  "arch": "x64",
+  "os": "ubuntu-24.04"
+ }
+]
