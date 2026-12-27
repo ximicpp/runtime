@@ -98,7 +98,7 @@ def once(root,c,d):
         with open(d+'/out.txt','wb') as o:
             q=subprocess.Popen([root+'/'+RUN,*c['argv']],stdout=o,stderr=subprocess.STDOUT,env=env,cwd=d,preexec_fn=lim.low(8)); used=0; t=time.time()
             while q.poll() is None:
-                if used+time.time()-t>c['limit']: q.kill(); q.wait(); return 'timeout',''
+                if used+time.time()-t>c['limit']: q.kill(); q.wait(); return ('hang after the message (issue 110173)' if c['want']=='so' and b'occurred on the same thread again' in open(d+'/out.txt','rb').read() else 'timeout'),''
                 if lim.footprint(q.pid)>lim.MAX: q.kill(); q.wait(); return 'memory over 4 GB',''
                 if lim.busy():
                     used+=time.time()-t; q.send_signal(signal.SIGSTOP)
@@ -113,7 +113,8 @@ def once(root,c,d):
     return res
 OK=lambda r: r[0] in('message','finished') or r[0].startswith('exit')
 def rank(c,r):
-    # A stack overflow without a message depends on the exact depth, on main too. One such case says nothing, so they are only counted. A process that doesn't end is always worse.
+    # A stack overflow without a message depends on the exact depth, on main too. One such case says nothing, so they are only counted.
+    # The same for the known hang of dotnet/runtime issue 110173 (Unix: second overflow on the same thread after the message). Any other process that doesn't end is always worse.
     if c['want']=='so': return 0 if r[0] in('message','finished') else 2 if r[0]=='timeout' or r[0].startswith('memory') else 1
     return 0 if r[0] in('exit 100','exit 0') else 1 if r[0].startswith('exit') else 2
 RANDOM={'race','load','osr','events'}
@@ -160,9 +161,9 @@ for g in sel:
     bad+=r['WORSE']+r['OUTPUT']
 W={(c['g'],c['name']) for c in J if c['want']=='so'}
 for g,n,w,b,m in R:
-    if (g,n) in W: n=g+' '+n if g!='nasty' else g; so[n][0]+=1; so[n][1]+=b.startswith(('silent','exit')); so[n][2]+=m.startswith(('silent','exit'))
+    if (g,n) in W: n=g+' '+n if g!='nasty' else g; so[n][0]+=1; so[n][1]+=b.startswith(('silent','exit','hang')); so[n][2]+=m.startswith(('silent','exit','hang'))
 for n,(k,b,m) in so.items():
-    if b or m: print('  stack overflow without message:',n,f'base {b}, new {m} of {k}'); bad+= m>b+max(2,k//4)
+    if b or m: print('  stack overflow without message, or hang after it (110173):',n,f'base {b}, new {m} of {k}'); bad+= m>b+max(2,k//4)
 # The same random program must print the same with every setting. Two builds that are wrong in the same way look equal above.
 for i,b in enumerate(('base','new')):
     t=q=0; L=[]
