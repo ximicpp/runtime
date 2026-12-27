@@ -601,7 +601,7 @@ def crash_dumps(test, settings):
         good, bad = sorted(x[3] for x in results if x[0]), sorted(x[3] for x in results if not x[0])
         print("seconds of the runs that pass, shortest, middle, longest:", good[:1], good[len(good) // 2:len(good) // 2 + 1], good[-1:], "- of the others:", bad[:100], flush=True)
         count += 1
-        lines.append(f"- {'' if not other else 'Base commit, ' if other == 'main/' else 'Base commit with Release corerun, ' if other == 'main-release/' else a.second_name + ' corerun, ' if a.second_host else 'Release, '}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
+        lines.append(f"- {'' if not other else 'Base commit, ' if other == 'main/' else f'Base commit with {a.second_name} corerun, ' if other == 'main-release/' else a.second_name + ' corerun, ' if a.second_host else 'Release, '}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
         print(lines[-1], flush=True)
         if target_name == "HostAsk":
             asked = sorted(int(m[1]) if (m := re.search(r"end (\d+) lookups", x[4])) else -1 for x in results)

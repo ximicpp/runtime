@@ -1,8 +1,5 @@
 [
-  {"task": "delegate-arguments-unix-x64-release", "arch": "x64", "os": "macos-15-intel"},
-  {"task": "delegate-arguments", "arch": "x64", "os": "windows-2022"},
-  {"task": "delegate-arguments-release", "arch": "x64", "os": "windows-2022"},
-  {"task": "delegate-arguments", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "delegate-arguments", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "delegate-arguments", "arch": "arm64", "os": "macos-15"}
+  {"task": "r46-host-ask-patched", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "host": "52071534219", "hostname": "patched-host", "n": 1},
+  {"task": "r46-host-ask-patched", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "host": "52071534219", "hostname": "patched-host", "n": 2},
+  {"task": "r46-host-ask-patched", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "host": "52071534219", "hostname": "patched-host", "n": 3}
 ]
