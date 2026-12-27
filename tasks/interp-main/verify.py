@@ -105,6 +105,20 @@ def kinds(results, title):
     return "".join(lines)
 
 
+def machine_state():
+    """Disk, memory, limits and the other runs, at the moment when a run failed"""
+    try:
+        import resource
+        disk = os.statvfs(base.get("TMPDIR", "/tmp"))
+        memory = {l.split(":")[0]: l.split(":")[1].strip() for l in open("/proc/meminfo")}
+        programs_now = sum(1 for d in pathlib.Path("/proc").glob("[0-9]*/comm") if d.read_text(errors="replace").strip() == "corerun")
+        return (f"\nSTATE: free disk {disk.f_bavail * disk.f_frsize >> 20} MB, free inodes {disk.f_favail}, memory available {memory['MemAvailable']} of {memory['MemTotal']}, swap free {memory['SwapFree']}, "
+                f"open files limit {resource.getrlimit(resource.RLIMIT_NOFILE)}, processes limit {resource.getrlimit(resource.RLIMIT_NPROC)}, open files of the machine {open('/proc/sys/fs/file-nr').read().split()}, "
+                f"load {open('/proc/loadavg').read().strip()}, other runs of corerun {programs_now}, {os.cpu_count()} processors\n")
+    except Exception as error:
+        return f"\nSTATE: unknown, {error!r}\n"
+
+
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
     start = time.time()
@@ -119,7 +133,8 @@ def run(name, dll, mode, extra={}, arguments=()):
                 os.killpg(process.pid, 9)
             process.wait()
             code = "timeout"
-    text = log.read_text(errors="replace")
+    state = machine_state() if code != 100 and a.hunt and not WINDOWS else ""
+    text = log.read_text(errors="replace") + state
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
     if code != 100 and mode in (*CHECKED, "project") and not a.hunt and not a.late:
         print(f"--- {name} {mode}, exit code {code}, end of the output:", *(l[:300] for l in text.splitlines()[-20:]), "---", sep="\n", flush=True)

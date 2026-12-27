@@ -1,6 +1,5 @@
 [
-  {"task": "interp-fixed-unload-kinds", "arch": "x64", "os": "windows-2025-vs2026"},
-  {"task": "interp-fixed-unload-kinds", "arch": "arm64", "os": "windows-11-arm"},
-  {"task": "interp-fixed-kinds-resolved", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-  {"task": "interp-fixed-kinds-generic", "arch": "arm64", "os": "ubuntu-24.04-arm"}
+  {"task": "interp-fixed-on-disk-off-3", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-fixed-on-disk-off-4", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+  {"task": "interp-fixed-on-disk-background", "arch": "arm64", "os": "ubuntu-24.04-arm"}
 ]
