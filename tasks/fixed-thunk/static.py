@@ -80,6 +80,18 @@ build(here, repo, roots["after Release"], programs)
 dotnet = repo / ".dotnet/dotnet"
 version = sorted((repo / ".dotnet/shared/Microsoft.NETCore.App").iterdir())[-1].name
 say(f"- compared with the JIT of .NET {version}")
+# An interpreted caller calls an interpreted target itself. Only precompiled callers and the framework go through the code between them,
+# so the same programs also run precompiled, as on systems that ship without a JIT
+crossgen = next((f for f in sorted(repo.glob("artifacts/bin/coreclr/*/crossgen2*/crossgen2*")) if f.name in ("crossgen2", "crossgen2.dll") and f.is_file()), None)
+if not crossgen:
+    finish(f"RESULT: failed, no crossgen2 in {[str(f) for f in repo.glob('artifacts/bin/coreclr/*/crossgen*')]}", 1)
+(here / "r2r").mkdir(exist_ok=True)
+for target, _, _ in programs:
+    command = [*([repo / ".dotnet/dotnet"] if crossgen.suffix else []), crossgen, here / target, "-o", here / "r2r" / target, "-r", f"{roots['after Release']}/*.dll", "--targetos", "osx" if MAC else "linux", "--targetarch", arch, "-O"]
+    made = subprocess.run([str(c) for c in command], capture_output=True, text=True, env=clean)
+    if made.returncode:
+        finish(f"RESULT: failed, {target} was not precompiled: {(made.stdout + made.stderr)[-800:]}", 1)
+say(f"- precompiled with {crossgen.relative_to(repo)}: " + ", ".join(f"{t} {(here / t).stat().st_size} -> {(here / 'r2r' / t).stat().st_size}" for t, _, _ in programs[:3]))
 evidence = Evidence(out, [*roots.values()])
 
 
@@ -109,20 +121,26 @@ for target, _, _ in programs:
 modes = [("after Release", {}, ""), ("before Release", {}, ""), ("after Checked", {}, ""), ("after Checked", {"DOTNET_GCStress": "3"}, " GCStress 3")]
 for which, settings, label in modes:
     good = []
-    for name in expected:
+    for name, folder in [(n, f) for f in ("r2r/", "") for n in expected]:
         if label and name.startswith("random") and name != "random1":
             continue
-        code, text = start([roots[which] / "corerun", f"{name}.dll"], f"{name} {which}{label}", settings, 2400)
+        code, text = start([roots[which] / "corerun", f"{folder}{name}.dll"], f"{folder}{name} {which}{label}", settings, 2400)
         same = (code, text) == expected[name]
         good.append(same)
         if not same:
             a, b = expected[name][1].splitlines(), text.splitlines()
-            say(f"  - DIFFERENT {name}, {which}{label}: exit code {code} instead of {expected[name][0]}, lines {len(b)} instead of {len(a)}, first differences {[(x, y) for x, y in zip(a, b) if x != y][:4]} {b[-2:] if len(b) != len(a) else ''}")
+            say(f"  - DIFFERENT {folder}{name}, {which}{label}: exit code {code} instead of {expected[name][0]}, lines {len(b)} instead of {len(a)}, first differences {[(x, y) for x, y in zip(a, b) if x != y][:4]} {b[-2:] if len(b) != len(a) else ''}")
             if which != "before Release":
-                bad.append(f"{name} {which}{label}")
+                bad.append(f"{folder}{name} {which}{label}")
     say(f"- {which}{label}: {sum(good)} of {len(good)} programs print the same as with the JIT")
+times = {}
 for turn in range(3):
     for which in ("before Release", "after Release"):
-        code, text = start([roots[which] / "corerun", "deleg.dll", "time", 200], f"time {which} {turn}")
-        say(f"- time {turn + 1}, {which}, ns: " + "; ".join(l.replace("\t", " ") for l in text.splitlines()))
+        for folder in ("r2r/", ""):
+            code, text = start([roots[which] / "corerun", f"{folder}deleg.dll", "time", 200], f"{folder}time {which} {turn}")
+            found = dict(l.split("\t") for l in text.splitlines() if "\t" in l)
+            times.setdefault((which, folder), []).append(float(found.get("static", 0)))
+            say(f"- time {turn + 1}, {which}, {'precompiled' if folder else 'interpreted'}, ns: " + "; ".join(f"{k} {v}" for k, v in found.items()))
+if min(times["after Release", "r2r/"]) > min(times["before Release", "r2r/"]) * 0.7:
+    bad.append("the precompiled calls of a static method are not faster, so the new code didn't run")
 finish(f"RESULT: {len(bad)} differences with the patch{': ' + ', '.join(bad) if bad else ''}", bool(bad))
