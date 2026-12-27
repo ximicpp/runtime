@@ -1,12 +1,14 @@
 [
  {
-  "task": "async-catch-result-win-release",
-  "arch": "x64",
-  "os": "windows-2022"
+  "task": "r47-hang-corelib",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "second": "52094075051",
+  "beside": "r47f"
  },
  {
-  "task": "async-return-buffer-v3-win-release",
-  "arch": "x64",
-  "os": "windows-2022"
+  "task": "r46-hang-arm64",
+  "arch": "arm64",
+  "os": "windows-11-arm"
  }
 ]

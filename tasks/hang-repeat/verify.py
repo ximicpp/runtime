@@ -1,5 +1,5 @@
 """One test many times, with its script. Stacks and a dump of every process of a run that does not end"""
-import argparse, collections, json, os, pathlib, queue, shutil, subprocess, sys, threading, time
+import argparse, collections, hashlib, json, os, pathlib, queue, shutil, subprocess, sys, threading, time
 
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
@@ -7,9 +7,14 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 p.add_argument("--test", default="Loader/binding/tracing/BinderTracingTest.ResolutionFlow/BinderTracingTest.ResolutionFlow")
 p.add_argument("--runs", default="background=400,jit=100,old=100")
 p.add_argument("--beside", default="", help="NAME=CORE_ROOT of another build, the runs alternate")
+p.add_argument("--root", default="", help="take the tests and the runtime from this build, not from the one of this job")
+p.add_argument("--corelib", default="", help="NAME=FILE: another copy of the runtime with this System.Private.CoreLib.dll, the runs alternate")
 p.add_argument("--timeout", type=int, default=240)
 p.add_argument("--jobs", type=int, default=4)
 a = p.parse_args()
+if a.root:
+    a.tests = str(next(pathlib.Path(a.root).glob("artifacts/tests/coreclr/windows.*")))
+    a.core_root = str(pathlib.Path(a.tests) / "Tests/Core_Root")
 out, script = pathlib.Path(a.out) / a.phase, pathlib.Path(a.tests) / (a.test + ".cmd")
 (out / "dumps").mkdir(parents=True, exist_ok=True)
 if not script.exists():
@@ -22,6 +27,14 @@ ON = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
 FIRST = {**ON, "DOTNET_InterpTieringThreshold": "1", "DOTNET_InterpTieringExcludeAssemblies": "InterpreterOptimizerExcludedLib"}
 MODES = {"jit": {}, "old": ON, "new": {**FIRST, "DOTNET_InterpTieredCompilation": "2"}, "background": {**FIRST, "DOTNET_InterpTieredCompilation": "1"}, "lookahead": {**FIRST, "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpLookahead": "2"}}
 builds = {"this": pathlib.Path(a.core_root), **dict([(a.beside.split("=")[0], pathlib.Path(a.beside.split("=")[1]))] if a.beside else [])}
+if a.corelib:
+    name, file = a.corelib.split("=", 1)
+    builds[name] = pathlib.Path(a.core_root).with_name("Core_Root_" + name)
+    shutil.copytree(a.core_root, builds[name])
+    shutil.copy2(file, builds[name] / "System.Private.CoreLib.dll")
+    for label, root in builds.items():
+        data = (root / "System.Private.CoreLib.dll").read_bytes()
+        print(label, "System.Private.CoreLib.dll", len(data), "bytes", hashlib.sha256(data).hexdigest()[:16], flush=True)
 evidence = Evidence(out, [p for root in builds.values() for p in (root, root / "PDB")])
 work, results, lock, hangs = queue.Queue(), collections.Counter(), threading.Lock(), []
 plan = [(b, m) for m, n in (x.split("=") for x in a.runs.split(",")) for i in range(int(n)) for b in builds]
