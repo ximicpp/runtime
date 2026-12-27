@@ -41,6 +41,7 @@ p.add_argument("--settings", default="background:1000", metavar="LIST", help="th
 p.add_argument("--second", default="", metavar="CORE_ROOT", help="another build, for the settings that start with release/")
 p.add_argument("--second-host", default="", metavar="DIR", help="use the corerun of this other build for the settings that start with release/, with the same runtime")
 p.add_argument("--beside", default="", metavar="CORE_ROOT", help="another build for the settings that start with main/, and with the corerun of --second-host for main-release/")
+p.add_argument("--second-name", default="Release")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
 p.add_argument("--memory", type=float, default=0, metavar="GB", help="Linux: show the memory of each test and stop a test that needs more than this")
@@ -481,7 +482,7 @@ def crash_dumps(test, settings):
             def ended(item):
                 code, number, i = item
                 with open(work / f"codes-{code}-{number}-{i}.txt", "w+b") as f:
-                    actual = subprocess.run([str(corerun), str(work / "ExitCodes.dll"), str(code), str(number)], env=base, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=300).returncode
+                    actual = subprocess.run([str(hosts.get(other, corerun)), str(work / "ExitCodes.dll"), str(code), str(number)], env=base, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=300).returncode
                     f.seek(0)
                     data = f.read().replace(b"\r\n", b"\n")
                 pathlib.Path(f.name).unlink()
@@ -490,7 +491,7 @@ def crash_dumps(test, settings):
                 results = list(pool.map(ended, [(c, n, i) for c in (0, 1, 100, -1) for n in (0, 50000) for i in range(int(times))]))
             wrong = Counter(x[:2] + x[3:] for x in results if not x[2])
             count += 1
-            lines.append(f"- exit codes 0, 1, 100, -1, without output and with 5 MB: {sum(wrong.values())} of {len(results)} runs are wrong {dict(wrong) or ''}")
+            lines.append(f"- {hosts.get(other, corerun).name}: exit codes 0, 1, 100, -1, without output and with 5 MB: {sum(wrong.values())} of {len(results)} runs are wrong {dict(wrong) or ''}")
             print(lines[-1], flush=True)
             if wrong:
                 failures.append("exit codes")
@@ -600,7 +601,7 @@ def crash_dumps(test, settings):
         good, bad = sorted(x[3] for x in results if x[0]), sorted(x[3] for x in results if not x[0])
         print("seconds of the runs that pass, shortest, middle, longest:", good[:1], good[len(good) // 2:len(good) // 2 + 1], good[-1:], "- of the others:", bad[:100], flush=True)
         count += 1
-        lines.append(f"- {'' if not other else 'Base commit, ' if other == 'main/' else 'Base commit with Release corerun, ' if other == 'main-release/' else 'Release corerun, ' if a.second_host else 'Release, '}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
+        lines.append(f"- {'' if not other else 'Base commit, ' if other == 'main/' else 'Base commit with Release corerun, ' if other == 'main-release/' else a.second_name + ' corerun, ' if a.second_host else 'Release, '}{target_name.split('.')[-1]} {title}: {sum(wrong.values())} of {times} runs fail {dict(wrong) or ''}, {time.time() - started:.0f} s")
         print(lines[-1], flush=True)
         if target_name == "HostAsk":
             asked = sorted(int(m[1]) if (m := re.search(r"end (\d+) lookups", x[4])) else -1 for x in results)

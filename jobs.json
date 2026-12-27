@@ -1,5 +1,3 @@
 [
-  {"task": "r46-host-ask", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "host": "52069843429", "n": 1},
-  {"task": "r46-host-ask", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "host": "52069843429", "n": 2},
-  {"task": "r46-host-ask", "arch": "x64", "os": "windows-2022", "prebuilt": "52063897098", "build": "frozen", "second": "52063897098", "beside": "base", "host": "52069843429", "n": 3}
+  {"task": "r46-patched-host", "arch": "x64", "os": "windows-2022", "keep": "patched-host"}
 ]
