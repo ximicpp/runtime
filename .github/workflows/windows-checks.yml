@@ -84,6 +84,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      # Hardware shadow stacks change how exceptions are checked, not every free machine has them. This shell uses them if it can
+      - name: Show the processor
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_Processor).Name | Select-Object -First 1
+          Add-Type -Namespace K -Name P -MemberDefinition '[DllImport("kernel32")] public static extern System.IntPtr GetCurrentProcess(); [DllImport("kernel32")] public static extern int GetProcessMitigationPolicy(System.IntPtr p, int policy, out uint flags, System.IntPtr size);'
+          $flags = [uint32]0; $ok = [K.P]::GetProcessMitigationPolicy([K.P]::GetCurrentProcess(), 15, [ref]$flags, [IntPtr]4)
+          "MACHINE: shadow stack policy of this shell: result $ok, flags 0x$($flags.ToString('X'))"
       - name: Prepare the machine
         if: ${{ !matrix.job.prebuilt && !matrix.job.dumps }}
         shell: pwsh
