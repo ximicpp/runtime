@@ -56,6 +56,19 @@ def show_build(configuration):
         sys.exit("RESULT: this Release build has no interpreter, but the task tests it. Add /p:FeatureInterpreter=true to its arguments")
 
 
+def need_pgo(configuration):
+    """"pgo": true in a task: the build has to be optimized like the official one, with its profile and link time optimization"""
+    if not settings.get("pgo"):
+        return
+    cache = repo / f"artifacts/obj/coreclr/{system}.{arch}.{configuration}/CMakeCache.txt"
+    text = cache.read_text(errors="replace") if cache.exists() else ""
+    data = re.search(r"^CLR_CMAKE_OPTDATA_PATH:\w+=(.*)", text, re.M)
+    active = bool(re.search(r"^HAVE_LTO_AND_PGO_DATA_SUPPORTED:\w+=1", text, re.M)) if UNIX else True  # Windows: the build itself runs pgocheck.ps1
+    print("PGO AND LTO", "are active" if active else "are NOT active", data[1] if data else "without data", flush=True)
+    if not active:
+        sys.exit("RESULT: this build has no PGO or LTO")
+
+
 def check_interpreter():
     """With the interpreter on and a wrong name for its library, only a runtime that really uses the interpreter stops"""
     core_root = layout / "Tests/Core_Root"
@@ -267,6 +280,7 @@ def single_build():
     if code:
         sys.exit(f"Failed with exit code {code}")
     show_build(configuration)
+    need_pgo(configuration)
     if "tests" in settings:
         build_tests()
     if "il" in settings:

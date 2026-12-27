@@ -1,17 +1,24 @@
 [
  {
-  "task": "loop-place-23",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "task": "r46-official-release",
+  "arch": "x64",
+  "os": "ubuntu-24.04",
+  "keep": "r46o"
  },
  {
-  "task": "loop-place-20",
+  "task": "r46-official-release",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "ubuntu-24.04-arm",
+  "keep": "r46o"
  },
  {
-  "task": "loop-place-23",
+  "task": "r46-official-release-lists",
   "arch": "x64",
   "os": "ubuntu-24.04"
+ },
+ {
+  "task": "r46-official-release-lists",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
  }
 ]
