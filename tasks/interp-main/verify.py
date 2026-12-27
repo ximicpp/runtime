@@ -46,6 +46,8 @@ p.add_argument("--beside", default="", metavar="CORE_ROOT", help="another build 
 p.add_argument("--compare", default="", metavar="TEST ARGUMENTS", help="only run this test with these arguments, at the same time with this build and the one of --beside, interpreted without the optimizer and compiled")
 p.add_argument("--rounds", type=int, default=0, help="for --compare: this many rounds of four interpreted runs, two with each build")
 p.add_argument("--extra-modes", default="", help="these modes too for every test, separated by commas: all is without tiering, everything interpreted and optimized before the first call")
+p.add_argument("--checked", default="", metavar="MODES", help="exactly these modes for every test instead of the usual ones, separated by commas")
+p.add_argument("--osr-proof", action="store_true", help="first show that loops switch to optimized bytecode and that machine code is called directly")
 p.add_argument("--folders", default="", help="only the tests of these folders, separated by commas, for a build that several jobs share")
 p.add_argument("--second-name", default="Release")
 p.add_argument("--only", default="", metavar="TESTS", help="only these tests, the last part of their names, separated by commas, in this order")
@@ -139,6 +141,10 @@ if a.first_call:
 # As a user gets it: in the background, with the normal number of calls before a method is optimized
 MODES["default"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "1"}
 MODES["default-lookahead"] = {**MODES["default"], "DOTNET_InterpLookahead": "2"}
+# Every loop switches to optimized bytecode at its 7th iteration
+MODES["osr7"] = {**INTERPRET, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpOSRStress": "7"}
+if a.checked:
+    CHECKED = a.checked.split(",")
 for mode in ("old", "new", "new-background"):
     MODES[f"{mode}-gcstress"] = {**MODES[mode], "DOTNET_GCStress": "3"}
 REFERENCE = "jit" if a.without_optimizer else "old"
@@ -933,6 +939,33 @@ if any(map(own_tests, programs)) and not a.main:
     if methods[1] < methods[0] + (50 if "Interpreter" in programs else 10):
         failures.append("the JIT made no bytecode")
     lines += [f"- lines for compiled methods: {methods[0]} without the optimizer, {methods[1]} with it", ""]
+
+
+if a.osr_proof:
+    # The JIT writes a line for every method, with OSR and the IL offset for a switch in a loop
+    found, switched = {n.split(".")[-1]: d for n, d in programs.items()}, Counter()
+    samples = [n for n in programs if not own_tests(n)][::max(1, len(programs) // 12)][:12]
+    for name in ("InterpreterOsr_Synchronous", *samples):
+        if name in found or name in programs:
+            text = run(f"proof-{name.split('.')[-1]}", found.get(name) or programs[name], "osr7", {"DOTNET_JitDisasmSummary": "1"})[4]
+            switched[name.split(".")[-1]] = len(re.findall(r"^ *\d+: JIT compiled .*\bOSR\b", text, re.M))
+    lines += [f"- PROOF OSR: versions for a loop with OSRStress=7: {dict(switched)}", ""]
+    print(lines[-2], flush=True)
+    count += 1
+    if sum(switched.values()) < 20:
+        failures.append("proof of OSR")
+    if "InterpreterDirectCalls" in found:
+        helpers = {}
+        for on in ("0", "1"):
+            dll = found["InterpreterDirectCalls"]
+            ok, shown, first, seconds, text = run(f"proof-direct{on}", dll, "project", {**variables(dll), "DOTNET_JitInterpDirectCalls": on, "DOTNET_JitDisasm": "Check*"})
+            helpers[on] = len(re.findall(r"helper\.\d", text)), len(re.findall(r"^.*\bcall\b(?!\.)", text, re.M)), shown
+        lines += [f"- PROOF DIRECT CALLS: (calls of machine code, ordinary calls, exit code) in the bytecode of InterpreterDirectCalls without them {helpers['0']}, with them {helpers['1']}", ""]
+        print(lines[-2], flush=True)
+        count += 1
+        if helpers["1"][0] <= helpers["0"][0]:
+            failures.append("proof of direct calls")
+            print(text[:6000], flush=True)
 
 
 def one(item):
