@@ -71,10 +71,10 @@ index 00000000000..706c2db8149
 +</Project>
 diff --git a/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.cs b/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.cs
 new file mode 100644
-index 00000000000..f5b4305d09e
+index 00000000000..23a2cc7088a
 --- /dev/null
 +++ b/src/tests/readytorun/mvid-check-versioning/mvid-check-versioning.cs
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,55 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -111,8 +111,10 @@ index 00000000000..f5b4305d09e
 +        };
 +        startInfo.ArgumentList.Add(typeof(MvidCheckVersioning).Assembly.Location);
 +        startInfo.ArgumentList.Add("load");
-+        // The check needs the ReadyToRun image
++        // The check needs the ReadyToRun image. Some interpreter modes don't use ReadyToRun images.
 +        startInfo.Environment["DOTNET_ReadyToRun"] = "1";
++        startInfo.Environment.Remove("DOTNET_InterpMode");
++        startInfo.Environment.Remove("DOTNET_Interpreter");
 +        // The process is expected to fail
 +        startInfo.Environment.Remove("DOTNET_DbgEnableMiniDump");
 +        startInfo.Environment.Remove("DOTNET_EnableCrashReport");
