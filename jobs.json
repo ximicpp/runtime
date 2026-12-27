@@ -1,12 +1,12 @@
 [
  {
-  "task": "macos-rwlock",
+  "task": "calli-direct",
   "arch": "x64",
-  "os": "macos-26-intel"
+  "os": "windows-2022"
  },
  {
-  "task": "macos-rwlock",
+  "task": "calli-direct",
   "arch": "arm64",
-  "os": "macos-26"
+  "os": "macos-15"
  }
 ]

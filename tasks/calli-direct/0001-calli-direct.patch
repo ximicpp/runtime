@@ -1,0 +1,449 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b68..b722f23977f4 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -188,11 +188,99 @@ void InterpDispatchCache_ReclaimAll()
+     g_InterpDispatchCache.ReclaimDeadEntries();
+ }
+ 
++#ifndef FEATURE_PORTABLE_ENTRYPOINTS
++// Remembers what kind of code is at an entry point, so that a call through a pointer doesn't have to search the code ranges.
++// Precodes are aligned, so each value is an entry point plus an EntryPointKind. A value is a single word that can be replaced
++// at any time. The MethodDesc is always read from the precode.
++enum EntryPointKind : size_t
++{
++    ENTRY_POINT_FIXUP_PRECODE = 1,
++    ENTRY_POINT_STUB_PRECODE = 2,
++    ENTRY_POINT_OTHER = 3,
++};
++
++#define ENTRY_POINT_CACHE_SIZE 1024
++static size_t g_InterpEntryPointCache[ENTRY_POINT_CACHE_SIZE];
++
++static NOINLINE MethodDesc* PrecodeToMethodDescSlow(PCODE entryPoint, size_t* pCachedValue)
++{
++    WRAPPER_NO_CONTRACT;
++
++    EntryPointKind kind = ENTRY_POINT_OTHER;
++    MethodDesc* pMD = NULL;
++    RangeSection* pRS = ExecutionManager::FindCodeRange(entryPoint, ExecutionManager::GetScanFlags());
++    if ((pRS != NULL) && ((pRS->_flags & RangeSection::RANGE_SECTION_RANGELIST) != 0))
++    {
++        StubCodeBlockKind blockKind = pRS->_pRangeList->GetCodeBlockKind();
++        if (blockKind == STUB_CODE_BLOCK_FIXUPPRECODE)
++        {
++            kind = ENTRY_POINT_FIXUP_PRECODE;
++            pMD = (MethodDesc*)((FixupPrecode*)PCODEToPINSTR(entryPoint))->GetMethodDesc();
++        }
++        else if (blockKind == STUB_CODE_BLOCK_STUBPRECODE)
++        {
++            kind = ENTRY_POINT_STUB_PRECODE;
++            pMD = (MethodDesc*)((StubPrecode*)PCODEToPINSTR(entryPoint))->GetMethodDesc();
++        }
++    }
++
++    VolatileStoreWithoutBarrier(pCachedValue, (size_t)entryPoint + kind);
++    return pMD;
++}
++
++// Returns the method if the entry point is one of its precodes, otherwise NULL
++static FORCEINLINE MethodDesc* PrecodeToMethodDesc(PCODE entryPoint)
++{
++    WRAPPER_NO_CONTRACT;
++
++    TADDR address = PCODEToPINSTR(entryPoint);
++    if (!IS_ALIGNED(address, PRECODE_ALIGNMENT))
++        return NULL;
++
++    MethodDesc* pMD;
++    size_t* pCachedValue = &g_InterpEntryPointCache[((address >> 3) ^ (address >> 13)) % ENTRY_POINT_CACHE_SIZE];
++    switch (VolatileLoadWithoutBarrier(pCachedValue) - (size_t)entryPoint)
++    {
++        case ENTRY_POINT_FIXUP_PRECODE:
++            pMD = (MethodDesc*)((FixupPrecode*)address)->GetMethodDesc();
++            break;
++        case ENTRY_POINT_STUB_PRECODE:
++            pMD = (MethodDesc*)((StubPrecode*)address)->GetMethodDesc();
++            break;
++        case ENTRY_POINT_OTHER:
++            // It can be a precode by now if the memory has been reused. Then the call is slower, but still correct.
++            return NULL;
++        default:
++            return PrecodeToMethodDescSlow(entryPoint, pCachedValue);
++    }
++
++    _ASSERTE(pMD == NonVirtualEntry2MethodDesc(entryPoint));
++    return pMD;
++}
++#endif // !FEATURE_PORTABLE_ENTRYPOINTS
++
++// Same as NonVirtualEntry2MethodDesc, but faster for precodes
++static FORCEINLINE MethodDesc* EntryPointToMethodDesc(PCODE entryPoint)
++{
++    WRAPPER_NO_CONTRACT;
++
++#ifndef FEATURE_PORTABLE_ENTRYPOINTS
++    MethodDesc* pMD = PrecodeToMethodDesc(entryPoint);
++    if (pMD != NULL)
++        return pMD;
++#endif // !FEATURE_PORTABLE_ENTRYPOINTS
++    return NonVirtualEntry2MethodDesc(entryPoint);
++}
++
+ // Clear entries that reference types/methods from the given LoaderAllocator.
+ // Called during collectible assembly unload when the EE is suspended.
+ void InterpDispatchCache_ClearForLoaderAllocator(LoaderAllocator* pLoaderAllocator)
+ {
+     g_InterpDispatchCache.ClearEntriesForLoaderAllocator(pLoaderAllocator);
++#ifndef FEATURE_PORTABLE_ENTRYPOINTS
++    // The memory of its precodes can be reused for something else
++    memset(g_InterpEntryPointCache, 0, sizeof(g_InterpEntryPointCache));
++#endif // !FEATURE_PORTABLE_ENTRYPOINTS
+ }
+ 
+ static size_t CreateDispatchTokenForMethod(MethodDesc* pMD)
+@@ -3530,13 +3618,19 @@ SWITCH_OPCODE:
+ #endif // FEATURE_CACHED_INTERFACE_DISPATCH
+ #ifndef FEATURE_PORTABLE_ENTRYPOINTS
+ // If we're not using portable entrypoints, we can use NonVirtualEntry2MethodDesc to figure out where tailcalls go. Since this is
+-// somewhat expensive, we only do it for tailcalls which are relatively rare.
+-// TODO-Interpreter: It is plausible that we might want to do the NonVirtualEntry2MethodDesc check for non-tailcall calli as well
+-//                   or possibly a slight variant where we build a path for NonVitualEntry2MethodDesc which is lock-free but might fail
++// somewhat expensive, we only do it for tailcalls which are relatively rare. Other calls use PrecodeToMethodDesc, which doesn't
++// find the method of compiled code.
+                     else if (frameNeedsTailcallUpdate && (targetMethod = NonVirtualEntry2MethodDesc(calliFunctionPointer)) != NULL)
+                     {
+                         goto CALL_INTERP_METHOD;
+                     }
++                    // Methods without interpreter code are called through the cookie of this call. The call stub that CALL_INTERP_METHOD
++                    // uses for them can be wrong here: DynamicMethods are recycled with another signature, and INTOP_CALL_PINVOKE sets
++                    // the native function as the target.
++                    else if (!frameNeedsTailcallUpdate && (targetMethod = PrecodeToMethodDesc(calliFunctionPointer)) != NULL && targetMethod->GetInterpreterCode() != NULL)
++                    {
++                        goto CALL_INTERP_METHOD;
++                    }
+ #endif // !FEATURE_PORTABLE_ENTRYPOINTS
+                     else
+                     {
+@@ -3658,7 +3752,7 @@ SWITCH_OPCODE:
+                         }
+                         else
+                         {
+-                            targetMethod = NonVirtualEntry2MethodDesc(actualTarget);
++                            targetMethod = EntryPointToMethodDesc(actualTarget);
+                         }
+ 
+                         PTR_InterpByteCodeStart targetIp;
+@@ -3715,7 +3809,7 @@ SWITCH_OPCODE:
+                     OBJECTREF targetMethodObj = ((DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset))->GetTarget();
+                     SET_LOCAL_VAR_OBJREF(callArgsOffset, targetMethodObj);
+ 
+-                    if ((targetMethod = NonVirtualEntry2MethodDesc(targetAddress)) != NULL)
++                    if ((targetMethod = EntryPointToMethodDesc(targetAddress)) != NULL)
+                     {
+                         // In this case targetMethod holds a pointer to the MethodDesc that will be called by using targetMethodObj as
+                         // the this pointer. This may be the final method (in the case of instance method delegates), or it may be a
+diff --git a/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.cs b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.cs
+new file mode 100644
+index 000000000000..1d4a17066607
+--- /dev/null
++++ b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.cs
+@@ -0,0 +1,273 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using Xunit;
++
++// Interpreted code calls interpreted methods, compiled methods and P/Invokes through function pointers and delegates.
++public static class IndirectCalls
++{
++    // The runtime remembers the method of an entry point at the first call
++    private const int Repeat = 5;
++
++    [Fact]
++    public static void FunctionPointers()
++    {
++        for (int i = 0; i < Repeat; i++)
++        {
++            Interpreted.CallPointers(interpreted: true);
++            Interpreted.CallPointers(interpreted: false);
++        }
++    }
++
++    [Fact]
++    public static void Delegates()
++    {
++        for (int i = 0; i < Repeat; i++)
++        {
++            Interpreted.CallDelegates(interpreted: true);
++            Interpreted.CallDelegates(interpreted: false);
++        }
++    }
++
++    [Fact]
++    public static void OneCallSiteManyTargets() => Interpreted.CallManyTargets();
++
++    [Fact]
++    public static void PInvokes() => Interpreted.CallPInvokes();
++
++    [Fact]
++    public static void Exceptions() => Interpreted.CatchFromPointer();
++
++    [Fact]
++    public static void Recursion() => Interpreted.Recurse();
++}
++
++public struct Mixed
++{
++    public string Text;
++    public long Number;
++    public double Float;
++
++    public Mixed(string text, long number, double value) => (Text, Number, Float) = (text, number, value);
++}
++
++public class Counter
++{
++    public int Count = 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public int Add(int value) => Count += value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public virtual Mixed Describe(string text, double value) => new(text, Count, value);
++}
++
++public class DerivedCounter : Counter
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override Mixed Describe(string text, double value) => new(text + "!", -Count, value);
++}
++
++public static class Native
++{
++    [DllImport("pinvoke")]
++    public static extern int sumTwoInts(int x, int y);
++
++    [DllImport("pinvoke")]
++    public static extern double sumTwoDoubles(double x, double y);
++}
++
++// The class of the methods that the JIT compiles
++public static unsafe class Compiled
++{
++    private static int s_field;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static int Subtract(int x, int y) => x - y;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static Mixed Combine(int number, Mixed mixed, float value, string text) =>
++        new(mixed.Text + text, mixed.Number + number, mixed.Float + value);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static long Sum(int a, long b, short c, byte d, int e, long f, int g, long h, int i, double j, float k, int l) =>
++        a + b + c + d + e + f + g + h + i + (long)j + (long)k + l;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static ref int GetField(int value)
++    {
++        s_field = value;
++        return ref s_field;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static string GetName<T>(T value) => typeof(T).Name + value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static string Prefix(string prefix, int value) => prefix + value;
++}
++
++// DOTNET_Interpreter selects this class and InterpretedCounter
++public static unsafe class Interpreted
++{
++    private static int s_field;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallPointers(bool interpreted)
++    {
++        delegate*<int, int, int> subtract = interpreted ? &Subtract : &Compiled.Subtract;
++        Assert.Equal(5, subtract(7, 2));
++
++        delegate*<int, Mixed, float, string, Mixed> combine = interpreted ? &Combine : &Compiled.Combine;
++        Assert.Equal(new Mixed("ab", 1L << 40 | 3, 2.75), combine(3, new Mixed("a", 1L << 40, 2.5), 0.25f, "b"));
++
++        delegate*<int, long, short, byte, int, long, int, long, int, double, float, int, long> sum = interpreted ? &Sum : &Compiled.Sum;
++        Assert.Equal((1L << 40) + 77, sum(1, 1L << 40, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13));
++
++        delegate*<int, ref int> getField = interpreted ? &GetField : &Compiled.GetField;
++        ref int field = ref getField(4);
++        field++;
++        Assert.Equal(5, interpreted ? s_field : Compiled.GetField(5));
++
++        delegate*<string, string> getStringName = interpreted ? &GetName<string> : &Compiled.GetName<string>;
++        Assert.Equal("String1", getStringName("1"));
++
++        delegate*<int, string> getIntName = interpreted ? &GetName<int> : &Compiled.GetName<int>;
++        Assert.Equal("Int321", getIntName(1));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallDelegates(bool interpreted)
++    {
++        Func<int, int, int> subtract = interpreted ? Subtract : Compiled.Subtract;
++        Assert.Equal(5, subtract(7, 2));
++
++        Func<int, Mixed, float, string, Mixed> combine = interpreted ? Combine : Compiled.Combine;
++        Assert.Equal(new Mixed("ab", 4, 2.75), combine(3, new Mixed("a", 1, 2.5), 0.25f, "b"));
++
++        Func<string, string> getName = interpreted ? GetName : Compiled.GetName;
++        Assert.Equal("String1", getName("1"));
++
++        // A static method with a bound first argument
++        Type type = interpreted ? typeof(Interpreted) : typeof(Compiled);
++        Func<int, string> prefix = type.GetMethod("Prefix").CreateDelegate<Func<int, string>>("p");
++        Assert.Equal("p2", prefix(2));
++
++        Counter counter = interpreted ? new InterpretedCounter() : new DerivedCounter();
++        Func<int, int> add = counter.Add;
++        Assert.Equal(4, add(3));
++
++        Func<string, double, Mixed> describe = counter.Describe;
++        Assert.Equal(new Mixed(interpreted ? "c?" : "c!", -4, 0.5), describe("c", 0.5));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallManyTargets()
++    {
++        delegate*<int, int, int>[] functions = [&Subtract, &Compiled.Subtract, &Native.sumTwoInts, &Second, &Math.Max];
++        Func<int, int, int>[] delegates = [Subtract, Compiled.Subtract, Native.sumTwoInts, Second, Math.Max];
++        int[] results = [6, 6, 12, 3, 9];
++
++        for (int i = 0; i < functions.Length * 20; i++)
++        {
++            int index = i % functions.Length;
++            Assert.Equal(results[index], functions[index](9, 3));
++            Assert.Equal(results[index], delegates[index](9, 3));
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CallPInvokes()
++    {
++        delegate*<double, double, double> sum = &Native.sumTwoDoubles;
++
++        for (int i = 0; i < 5; i++)
++        {
++            Assert.Equal(3.5, sum(1, 2.5));
++
++            // A direct call prepares the P/Invoke in its own way. The pointer has to work before and after it.
++            Assert.Equal(4.5, Native.sumTwoDoubles(2, 2.5));
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void CatchFromPointer()
++    {
++        delegate*<int, int> throwOdd = &ThrowOdd;
++        int caught = 0;
++
++        for (int i = 0; i < 10; i++)
++        {
++            try
++            {
++                Assert.Equal(i, throwOdd(i));
++            }
++            catch (ArgumentException e)
++            {
++                Assert.Equal(i.ToString(), e.Message);
++                caught++;
++            }
++        }
++
++        Assert.Equal(5, caught);
++    }
++
++    // Interpreted methods that call each other must not need the native stack
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void Recurse()
++    {
++        Assert.Equal(5000, RecurseWithPointer(5000));
++        Assert.Equal(5000, RecurseWithDelegate(5000));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int RecurseWithPointer(int depth)
++    {
++        delegate*<int, int> function = &RecurseWithPointer;
++        return depth == 0 ? 0 : function(depth - 1) + 1;
++    }
++
++    private static readonly Func<int, int> s_recurse = RecurseWithDelegate;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int RecurseWithDelegate(int depth) => depth == 0 ? 0 : s_recurse(depth - 1) + 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int ThrowOdd(int value) => (value & 1) == 0 ? value : throw new ArgumentException(value.ToString());
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Second(int x, int y) => y;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Subtract(int x, int y) => x - y;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Mixed Combine(int number, Mixed mixed, float value, string text) =>
++        new(mixed.Text + text, mixed.Number + number, mixed.Float + value);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long Sum(int a, long b, short c, byte d, int e, long f, int g, long h, int i, double j, float k, int l) =>
++        a + b + c + d + e + f + g + h + i + (long)j + (long)k + l;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static ref int GetField(int value)
++    {
++        s_field = value;
++        return ref s_field;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static string GetName<T>(T value) => typeof(T).Name + value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static string Prefix(string prefix, int value) => prefix + value;
++}
++
++public class InterpretedCounter : Counter
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override Mixed Describe(string text, double value) => new(text + "?", -Count, value);
++}
+diff --git a/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.csproj b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.csproj
+new file mode 100644
+index 000000000000..2c3752427d02
+--- /dev/null
++++ b/src/tests/JIT/interpreter/IndirectCalls/IndirectCalls.csproj
+@@ -0,0 +1,19 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable and NativeProjectReference -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
++    <Optimize>true</Optimize>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="Interpreted*:*" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="IndirectCalls.cs" />
++    <NativeProjectReference Include="../CMakeLists.txt" />
++  </ItemGroup>
++</Project>
