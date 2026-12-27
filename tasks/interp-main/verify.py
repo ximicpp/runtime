@@ -209,7 +209,7 @@ memory = {}
 
 def run(name, dll, mode, extra={}, arguments=()):
     log = out / f"{name}.{mode}.log"
-    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation"} and not arguments else None
+    script = dll.with_suffix(".cmd" if WINDOWS else ".sh") if a.scripts and set(extra) <= {"DOTNET_JitNoInline", "DOTNET_TieredCompilation"} and not arguments and name_has_script(dll) else None
     program = next((p for h, p in hosts.items() if name.startswith(h.replace("/", "."))), corerun)
     command = [*PREFIX, str(program), str(dll), *arguments] if not script else ["cmd", "/d", "/c", str(script)] if WINDOWS else ["bash", str(script)]
     # A test that was stopped while its program was compiled leaves this directory, the next run would wait for it
@@ -247,7 +247,7 @@ def run(name, dll, mode, extra={}, arguments=()):
         if code == 0 and reason:
             skipped[f"{name}/{mode}"] = reason[0].strip()
             return True, "skipped", "", round(time.time() - start, 1), text
-        if code == 0 and "END EXECUTION" not in text and "Microsoft.NETCore.App" in text:
+        if code == 0 and "END EXECUTION" not in text and "Microsoft.NETCore.App" in text or "dotnet: command not found" in text:
             # The tool that compares machine code needs another .NET. The test itself does not, so without its script
             direct.add(name)
             own = variables(dll)

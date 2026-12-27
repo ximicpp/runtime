@@ -18,7 +18,9 @@ def result(text):
 hosts = sorted((repo / "artifacts/bin/testhost").glob("*/dotnet.exe"))
 if not hosts:
     result("no testhost in the build")
-host = hosts[0]
+# In a copy: a server of the build may still use the files
+shutil.copytree(hosts[0].parent, out / "host")
+host = out / "host/dotnet.exe"
 framework = next((host.parent / "shared/Microsoft.NETCore.App").iterdir())
 products = next((repo / "artifacts/bin/coreclr").glob("windows.*.Release"))
 libraries = ["coreclr.dll", "clrjit.dll", "System.Private.CoreLib.dll", next(products.glob("clrjit_universal_interp_*.dll")).name] + (["clrinterpreter.dll"] if a.both else [])
