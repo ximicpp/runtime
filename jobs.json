@@ -1,9 +1,5 @@
 [
-  {"task": "one-il-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-cs-1-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-cs-2-shared", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-host-both", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-host-both", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-host-only", "arch": "x64", "os": "windows-2022", "prebuilt": "52095609696", "build": "one4"},
-  {"task": "one-host-only", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52095609696", "build": "one4"}
+  {"task": "r47-binder-hang", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f", "n": 1},
+  {"task": "r47-binder-hang", "arch": "arm64", "os": "windows-11-arm", "prebuilt": "52094075051", "build": "r47f", "n": 2},
+  {"task": "r47-binder-hang-beside", "arch": "x64", "os": "windows-2025", "prebuilt": "52094075051", "build": "r47f", "second": "52063897098", "beside": "frozen"}
 ]

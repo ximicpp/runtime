@@ -17,7 +17,7 @@ if not script.exists():
     sys.exit(1)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "CORE_"))}
 ON = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
-FIRST = {**ON, "DOTNET_InterpTieringThreshold": "1"}
+FIRST = {**ON, "DOTNET_InterpTieringThreshold": "1", "DOTNET_InterpTieringExcludeAssemblies": "InterpreterOptimizerExcludedLib"}
 MODES = {"jit": {}, "old": ON, "new": {**FIRST, "DOTNET_InterpTieredCompilation": "2"}, "background": {**FIRST, "DOTNET_InterpTieredCompilation": "1"}, "lookahead": {**FIRST, "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpLookahead": "2"}}
 builds = {"this": pathlib.Path(a.core_root), **dict([(a.beside.split("=")[0], pathlib.Path(a.beside.split("=")[1]))] if a.beside else [])}
 cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{'arm64' if 'ARM' in os.environ.get('PROCESSOR_ARCHITECTURE', '') else 'x64'}/cdb.exe")), None)
@@ -67,7 +67,7 @@ def worker(index):
             return
         log, start, label = out / f"run-{number}.log", time.time(), f"{build} {mode}"
         with open(log, "wb") as f:
-            process = subprocess.Popen(["cmd", "/d", "/c", str(folder / script.name)], cwd=folder, env={**clean, "CORE_ROOT": str(builds[build]), **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+            process = subprocess.Popen(["cmd", "/d", "/c", str(folder / script.name)], cwd=folder, env={**clean, "CORE_ROOT": str(builds[build]), "CORE_LIBRARIES": str(builds[build]), "DOTNET_TieredCompilation": "0", "DOTNET_DbgEnableMiniDump": "0", **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
             try:
                 code, shown = process.wait(a.timeout), ""
             except subprocess.TimeoutExpired:
@@ -79,6 +79,9 @@ def worker(index):
         with lock:
             state = "SKIPPED" if "SKIPPING EXECUTION" in text else "pass" if good else str(code)
             results[label, state] += 1
+            if state == "SKIPPED":
+                print("RESULT: the script skips the test\n" + text, flush=True)
+                os._exit(1)
             if state != "pass":
                 hangs.append(number)
                 print(f"NOT PASSED {number} {label}: {state}, {time.time() - start:.0f} s", shown[:60000], *text.splitlines()[-25:], sep="\n", flush=True)
