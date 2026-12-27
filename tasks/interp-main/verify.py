@@ -34,6 +34,7 @@ p.add_argument("--random", nargs=2, type=int, default=(0, 0), metavar=("PROGRAMS
 p.add_argument("--abi", type=int, default=0, metavar="CALLS", help="only run JIT/Stress/ABI with this number of random signatures of each kind. Its script would skip it")
 p.add_argument("--proof", default="", metavar="TESTS", help="only run these tests, 3 times in each setting: without inlining, with the default settings, in the background and before the first call. Names separated by commas, the end of a name is enough")
 p.add_argument("--stress", default="", metavar="PARTS", help="only run these parts of stress.py with these numbers, for example callbounds:400,unload:1000,soak:60, or gcstress:100 for random programs with GCStress=3")
+p.add_argument("--long-gc", action="store_true", help="also run the GC tests that take long, their scripts skip them otherwise")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -72,6 +73,8 @@ if (products / OPTIMIZER).exists():
 corerun = core_root / ("corerun.exe" if WINDOWS else "corerun")
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(core_root), CORE_LIBRARIES=str(core_root), DOTNET_DbgEnableMiniDump="0")
+if a.long_gc:
+    base["RunningLongGCTests"] = "1"
 INTERPRET = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
 OLD = INTERPRET
 KNOWN = {("Runtime_100437", "new-background"): "The thread that optimizes a method keeps its assembly alive for a moment",
