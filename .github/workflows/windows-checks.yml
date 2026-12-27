@@ -234,7 +234,13 @@ jobs:
       - name: Get the sources
         run: python3 run.py source $TASK
       - name: Install the build tools
-        run: sudo "$REPO/eng/common/native/install-dependencies.sh" linux
+        run: |
+          # A task with a finished build has no sources. Its tests only need what the runtime loads.
+          if [ -f "$REPO/eng/common/native/install-dependencies.sh" ]; then
+            sudo "$REPO/eng/common/native/install-dependencies.sh" linux
+          else
+            sudo apt-get update && sudo apt-get install -y libicu74 liblttng-ust1t64 libssl3t64 zstd
+          fi
       - name: Build without the fix
         run: python3 run.py build-before $TASK
       - name: Check without the fix
@@ -250,7 +256,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Unpack the finished build
         if: ${{ matrix.job.prebuilt }}
-        run: tar -I zstd -xf /home/runner/kept/build.tar.zst -C "$REPO" && rm /home/runner/kept/build.tar.zst && df -h /
+        run: mkdir -p "$REPO" && tar -I zstd -xf /home/runner/kept/build.tar.zst -C "$REPO" && rm /home/runner/kept/build.tar.zst && df -h /
       - name: Build with the fix
         if: ${{ !matrix.job.prebuilt }}
         run: python3 run.py build-after $TASK
