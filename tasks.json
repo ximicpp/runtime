@@ -727,5 +727,5 @@
   "step-out-fix": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "runtime": "Release", "interpreter": false, "tests": [{"dirs": ["Regressions/coreclr/GitHub_16833"], "tree": true, "standalone": true}], "before": "RESULT: the fault is there", "after": "RESULT: the fault is gone", "after_build": "clr.native"},
   "mvid-table": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "tests": [{"dirs": ["readytorun/mvid-check-versioning"], "standalone": true}], "before": "RESULT: the fault is reproduced", "after": "RESULT: all checks pass"},
   "async-catch-attribute": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "tests": [{"dirs": ["async/gc-after-catch"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
-  "debugger-interp": {"base": "3c7de488e776ff16bdca6f731cc8cb00dbe79210", "tests": [{"dirs": ["Regressions/coreclr/GitHub_16833"], "tree": true, "standalone": true}], "before": "RESULT: the faults are there", "after": "RESULT: the faults are gone", "after_build": "clr.native"}
+  "debugger-interp": {"base": "83d6db9706cf44e29cf650e0c08e571d9fe7a773", "tests": [{"dirs": ["Regressions/coreclr/GitHub_16833"], "tree": true, "standalone": true}], "before": "RESULT: the faults are there", "after": "RESULT: the faults are gone", "after_build": "clr.native"}
 }
