@@ -1,12 +1,1 @@
-[
- {
-  "task": "alloc-unwind",
-  "arch": "x64",
-  "os": "ubuntu-24.04"
- },
- {
-  "task": "alloc-unwind",
-  "arch": "x64",
-  "os": "macos-15-intel"
- }
-]
+[{"task": "step-out-x86", "arch": "x64", "os": "windows-2022"}]
