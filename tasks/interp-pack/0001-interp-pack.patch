@@ -1,0 +1,53 @@
+diff --git a/docs/design/coreclr/jit/interpreter-optimizing-compiler.md b/docs/design/coreclr/jit/interpreter-optimizing-compiler.md
+index a0b3741fad0..be97cbeadaa 100644
+--- a/docs/design/coreclr/jit/interpreter-optimizing-compiler.md
++++ b/docs/design/coreclr/jit/interpreter-optimizing-compiler.md
+@@ -52,9 +52,9 @@ executable.
+ 
+ As for all `DOTNET_` settings, numbers are hexadecimal.
+ 
+-The subset `clr` contains the optimizer, `clr.interpjit` builds only the optimizer. If it is missing or cannot be loaded, or on an
+-architecture other than x64 and arm64, a message is logged and the feature is off. Interpreted methods run as they do without the
+-setting.
++The subset `clr` contains the optimizer if the runtime contains the interpreter, `clr.interpjit` builds only the optimizer. If it is
++missing or cannot be loaded, or on an architecture other than x64 and arm64, a message is logged and the feature is off. Interpreted
++methods run as they do without the setting.
+ 
+ A Release build for a platform with a JIT contains no interpreter by default, so it also needs `-clrinterpreter`. This builds
+ everything: `./build.sh clr+libs -rc Release -clrinterpreter` (`build.cmd` on Windows). Delete `artifacts` before adding the switch to
+diff --git a/src/coreclr/jit/CMakeLists.txt b/src/coreclr/jit/CMakeLists.txt
+index 9b9fe8681d9..68945c452ad 100644
+--- a/src/coreclr/jit/CMakeLists.txt
++++ b/src/coreclr/jit/CMakeLists.txt
+@@ -719,7 +719,14 @@ function(add_jit jitName)
+         install_clr(TARGETS ${jitName} DESTINATIONS . COMPONENT alljits)
+         install_clr(TARGETS ${jitName} DESTINATIONS . COMPONENT wasmjit)
+     elseif (${jitName} MATCHES "clrjit_universal_interp")
+-        install_clr(TARGETS ${jitName} DESTINATIONS . COMPONENT interpjit)
++        # Like clrinterpreter, the optimizer is part of the runtime, and only needed if the runtime contains the interpreter
++        if (NOT CMAKE_GENERATOR MATCHES "Visual Studio")
++            set_target_properties(${jitName} PROPERTIES EXCLUDE_FROM_ALL $<NOT:${FEATURE_INTERPRETER}>)
++        endif()
++        install_clr(TARGETS ${jitName} DESTINATIONS . COMPONENT interpjit OPTIONAL)
++        if (NOT CLR_CROSS_COMPONENTS_BUILD AND NOT FEATURE_STATICALLY_LINKED)
++            install_clr(TARGETS ${jitName} DESTINATIONS sharedFramework COMPONENT interpjit OPTIONAL)
++        endif()
+     else()
+         install_clr(TARGETS ${jitName} DESTINATIONS . COMPONENT alljits)
+     endif()
+diff --git a/src/installer/pkg/sfx/Microsoft.NETCore.App/Directory.Build.props b/src/installer/pkg/sfx/Microsoft.NETCore.App/Directory.Build.props
+index 28d545c7965..81e7ed3ce70 100644
+--- a/src/installer/pkg/sfx/Microsoft.NETCore.App/Directory.Build.props
++++ b/src/installer/pkg/sfx/Microsoft.NETCore.App/Directory.Build.props
+@@ -127,8 +127,11 @@
+     <PlatformManifestFileEntry Include="libclrjit.so" IsNative="true" />
+     <PlatformManifestFileEntry Include="libclrjit.dylib" IsNative="true" />
+     <PlatformManifestFileEntry Condition="(('$(RuntimeConfiguration)' == 'Debug' or '$(RuntimeConfiguration)' == 'Checked') or '$(FeatureInterpreter)' == 'true') and ('$(TargetArchitecture)' == 'x64' or '$(TargetArchitecture)' == 'arm64')" Include="clrinterpreter.dll" IsNative="true" />
++    <PlatformManifestFileEntry Condition="(('$(RuntimeConfiguration)' == 'Debug' or '$(RuntimeConfiguration)' == 'Checked') or '$(FeatureInterpreter)' == 'true') and ('$(TargetArchitecture)' == 'x64' or '$(TargetArchitecture)' == 'arm64')" Include="clrjit_universal_interp_$(TargetArchitecture).dll" IsNative="true" />
+     <PlatformManifestFileEntry Condition="(('$(RuntimeConfiguration)' == 'Debug' or '$(RuntimeConfiguration)' == 'Checked') or '$(FeatureInterpreter)' == 'true') and ('$(TargetArchitecture)' == 'x64' or '$(TargetArchitecture)' == 'arm64' or '$(TargetArchitecture)' == 'riscv64' or '$(TargetArchitecture)' == 'loongarch64')" Include="libclrinterpreter.so" IsNative="true" />
++    <PlatformManifestFileEntry Condition="(('$(RuntimeConfiguration)' == 'Debug' or '$(RuntimeConfiguration)' == 'Checked') or '$(FeatureInterpreter)' == 'true') and ('$(TargetArchitecture)' == 'x64' or '$(TargetArchitecture)' == 'arm64')" Include="libclrjit_universal_interp_$(TargetArchitecture).so" IsNative="true" />
+     <PlatformManifestFileEntry Condition="(('$(RuntimeConfiguration)' == 'Debug' or '$(RuntimeConfiguration)' == 'Checked') or '$(FeatureInterpreter)' == 'true') and ('$(TargetArchitecture)' == 'x64' or '$(TargetArchitecture)' == 'arm64')" Include="libclrinterpreter.dylib" IsNative="true" />
++    <PlatformManifestFileEntry Condition="(('$(RuntimeConfiguration)' == 'Debug' or '$(RuntimeConfiguration)' == 'Checked') or '$(FeatureInterpreter)' == 'true') and ('$(TargetArchitecture)' == 'x64' or '$(TargetArchitecture)' == 'arm64')" Include="libclrjit_universal_interp_$(TargetArchitecture).dylib" IsNative="true" />
+     <PlatformManifestFileEntry Include="mscordaccore.dll" IsNative="true" />
+     <PlatformManifestFileEntry Include="libmscordaccore.so" IsNative="true" />
+     <PlatformManifestFileEntry Include="libmscordaccore.dylib" IsNative="true" />

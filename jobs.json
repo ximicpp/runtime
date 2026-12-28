@@ -1,12 +1,27 @@
 [
  {
-  "task": "async-return-stress",
+  "task": "interp-pack-with",
   "arch": "x64",
-  "os": "ubuntu-24.04"
+  "os": "windows-2022"
  },
  {
-  "task": "swift-sizes-stress",
+  "task": "interp-pack-without",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "interp-pack-with",
   "arch": "arm64",
-  "os": "macos-26"
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "interp-pack-without",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "interp-pack-with",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
  }
 ]
