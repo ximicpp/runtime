@@ -1,1 +1,1 @@
-[{"task":"macos-rwlock-libs","arch":"arm64","os":"macos-26"}]
+[{"task": "host-ends-debug", "arch": "x64", "os": "windows-2022"}, {"task": "host-ends-x86", "arch": "x86", "os": "windows-2022"}]
