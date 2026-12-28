@@ -1,11 +1,26 @@
 [
  {
-  "task": "shared-heap-3",
+  "task": "frozen47-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "frozen47",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "shared-heap-3",
+  "task": "frozen47-release-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "frozen47-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "frozen47-release",
   "arch": "arm64",
   "os": "windows-11-arm"
  }
