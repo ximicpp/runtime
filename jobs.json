@@ -1,1 +1,22 @@
-[{"task": "host-codes-checked", "arch": "x64", "os": "windows-2022"}, {"task": "host-codes-release", "arch": "x64", "os": "windows-2022"}]
+[
+ {
+  "task": "thread-handle-overflow",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ },
+ {
+  "task": "thread-handle",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ },
+ {
+  "task": "thread-handle",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "thread-handle",
+  "arch": "arm64",
+  "os": "macos-15"
+ }
+]

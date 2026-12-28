@@ -1,0 +1,160 @@
+diff --git a/src/coreclr/pal/src/thread/thread.cpp b/src/coreclr/pal/src/thread/thread.cpp
+index 087ff3dc9db..c445c116994 100644
+--- a/src/coreclr/pal/src/thread/thread.cpp
++++ b/src/coreclr/pal/src/thread/thread.cpp
+@@ -584,6 +584,14 @@ CorUnix::InternalEndCurrentThread(
+     pThread->SetThreadState(TS_DONE);
+     pThread->suspensionInfo.ReleaseSuspensionLock(pThread);
+ 
++    //
++    // Wait for a thread that is setting the name or priority of this thread.
++    // It uses the pthread_t under this lock, unless it sees TS_DONE.
++    //
++
++    pThread->Lock(pThread);
++    pThread->Unlock(pThread);
++
+     //
+     // Add a reference to the thread data before releasing the
+     // thread object, so we can still use it
+@@ -945,9 +953,15 @@ SetThreadDescription(
+                 }
+                 else
+                 {
+-                    int setNameResult = minipal_set_thread_name(pTargetThread->GetPThreadSelf(), nameBuf);
+-                    (void)setNameResult; // used
+-                    _ASSERTE(setNameResult == 0);
++                    // The pthread_t must not be used once the thread has ended.
++                    pTargetThread->Lock(pThread);
++                    if (pTargetThread->GetThreadState() != TS_DONE)
++                    {
++                        int setNameResult = minipal_set_thread_name(pTargetThread->GetPThreadSelf(), nameBuf);
++                        (void)setNameResult; // used
++                        _ASSERTE(setNameResult == 0);
++                    }
++                    pTargetThread->Unlock(pThread);
+                 }
+ 
+                 free(nameBuf);
+diff --git a/src/libraries/System.Threading.Thread/tests/ThreadTests.cs b/src/libraries/System.Threading.Thread/tests/ThreadTests.cs
+index a65822c7107..bce0d825e7a 100644
+--- a/src/libraries/System.Threading.Thread/tests/ThreadTests.cs
++++ b/src/libraries/System.Threading.Thread/tests/ThreadTests.cs
+@@ -869,6 +869,43 @@ public static void NameTest()
+             });
+         }
+ 
++        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
++        public static void SetNameAndPriorityOfEndingThreads()
++        {
++            for (int i = 0; i < 50; i++)
++            {
++                using var end = new ManualResetEventSlim();
++                var threads = new Thread[100];
++                for (int j = 0; j < threads.Length; j++)
++                {
++                    threads[j] = new Thread(() => end.Wait()) { IsBackground = true };
++                    threads[j].Start();
++                }
++
++                end.Set();
++                for (int j = 0; j < 3; j++)
++                {
++                    foreach (Thread t in threads)
++                    {
++                        t.Name = "ending" + j;
++                        try
++                        {
++                            t.Priority = ThreadPriority.AboveNormal;
++                        }
++                        catch (ThreadStateException)
++                        {
++                            // The thread has already ended
++                        }
++                    }
++                }
++
++                foreach (Thread t in threads)
++                {
++                    t.Join();
++                }
++            }
++        }
++
+         [ConditionalFact(typeof(RemoteExecutor), nameof(RemoteExecutor.IsSupported))]
+         public static void ThreadNameDoesNotAffectProcessName()
+         {
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+index 3d98d9c0218..48da5ff5492 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+@@ -91,7 +91,6 @@ static void TestStackOverflow(string testName, string[] testArgs, out List<strin
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameMainThread()
+@@ -126,12 +125,11 @@ public static void TestStackOverflowSmallFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameMainThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+                 (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+@@ -140,7 +138,7 @@ public static void TestStackOverflowLargeFrameMainThread()
+                 // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -174,7 +172,6 @@ public static void TestStackOverflowLargeFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameSecondaryThread()
+@@ -204,12 +201,11 @@ public static void TestStackOverflowSmallFrameSecondaryThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameSecondaryThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+                 (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+@@ -218,7 +214,7 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
+                 // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -246,7 +242,6 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
+         }
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflow3()
