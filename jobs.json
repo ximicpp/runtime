@@ -1,1 +1,22 @@
-[{"task": "debugger-interp3", "arch": "arm64", "os": "windows-11-arm"}]
+[
+ {
+  "task": "interpreter-tester",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "interpreter-tester",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "interpreter-tester",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "interpreter-tester",
+  "arch": "arm64",
+  "os": "macos-26"
+ }
+]

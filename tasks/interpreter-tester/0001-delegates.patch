@@ -1,0 +1,192 @@
+diff --git a/src/coreclr/vm/dynamicmethod.cpp b/src/coreclr/vm/dynamicmethod.cpp
+index 2635114df41..ea391ba6fe6 100644
+--- a/src/coreclr/vm/dynamicmethod.cpp
++++ b/src/coreclr/vm/dynamicmethod.cpp
+@@ -15,6 +15,10 @@
+ #include "CachedInterfaceDispatchPal.h"
+ #include "CachedInterfaceDispatch.h"
+ 
++#if defined(FEATURE_INTERPRETER) && !defined(FEATURE_PORTABLE_ENTRYPOINTS)
++#include "callstubgenerator.h"
++#endif
++
+ #ifndef DACCESS_COMPILE
+ 
+ // get the method table for dynamic methods
+@@ -889,6 +893,17 @@ bool DynamicMethodDesc::TryDestroy()
+         return false;
+     }
+ 
++#ifdef FEATURE_INTERPRETER
++    // The call stub contains the signature and the code address of this method
++    if (InterpreterCalliCookie pCallStub = GetCalliCookie())
++    {
++        m_codeData->CalliCookie = NULL;
++#ifndef FEATURE_PORTABLE_ENTRYPOINTS
++        pLoaderAllocator->GetHighFrequencyHeap()->BackoutMem(pCallStub, pCallStub->GetSize());
++#endif
++    }
++#endif // FEATURE_INTERPRETER
++
+     // See ModuleHandle_GetDynamicMethod() for allocation of these DynamicMethodDesc members.
+     // Free the member field memory here prior to storage reclamation below.
+     delete[] m_pszMethodName;
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b6..cbedd4c8339 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -349,6 +349,20 @@ void InvokeUnmanagedCalliWithTransition(PCODE ftn, InterpreterCalliCookie cookie
+     inlinedCallFrame.Pop();
+ }
+ 
++// Returns the object that keeps a dynamic method or a method of a collectible assembly alive. The caller of a method may have
++// dropped the last reference to it: INTOP_CALLDELEGATE replaces the delegate by its target object before the call.
++static OBJECTREF GetKeepAliveObject(MethodDesc *pMD)
++{
++    WRAPPER_NO_CONTRACT;
++
++    if (pMD->IsLCGMethod())
++    {
++        return pMD->AsDynamicMethodDesc()->GetLCGMethodResolver()->GetManagedResolver();
++    }
++
++    return (OBJECTREF)pMD->GetLoaderAllocator()->GetExposedObject();
++}
++
+ #ifndef TARGET_WASMARCH
+ #include "callstubgenerator.h"
+ 
+@@ -434,9 +448,13 @@ static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE
+     CONTRACTL_END
+ 
+     CallStubHeader *pResult;
++    GCX_COOP();
++    OBJECTREF keepAlive = GetKeepAliveObject(pMD);
++    GCPROTECT_BEGIN(keepAlive);
+     GCX_PREEMP_REGION_BEGIN();
+     pResult = UpdateCallStubForMethod(pMD, target == (PCODE)NULL ? pMD->GetMultiCallableAddrOfCode(CORINFO_ACCESS_ANY) : target);
+     GCX_PREEMP_REGION_END();
++    GCPROTECT_END();
+     return pResult;
+ }
+ 
+@@ -1514,6 +1532,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+     }
+ #endif // FEATURE_PORTABLE_ENTRYPOINTS
+ 
++    OBJECTREF keepAlive = GetKeepAliveObject(targetMethod);
++    GCPROTECT_BEGIN(keepAlive);
+     {
+         GCX_PREEMP_REGION_BEGIN();
+         if (targetMethod->ShouldCallPrestub())
+@@ -1525,6 +1545,7 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+         }
+         GCX_PREEMP_REGION_END();
+     }
++    GCPROTECT_END();
+     InterpByteCodeStart* targetIp = targetMethod->GetInterpreterCode();
+ 
+     if (targetIp == NULL)
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 98ee0749fcd..b0cb67429a2 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -3,6 +3,8 @@
+ 
+ using System;
+ using System.Numerics;
++using System.Reflection;
++using System.Reflection.Emit;
+ using System.Runtime.Intrinsics;
+ using System.Runtime.CompilerServices;
+ using System.Runtime.InteropServices;
+@@ -977,6 +979,14 @@ public static void RunInterpreterTests()
+         if (!TestDelegate())
+             Environment.FailFast(null);
+ 
++        Console.WriteLine("TestDynamicMethodReuse");
++        if (!TestDynamicMethodReuse())
++            Environment.FailFast(null);
++
++        Console.WriteLine("TestCollectibleDelegateTarget");
++        if (!TestCollectibleDelegateTarget())
++            Environment.FailFast(null);
++
+         Console.WriteLine("TestIntrinsics");
+         if (!TestIntrinsics())
+             Environment.FailFast(null);
+@@ -2935,6 +2945,74 @@ public static bool TestDelegate()
+         return true;
+     }
+ 
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static T CallDynamicMethod<T>(T value)
++    {
++        DynamicMethod method = new DynamicMethod("Identity", typeof(T), new[] { typeof(object), typeof(T) }, typeof(InterpreterTest).Module);
++        ILGenerator il = method.GetILGenerator();
++        il.Emit(OpCodes.Ldarg_1);
++        il.Emit(OpCodes.Ret);
++        // The delegate has a target, so that it calls the method without a shuffle thunk
++        return method.CreateDelegate<Func<T, T>>("target")(value);
++    }
++
++    private static bool TestDynamicMethods<T>(T value)
++    {
++        for (int i = 0; i < 10; i++)
++        {
++            if (!CallDynamicMethod(value).Equals(value))
++                return false;
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++
++        return true;
++    }
++
++    public static bool TestDynamicMethodReuse()
++    {
++        // The MethodDesc of a collected dynamic method is reused for the next one, which can have another signature
++        return TestDynamicMethods(1) && TestDynamicMethods(2.5);
++    }
++
++    private static TypeBuilder s_typeToResolve;
++
++    private static ModuleBuilder DefineCollectibleModule(string name) =>
++        AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(name), AssemblyBuilderAccess.RunAndCollect).DefineDynamicModule(name);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Func<int, int> CreateDelegateToCollectibleMethod()
++    {
++        s_typeToResolve = DefineCollectibleModule("Local").DefineType("Local", TypeAttributes.SequentialLayout, typeof(ValueType));
++
++        TypeBuilder type = DefineCollectibleModule("Target").DefineType("Target");
++        ILGenerator il = type.DefineMethod("Identity", MethodAttributes.Public | MethodAttributes.Static, typeof(int), new[] { typeof(object), typeof(int) }).GetILGenerator();
++        il.DeclareLocal(s_typeToResolve);
++        il.Emit(OpCodes.Ldarg_1);
++        il.Emit(OpCodes.Ret);
++        return type.CreateType().GetMethod("Identity").CreateDelegate<Func<int, int>>("target");
++    }
++
++    private static Assembly CollectAndResolveType(object sender, ResolveEventArgs args)
++    {
++        for (int i = 0; i < 10; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++
++        return s_typeToResolve.CreateType().Assembly;
++    }
++
++    public static bool TestCollectibleDelegateTarget()
++    {
++        // Nothing but the call keeps the method alive when its local's type is resolved
++        AppDomain.CurrentDomain.TypeResolve += CollectAndResolveType;
++        int result = CreateDelegateToCollectibleMethod()(42);
++        AppDomain.CurrentDomain.TypeResolve -= CollectAndResolveType;
++        return result == 42 && s_typeToResolve.IsCreated();
++    }
++
+     public unsafe static bool TestCalli()
+     {
+         delegate*<void> func = &MultiplyAandB;
