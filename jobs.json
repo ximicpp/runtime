@@ -1,1 +1,1 @@
-[{"task":"entry-core","arch":"arm64","os":"macos-26"},{"task":"swift-sizes-stress","arch":"arm64","os":"macos-26"}]
+[{"task": "host-codes-checked", "arch": "x64", "os": "windows-2022"}, {"task": "host-codes-release", "arch": "x64", "os": "windows-2022"}]
