@@ -5,6 +5,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--no-shadow-stacks", action="store_true")
+p.add_argument("--contracts", help="at the end, one program with the runtime without this patch: what does it print?")
 a = p.parse_args()
 WINDOWS, AFTER = os.name == "nt", a.phase == "after"
 here, repo, root = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve()
@@ -89,6 +90,37 @@ else:
     x, y = difference("native", "after"), difference("native", "before")
     good = native["bad"] == 0 and native["not tested"] == 0 and after["bad"] == 0 and after["not tested"] == 0 and after["interpreter"] and native["steps"] >= 183 and after["steps"] >= 183 and after["GenericCatch right"] == 4 and x["cases"] == 0 and y["cases"]
     result = f"RESULT: {'the faults are gone' if good else 'NOT as expected'}, native {native}, interpreted {after}, different from native code after {x}, before {y}"
+if AFTER and a.contracts:
+    subprocess.run(["git", "apply", "-R", str(here.parent / a.contracts)], cwd=repo, check=True)
+    made = subprocess.run([*(["cmd", "/d", "/c", str(repo / "build.cmd")] if WINDOWS else [str(repo / "build.sh")]), "-s", "clr.native", "-rc", root.parents[1].name.split(".")[2], "-lc", "Release", "-arch", root.parents[1].name.split(".")[1]], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print("WITHOUT the contracts patch: build", made.returncode, made.stdout[-600:], flush=True)
+    for name in ("coreclr", "clrinterpreter", "mscordbi", "mscordaccore"):
+        name = f"{name}.dll" if WINDOWS else f"lib{name}.so"
+        (root / name).unlink(missing_ok=True)
+        shutil.copy2(product / name, root / name)
+    # A copy of the script that keeps what the program and the debugger print
+    kit = work / "kit"
+    shutil.copytree(here, kit)
+    for f in (kit / "programs").iterdir():
+        if f.stem != "Handlers":
+            f.unlink()
+    for f in (kit / "run").iterdir():
+        f.unlink()
+    (kit / "cases/cases.txt").write_text("")
+    text = (kit / "stepcheck.py").read_text(encoding="utf-8")
+    for old, new in (("stderr=subprocess.DEVNULL, env=", 'stderr=open(str(log) + ".debugger.txt", "wb"), env='), ("        for l in q.stdout:\n", '        for l in q.stdout:\n            open(d / f"{label}.program.txt", "ab").write(l)\n')):
+        if text.count(old) != 1:
+            print("the script has changed:", old)
+        text = text.replace(old, new)
+    (kit / "stepcheck.py").write_text(text, encoding="utf-8")
+    r = subprocess.run([sys.executable, "-u", str(kit / "stepcheck.py"), "--root", str(root), *debugger, "--sdk", str(repo / ".dotnet"), "--work", str(work / "proof"), "--interpreter", "--steps", "next", "--seeds", ""], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print("=== WITHOUT the contracts patch", r.stdout[:3000], sep="\n", flush=True)
+    for f in sorted([*(work / "proof").rglob("*.debugger.txt"), *(work / "proof").rglob("*.program.txt")]):
+        lines = [l for l in f.read_text(errors="replace").splitlines() if l.strip() and not l.startswith(("READY", "INTERPRETER"))]
+        if lines:
+            print(f"=== PRINTED by {f.name}", "\n".join(lines)[:8000], "=== END", sep="\n", flush=True)
+            break
+    shutil.make_archive(str(out / "work-without-contracts-patch"), "zip", work / "proof")
 (out / "summary.md").write_text(result + "\n", encoding="utf-8")
 print(result)
 sys.exit("NOT" in result)
