@@ -1,1 +1,32 @@
-[{"task":"swift-sizes-stress","arch":"arm64","os":"macos-15"},{"task":"layout-full","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[
+ {
+  "task": "stack-trace-checked",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "stack-trace-checked",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "stack-trace-checked",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "stack-trace-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "stack-trace-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "stack-trace-release",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ }
+]

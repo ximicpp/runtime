@@ -1,0 +1,95 @@
+diff --git a/src/coreclr/vm/debugdebugger.cpp b/src/coreclr/vm/debugdebugger.cpp
+index 2163940f86c..b79ea2ea06a 100644
+--- a/src/coreclr/vm/debugdebugger.cpp
++++ b/src/coreclr/vm/debugdebugger.cpp
+@@ -545,7 +545,7 @@ extern "C" void QCALLTYPE StackTrace_GetStackFrames(
+                 iNumDynamics++;
+             }
+             else
+-            if (pMethod->GetMethodTable()->Collectible())
++            if (pMethod->IsCollectible())
+             {
+                 iNumDynamics++;
+             }
+@@ -607,9 +607,9 @@ extern "C" void QCALLTYPE StackTrace_GetStackFrames(
+ 
+                     ((PTRARRAYREF)gc.pStackFrameHelper->dynamicMethods)->SetAt(iCurDynamic++, pResolver);
+                 }
+-                else if (pMethod->GetMethodTable()->Collectible())
++                else if (pMethod->IsCollectible())
+                 {
+-                    OBJECTREF pLoaderAllocator = pMethod->GetMethodTable()->GetLoaderAllocator()->GetExposedObject();
++                    OBJECTREF pLoaderAllocator = pMethod->GetLoaderAllocator()->GetExposedObject();
+                     _ASSERTE(pLoaderAllocator != NULL);
+                     ((PTRARRAYREF)gc.pStackFrameHelper->dynamicMethods)->SetAt(iCurDynamic++, pLoaderAllocator);
+                 }
+diff --git a/src/coreclr/vm/excep.cpp b/src/coreclr/vm/excep.cpp
+index 69c00634cea..c375e67d51e 100644
+--- a/src/coreclr/vm/excep.cpp
++++ b/src/coreclr/vm/excep.cpp
+@@ -2478,9 +2478,9 @@ OBJECTREF StackTraceInfo::GetKeepAliveObject(MethodDesc* pMethod)
+         // Store Resolver information in the array
+         return pResolver;
+     }
+-    else if (pMethod->GetMethodTable()->Collectible())
++    else if (pMethod->IsCollectible())
+     {
+-        OBJECTREF pLoaderAllocator = pMethod->GetMethodTable()->GetLoaderAllocator()->GetExposedObject();
++        OBJECTREF pLoaderAllocator = pMethod->GetLoaderAllocator()->GetExposedObject();
+         _ASSERTE(pLoaderAllocator != NULL);
+         return pLoaderAllocator;
+     }
+diff --git a/src/tests/baseservices/exceptions/exceptionstacktrace/exceptionstacktrace.cs b/src/tests/baseservices/exceptions/exceptionstacktrace/exceptionstacktrace.cs
+index 53473a56794..2b32cd7856e 100644
+--- a/src/tests/baseservices/exceptions/exceptionstacktrace/exceptionstacktrace.cs
++++ b/src/tests/baseservices/exceptions/exceptionstacktrace/exceptionstacktrace.cs
+@@ -65,6 +65,49 @@ private static WeakReference CreateAndTraceCollectibleMethods(int methodCount)
+         return new WeakReference(type);
+     }
+ 
++    [ConditionalFact(typeof(Utilities), nameof(Utilities.IsReflectionEmitSupported))]
++    public static void GenericMethodOverCollectibleStruct()
++    {
++        Exception exception = ThrowFromGenericMethodOverCollectibleStruct(out WeakReference type);
++        for (int i = 0; i < 10; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++
++        // Program isn't collectible, but this instantiation of its method is. The stack trace has to keep it alive.
++        Assert.True(type.IsAlive);
++        VerifyStackTrace(exception, new string[]
++        {
++            "Program.GenericThrowHelper[T]()",
++            "Program.ThrowFromGenericMethodOverCollectibleStruct("
++        });
++        GC.KeepAlive(exception);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Exception ThrowFromGenericMethodOverCollectibleStruct(out WeakReference weakType)
++    {
++        Type type = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("CollectibleStruct"), AssemblyBuilderAccess.RunAndCollect)
++            .DefineDynamicModule("Module")
++            .DefineType("Struct", TypeAttributes.SequentialLayout, typeof(ValueType))
++            .CreateType();
++        weakType = new WeakReference(type);
++        Action action = typeof(Program).GetMethod(nameof(GenericThrowHelper)).MakeGenericMethod(type).CreateDelegate<Action>();
++        try
++        {
++            action();
++            return null;
++        }
++        catch (Exception e)
++        {
++            return e;
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static void GenericThrowHelper<T>() => throw new InvalidOperationException();
++
+     private static void VerifyStackTrace(Exception e, string[] templateStackTrace)
+     {
+         string[] stackTrace = e.StackTrace.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
