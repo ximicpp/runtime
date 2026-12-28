@@ -12,6 +12,7 @@ p.add_argument("--hosts", default="Release")
 p.add_argument("--ask", nargs="*", default=[])
 p.add_argument("--exit", type=int, default=0)
 p.add_argument("--codes", action="store_true")
+p.add_argument("--one-code", metavar="CODE:RUNS", help="return this code so many times, before and after mixed, 4 at a time. Only counts")
 p.add_argument("--start", action="store_true", help="Windows: the trace file, errors at the start, a GUI app")
 p.add_argument("--sanitize", action="store_true")
 p.add_argument("--cexit", type=int, default=0, metavar="RUNS", help="the end with _cexit() instead of fflush(NULL), in the single-file host and in corerun")
@@ -182,7 +183,7 @@ if a.cexit:
     make("clr.native+host.native")
     bundles("cexit")
     apps["cexit", "corerun"] = corerun_app("cexit")
-if a.exit or a.codes or a.start or a.long or any(x.startswith("before") for x in a.ask):
+if a.exit or a.codes or a.one_code or a.start or a.long or any(x.startswith("before") for x in a.ask):
     if subprocess.run(["git", "cat-file", "-e", f"{BEFORE}^{{commit}}"], cwd=repo, capture_output=True).returncode:
         run("git", "fetch", "-q", "--depth", "1", "origin", BEFORE)
     run("git", "checkout", "-q", BEFORE, "--", *FILES)
@@ -324,6 +325,18 @@ if a.codes:
         say(f"- return {code}: " + "; ".join(f"{v} {dict(c)}" for v, c in got.items()))
         if set(got["after"]) != {name_of(code & 0xFFFFFFFF if WINDOWS and code < 0 else code)}:
             wrong.append(f"return {code}: {dict(got['after'])}")
+if a.one_code:
+    code, runs = map(int, a.one_code.split(":"))
+    seen = {v: collections.Counter() for v in variants}
+
+    def one(variant):
+        got, text, _ = start(f"code {code} {variant}", apps[variant, "ExitCases"], ["return", code], {})
+        with lock:
+            seen[variant][f"code {name_of(got)}, {len(re.findall(r'^line [0-9]+ x{100}', text, re.M))} lines"] += 1
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, variants * runs))
+    say(f"- return {code}, {runs} runs each: " + "; ".join(f"{v} {dict(c)}" for v, c in seen.items()))
 # 2b. Windows: the same app and the same .NET through other forms of their paths
 if a.long:
     deep = "\\".join(["d" * 60] * 5)
