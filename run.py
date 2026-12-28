@@ -110,7 +110,7 @@ def build(subset):
 def copy_runtime():
     if settings.get("host") and not UNIX:
         shutil.copy2(product / "corerun.exe", layout / "Tests/Core_Root/corerun.exe")
-    for name in ("coreclr", "clrinterpreter", "clrjit"):
+    for name in ("coreclr", "clrinterpreter", "clrjit", *settings.get("copy", [])):
         name = f"lib{name}.dylib" if MAC else f"lib{name}.so" if UNIX else f"{name}.dll"
         if (arch == "x86" or settings.get("runtime") == "Release") and "clrinterpreter" in name and not (product / name).exists():
             continue  # Windows x86 and a Release build have no interpreter

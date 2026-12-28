@@ -1,27 +1,32 @@
 [
  {
-  "task": "mcj-interpreted",
+  "task": "gc-bricks",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "varargs-p",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "mcj-interpreted",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "mcj-interpreted",
+  "task": "gc-bricks",
   "arch": "arm64",
   "os": "windows-11-arm"
  },
  {
-  "task": "mcj-interpreted",
+  "task": "gc-bricks",
   "arch": "arm64",
-  "os": "macos-26"
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "gc-bricks-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "gc-bricks-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "gc-bricks-release",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
  }
 ]

@@ -1,0 +1,17 @@
+diff --git a/src/coreclr/gc/gcinternal.h b/src/coreclr/gc/gcinternal.h
+index 9b0e9d78b91..3bd7b5f4a61 100644
+--- a/src/coreclr/gc/gcinternal.h
++++ b/src/coreclr/gc/gcinternal.h
+@@ -1904,7 +1904,12 @@ size_t gib (size_t num)
+ }
+ 
+ #ifdef HOST_64BIT
++#ifdef USE_REGIONS
++#define brick_size ((size_t)1024)
++#else
++// Segments commit the brick table for the whole reserved range, so keep it small.
+ #define brick_size ((size_t)4096)
++#endif //USE_REGIONS
+ #else
+ #define brick_size ((size_t)2048)
+ #endif //HOST_64BIT
