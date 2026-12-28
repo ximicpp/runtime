@@ -1,0 +1,15 @@
+diff --git a/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs b/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs
+--- a/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs
++++ b/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs
+@@ -3752,6 +3752,11 @@
+             // type initializer (holding the type-init lock) and then tries to take EventListenersLock, a deadlock can occur.
+             // See https://github.com/dotnet/runtime/issues/119014. We avoid that by pre-creating ArrayPoolEventSource here.
+             _ = System.Buffers.ArrayPoolEventSource.Log;
++            // EventPipeEventDispatcher starts a Task, which accesses TplEventSource.Log, while holding
++            // EventListener.EventListenersLock. If another thread is running TplEventSource's type initializer at that moment,
++            // it waits for that lock and both threads deadlock. We avoid that by pre-creating TplEventSource here.
++            // The first await also creates AsyncProfilerEventSource, so a listener that awaits in a callback can deadlock, too.
++            _ = AsyncProfilerEventSource.Log;
+ #if !TARGET_BROWSER
+             _ = RuntimeEventSource.Log;
+ #endif

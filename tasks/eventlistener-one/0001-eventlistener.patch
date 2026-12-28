@@ -1,0 +1,115 @@
+diff --git a/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs b/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs
+index 97314f3c0bd..95eb7ad8260 100644
+--- a/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs
++++ b/src/libraries/System.Private.CoreLib/src/System/Diagnostics/Tracing/EventSource.cs
+@@ -3752,6 +3752,12 @@ internal static void InitializeDefaultEventSources()
+             // type initializer (holding the type-init lock) and then tries to take EventListenersLock, a deadlock can occur.
+             // See https://github.com/dotnet/runtime/issues/119014. We avoid that by pre-creating ArrayPoolEventSource here.
+             _ = System.Buffers.ArrayPoolEventSource.Log;
++            // EventPipeEventDispatcher starts a Task, which accesses TplEventSource.Log, while holding
++            // EventListener.EventListenersLock. If another thread is running TplEventSource's type initializer at that moment,
++            // it waits for that lock and both threads deadlock. We avoid that by pre-creating TplEventSource here.
++            _ = TplEventSource.Log;
++            // The first await also creates AsyncProfilerEventSource, so a listener that awaits in a callback can deadlock, too.
++            _ = AsyncProfilerEventSource.Log;
+ #if !TARGET_BROWSER
+             _ = RuntimeEventSource.Log;
+ #endif
+diff --git a/src/tests/tracing/eventlistener/EventListenerFirstTask.cs b/src/tests/tracing/eventlistener/EventListenerFirstTask.cs
+new file mode 100644
+index 00000000000..7385d294541
+--- /dev/null
++++ b/src/tests/tracing/eventlistener/EventListenerFirstTask.cs
+@@ -0,0 +1,74 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics.Tracing;
++using System.Runtime.CompilerServices;
++using System.Threading;
++using System.Threading.Tasks;
++using Xunit;
++
++// OnEventSourceCreated is called while EventListener.EventListenersLock is held. If the listener used a Task or awaited there
++// while another thread did that for the first time in the process, both threads deadlocked: the other thread ran the type
++// initializer of an event source, which needs the lock, and the listener waited for the type initializer.
++public class EventListenerFirstTask
++{
++    private static readonly TimeSpan s_timeout = TimeSpan.FromMinutes(1);
++    private static readonly TaskCompletionSource s_neverCompleted = new TaskCompletionSource();
++    private static volatile bool s_startAwait;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task Await() => await s_neverCompleted.Task;
++
++    private sealed class RuntimeEventListener : EventListener
++    {
++        protected override void OnEventSourceCreated(EventSource source)
++        {
++            if (source.Name == "Microsoft-Windows-DotNETRuntime")
++            {
++                // Give the other thread time to get to the type initializer first
++                s_startAwait = true;
++                Thread.Sleep(100);
++
++                // This starts a Task
++                EnableEvents(source, EventLevel.Verbose, (EventKeywords)0x4 /* AssemblyLoader */);
++                _ = Await();
++            }
++        }
++    }
++
++    [SkipOnCoreClr("Tracing tests routinely time out with JIT stress and GC stress.", RuntimeTestModes.AnyGCStress)]
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        // This has to be the first use of a Task and of await in the process
++        Thread awaitThread = new Thread(() =>
++        {
++            while (!s_startAwait)
++            {
++                Thread.Sleep(1);
++            }
++
++            _ = Await();
++        });
++        Thread listenerThread = new Thread(() =>
++        {
++            using (new RuntimeEventListener())
++            {
++                // For runs without event sources, where OnEventSourceCreated isn't called
++                s_startAwait = true;
++            }
++        });
++
++        awaitThread.IsBackground = true;
++        listenerThread.IsBackground = true;
++        awaitThread.Start();
++        listenerThread.Start();
++
++        if (!listenerThread.Join(s_timeout) || !awaitThread.Join(s_timeout))
++        {
++            // The exit of the process needs EventListenersLock, too, so it would hang
++            Environment.FailFast("Deadlock between an EventListener and the first use of a Task or await on another thread");
++        }
++    }
++}
+diff --git a/src/tests/tracing/eventlistener/EventListenerFirstTask.csproj b/src/tests/tracing/eventlistener/EventListenerFirstTask.csproj
+new file mode 100644
+index 00000000000..941a2428501
+--- /dev/null
++++ b/src/tests/tracing/eventlistener/EventListenerFirstTask.csproj
+@@ -0,0 +1,12 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- The test needs a process in which no Task and no await was used before -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- The test needs two threads -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsWasmArch)' == 'true'">true</CLRTestTargetUnsupported>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
