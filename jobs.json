@@ -1,17 +1,1 @@
-[
- {
-  "task": "debugger-interp2",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "debugger-interp2",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "debugger-interp2",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- }
-]
+[{"task":"swift-sizes-stress","arch":"arm64","os":"macos-15"},{"task":"layout-full","arch":"arm64","os":"ubuntu-24.04-arm"}]
