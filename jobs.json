@@ -1,11 +1,22 @@
 [
- {"task": "final47-core-clang20", "arch": "arm64", "os": "ubuntu-24.04-arm"},
- {"task": "final47-core", "arch": "x64", "os": "windows-2022"},
- {"task": "final47-core-release", "arch": "arm64", "os": "windows-11-arm"},
- {"task": "pf-d-clang20", "arch": "arm64", "os": "ubuntu-24.04-arm"},
- {"task": "pf-p-clang20", "arch": "arm64", "os": "ubuntu-24.04-arm"},
- {"task": "pf-d", "arch": "x64", "os": "windows-2022"},
- {"task": "pf-p", "arch": "x64", "os": "windows-2022"},
- {"task": "pf-d", "arch": "arm64", "os": "windows-11-arm"},
- {"task": "pf-p", "arch": "arm64", "os": "windows-11-arm"}
+ {
+  "task": "merged-groups-tls",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "thread-handle-overflow",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ },
+ {
+  "task": "thread-handle",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ },
+ {
+  "task": "macos-rwlock-libs",
+  "arch": "arm64",
+  "os": "macos-26"
+ }
 ]

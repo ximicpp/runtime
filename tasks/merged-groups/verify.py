@@ -27,6 +27,9 @@ MODES = {"jit": {}, "off": INTERPRET, "first": {**INTERPRET, "DOTNET_InterpTiere
          "background": {**INTERPRET, "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpTieringThreshold": "1"}}
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(root), CORE_LIBRARIES=str(root), DOTNET_DbgEnableMiniDump="0")
+# The tests that compare the JIT's code with FileCheck start a tool with the dotnet of the PATH
+base["PATH"] = str(pathlib.Path(a.repo).resolve() / ".dotnet") + os.pathsep + base["PATH"]
+base["DOTNET_ROOT"] = str(pathlib.Path(a.repo).resolve() / ".dotnet")
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", subprocess.run(["git", "log", "-1", "--format=%H"], cwd=a.repo, capture_output=True, text=True).stdout, flush=True)
 for f in sorted(root.iterdir()):
     if re.search(r"^(lib)?(coreclr|clrjit|clrinterpreter|clrjit_universal_interp_\w+)\.(dll|so|dylib)$", f.name):
