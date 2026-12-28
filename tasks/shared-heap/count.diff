@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/vm/codeman.cpp b/src/coreclr/vm/codeman.cpp
-index 641e3d4ac6e..4d1007599cb 100644
+index 641e3d4..4d10075 100644
 --- a/src/coreclr/vm/codeman.cpp
 +++ b/src/coreclr/vm/codeman.cpp
 @@ -6078,6 +6078,14 @@ void ExecutionManager::DeleteRange(TADDR pStartRange)

@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/vm/callcounting.cpp b/src/coreclr/vm/callcounting.cpp
-index a84be262215..fc6d1c511d1 100644
+index 3e5789b..1e8f5a3 100644
 --- a/src/coreclr/vm/callcounting.cpp
 +++ b/src/coreclr/vm/callcounting.cpp
 @@ -257,7 +257,8 @@ void CallCountingManager::CallCountingStubAllocator::FreeStub(const CallCounting
