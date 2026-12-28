@@ -11,6 +11,7 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 p.add_argument("--modes", default="off,first,background,jit")
 p.add_argument("--timeout", type=int, default=3000)
 p.add_argument("--jobs", type=int, default=4)
+p.add_argument("--groups", help="only the groups whose name matches this pattern")
 a = p.parse_args()
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 here, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -31,7 +32,7 @@ for f in sorted(root.iterdir()):
     if re.search(r"^(lib)?(coreclr|clrjit|clrinterpreter|clrjit_universal_interp_\w+)\.(dll|so|dylib)$", f.name):
         print(f.name, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()[:16])
 ending = ".cmd" if WINDOWS else ".sh"
-wanted, folders = (here / "groups.txt").read_text().split(), {}
+wanted, folders = [g for g in (here / "groups.txt").read_text().split() if re.search(a.groups or "", g)], {}
 for f in sorted(tests.rglob("*" + ending)):
     if f.stem in wanted and root not in f.parents and "obj" not in f.parts and f.with_suffix(".dll").exists():
         folders.setdefault(f.stem, f.parent)
@@ -44,7 +45,7 @@ for line in (here / "expected-tests.txt").read_text(encoding="utf-8").splitlines
 
 def proof(mode):
     """The methods that the optimizer has compiled in one group"""
-    group = "Regression_d" if "Regression_d" in folders else sorted(folders)[0]
+    group = "Directed_d" if a.groups else "Regression_d" if "Regression_d" in folders else sorted(folders)[0]
     listing = work / f"list-{mode}.txt"
     subprocess.run([str(root / ("corerun.exe" if WINDOWS else "corerun")), str(folders[group] / f"{group}.dll")], cwd=folders[group], env={**base, **MODES[mode], "DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(listing)}, stdin=subprocess.DEVNULL, capture_output=True, timeout=1200)
     count = len(re.findall(r"JIT compiled", listing.read_text(errors="replace"))) if listing.exists() else 0
@@ -54,7 +55,18 @@ def proof(mode):
 
 def run(job):
     mode, group = job
-    target, name, began = work / mode / group, f"{mode} {group}", time.time()
+    # A group also starts programs in the folders beside its own one, through a path with ".."
+    place, name, began = work / mode / group, f"{mode} {group}", time.time()
+    target, links = place / folders[group].name, []
+    place.mkdir(parents=True)
+    for f in folders[group].parent.iterdir():
+        if f.is_dir() and f != folders[group]:
+            links.append(place / f.name)
+            if WINDOWS:
+                import _winapi
+                _winapi.CreateJunction(str(f), str(links[-1]))
+            else:
+                links[-1].symlink_to(f)
     shutil.copytree(folders[group], target, ignore=shutil.ignore_patterns("*.testResults.xml", "*.tempLog.xml", "*.testStats.csv", "*.pdb"))
     log = out / f"{mode}-{group}.log"
     with open(log, "wb") as f:
@@ -74,7 +86,8 @@ def run(job):
             q.wait()
     text, states = log.read_text(errors="replace"), {}
     file = target / f"{group}.testResults.xml"
-    if file.exists():
+    complete = file.exists()
+    if complete:
         for m in re.finditer(r'<test\s[^>]*?name="([^"]*)"[^>]*?result="(\w+)"', file.read_text(encoding="utf-8", errors="replace")):
             states[html.unescape(m[1]).replace("\n", "\\n")] = m[2]
         shutil.copy2(file, out / f"{mode}-{file.name}")
@@ -82,7 +95,7 @@ def run(job):
     printed = {(m[2], m[1]) for m in re.finditer(r"(Passed|Failed) test: ([^\r\n]*)", text)}
     for test, word in printed:
         states.setdefault(test, {"Passed": "Pass", "Failed": "Fail"}[word])
-    if not file.exists() or code not in (0, 100):
+    if not complete or code not in (0, 100):
         evidence.crash(name, began, log, wait=15 if MAC else 0)
         print(f"=== OUTPUT {name}, exit code {code}", text[-3000:], "=== END", sep="\n", flush=True)
     failed = sorted(k for k, v in states.items() if v == "Fail")
@@ -90,8 +103,10 @@ def run(job):
         n = text.find("Failed test: " + test)
         print(f"=== FAILED {name}: {test}", text[max(0, n - 1200):n + 100] if n >= 0 else "", "=== END", sep="\n", flush=True)
     print(f"{name}: exit code {code}, {dict(collections.Counter(states.values()))}, {time.time() - began:.0f} s", flush=True)
-    shutil.rmtree(target, ignore_errors=True)
-    return mode, group, code, file.exists(), states
+    for link in links:  # only the links, not what they point to
+        link.rmdir() if WINDOWS else link.unlink()
+    shutil.rmtree(place, ignore_errors=True)
+    return mode, group, code, complete, states
 
 
 rows, proofs = [], {m: proof(m) for m in a.modes.split(",") if m != "jit"}
@@ -117,4 +132,4 @@ only = [k for k, v in bad.items() if v.get("off") != "Fail" and v.get("jit") != 
 result = f"RESULT: {len(folders)} groups, {len(table)} tests, {len(bad)} fail in some mode, {len(only)} of them only with the optimizer"
 (out / "summary.md").write_text("\n".join("- " + l for l in lines) + "\n\n" + result + "\n", encoding="utf-8")
 print(result)
-sys.exit(len(folders) < 38 or not all(proofs[m] for m in proofs if m != "off"))
+sys.exit(len(folders) < len(wanted) - 2 or not all(proofs[m] for m in proofs if m != "off"))

@@ -1,1 +1,1 @@
-[{"task": "fixed-thunk-win", "arch": "x64", "os": "windows-2022"}, {"task": "fixed-thunk-win", "arch": "arm64", "os": "windows-11-arm"}]
+[{"task": "merged-groups-two", "arch": "arm64", "os": "ubuntu-24.04-arm"}]
