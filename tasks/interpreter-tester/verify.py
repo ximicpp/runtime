@@ -5,6 +5,7 @@ import argparse, collections, os, pathlib, platform, re, signal, subprocess, sys
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--direct", action="store_true", help="also Interpreter.dll itself with InterpMode 1 and 3")
 a = p.parse_args()
 WINDOWS, MAC, AFTER = os.name == "nt", sys.platform == "darwin", a.phase == "after"
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -38,6 +39,13 @@ for mode in ("jit", "1", "3"):
         if states[name] != "pass" and turn == 1:
             evidence.crash(name, began, log, wait=15 if MAC else 0)
             print(f"=== OUTPUT {name}", text[-5000:], "=== END", sep="\n", flush=True)
+if a.direct:
+    for mode in ("1", "3"):
+        r = subprocess.run([str(root / ("corerun.exe" if WINDOWS else "corerun")), str(script.parent / "Interpreter.dll")], cwd=script.parent, env={**base, "DOTNET_InterpMode": mode}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+        text = r.stdout.decode(errors="replace")
+        code = r.returncode & 0xFFFFFFFF if WINDOWS else r.returncode
+        states[f"Interpreter.dll InterpMode={mode}"] = "pass" if code == 100 else f"FAIL {code}"
+        print(f"=== Interpreter.dll InterpMode={mode}: exit code {code}", text[-2500:], "=== END", sep="\n", flush=True)
 ok = [v == "pass" for v in states.values()]
 result = f"RESULT: {('passes' if all(ok) else 'NOT as expected') if AFTER else ('fails on main' if not any(ok) and 'did not run' not in str(states) else 'NOT as expected')}, {states}"
 (out / "summary.md").write_text(result + "\n")

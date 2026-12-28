@@ -5,6 +5,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--no-shadow-stacks", action="store_true")
+p.add_argument("--keep-cases", action="store_true", help="only the fixed cases, everything that both processes print is kept")
 p.add_argument("--contracts", help="at the end, one program with the runtime without this patch: what does it print?")
 a = p.parse_args()
 WINDOWS, AFTER = os.name == "nt", a.phase == "after"
@@ -86,6 +87,35 @@ def difference(x, y):
     return {"cases": len(re.findall(r"^DIFFERENT \S+/case-", text, re.M)), "random": len(re.findall(r"^DIFFERENT \S+/random-", text, re.M))}
 
 
+if a.keep_cases:
+    # A copy of the script that keeps what the program and the debugger print, only with the fixed cases
+    kit = work / f"cases-{a.phase}"
+    shutil.copytree(here, kit)
+    for part in ("programs", "random", "run"):
+        for f in (kit / part).iterdir():
+            f.unlink()
+    text = (kit / "stepcheck.py").read_text(encoding="utf-8")
+    for old, new in (("stderr=subprocess.DEVNULL, env=", 'stderr=open(str(log) + ".debugger.txt", "wb"), env='), ("        for l in q.stdout:\n", '        for l in q.stdout:\n            open(d / f"{label}.program.txt", "ab").write(l)\n')):
+        if text.count(old) != 1:
+            sys.exit(f"RESULT: NOT as expected, the script has changed: {old}")
+        text = text.replace(old, new)
+    (kit / "stepcheck.py").write_text(text, encoding="utf-8")
+    for name, more in (("native", []), ("interpreted", ["--interpreter"])):
+        for turn in (1, 2):
+            target = work / f"kept-{a.phase}-{name}-{turn}"
+            r = subprocess.run([sys.executable, "-u", str(kit / "stepcheck.py"), "--root", str(root), *debugger, "--sdk", str(repo / ".dotnet"), "--work", str(target), "--seeds", "", *more], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            print(f"=== {name} {turn}", r.stdout[-3000:], sep="\n", flush=True)
+            for f in sorted(target.rglob("*")):
+                if f.is_file() and f.name.startswith("case-"):
+                    place = out / f"{name}-{turn}" / f.parent.name
+                    place.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, place / f.name)
+        for f in sorted((out / f"{name}-1").glob("GenericFilterAndGC-plain/case-1[79]-*")):
+            print(f"=== {name} {f.name}", f.read_text(errors="replace")[-3500:], sep="\n", flush=True)
+    result = "RESULT: kept"
+    (out / "summary.md").write_text(result + "\n", encoding="utf-8")
+    print(result)
+    sys.exit()
 if not AFTER:
     before = check("before", "--interpreter")
     result = f"RESULT: {'the faults are there' if before['bad'] and not before['not tested'] and before['interpreter'] and before['steps'] >= (150 if small else 183) else 'NOT as expected'}, {before}"
