@@ -1,0 +1,109 @@
+diff --git a/src/coreclr/vm/eepolicy.cpp b/src/coreclr/vm/eepolicy.cpp
+index fc2c612aab8..c75e3d16df5 100644
+--- a/src/coreclr/vm/eepolicy.cpp
++++ b/src/coreclr/vm/eepolicy.cpp
+@@ -687,6 +687,7 @@ static volatile LONG g_stackOverflowCallStackLogged = 0;
+ 
+ DWORD LogStackOverflowStackTraceThread(void* arg)
+ {
++   SetThreadName(GetCurrentThread(), W(".NET SO Tracer"));
+    LogCallstackForLogWorker((Thread*)arg, NULL, /*captureStackOverflowTrace*/ true);
+    InterlockedExchange(&g_stackOverflowCallStackLogged, 2);
+ 
+@@ -759,7 +760,7 @@ void DECLSPEC_NORETURN EEPolicy::HandleFatalStackOverflow(EXCEPTION_POINTERS *pE
+         DisplayStackOverflowException();
+ 
+ #ifdef FEATURE_MULTITHREADING
+-        HandleHolder stackDumpThreadHandle{ Thread::CreateUtilityThread(Thread::StackSize_Small, LogStackOverflowStackTraceThread, GetThreadNULLOk(), W(".NET SO Tracer")) };
++        HandleHolder stackDumpThreadHandle{ Thread::CreateUtilityThread(Thread::StackSize_Small, LogStackOverflowStackTraceThread, GetThreadNULLOk(), NULL) };
+         if (stackDumpThreadHandle != NULL)
+         {
+             // Wait for the stack trace logging completion
+diff --git a/src/coreclr/vm/threads.cpp b/src/coreclr/vm/threads.cpp
+index bf847c52e38..1ad9ae85ed4 100644
+--- a/src/coreclr/vm/threads.cpp
++++ b/src/coreclr/vm/threads.cpp
+@@ -2067,7 +2067,8 @@ HANDLE Thread::CreateUtilityThread(Thread::StackSizeBucket stackSizeBucket, LPTH
+ 
+     if (hThread != NULL)
+     {
+-        SetThreadName(hThread, pName);
++        if (pName != NULL)
++            SetThreadName(hThread, pName);
+ 
+         if (pThreadId)
+             *pThreadId = threadId;
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+index 3d98d9c0218..48da5ff5492 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+@@ -91,7 +91,6 @@ static void TestStackOverflow(string testName, string[] testArgs, out List<strin
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameMainThread()
+@@ -126,12 +125,11 @@ public static void TestStackOverflowSmallFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameMainThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+                 (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+@@ -140,7 +138,7 @@ public static void TestStackOverflowLargeFrameMainThread()
+                 // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -174,7 +172,6 @@ public static void TestStackOverflowLargeFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameSecondaryThread()
+@@ -204,12 +201,11 @@ public static void TestStackOverflowSmallFrameSecondaryThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameSecondaryThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+                 (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+@@ -218,7 +214,7 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
+                 // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -246,7 +242,6 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
+         }
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflow3()

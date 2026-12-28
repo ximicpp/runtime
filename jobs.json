@@ -1,1 +1,12 @@
-[{"task":"swift-sizes-stress","arch":"arm64","os":"macos-15"}]
+[
+ {
+  "task": "overflow-tracer",
+  "arch": "x64",
+  "os": "macos-15-intel"
+ },
+ {
+  "task": "overflow-tracer",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ }
+]
