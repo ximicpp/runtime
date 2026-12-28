@@ -48,7 +48,7 @@ for line in (here / "expected-tests.txt").read_text(encoding="utf-8").splitlines
 
 def proof(mode):
     """The methods that the optimizer has compiled in one group"""
-    group = "Directed_d" if a.groups else "Regression_d" if "Regression_d" in folders else sorted(folders)[0]
+    group = next((g for g in (("Directed_d", "Regression_d") if a.groups else ("Regression_d",)) if g in folders), sorted(folders)[0])
     listing = work / f"list-{mode}.txt"
     subprocess.run([str(root / ("corerun.exe" if WINDOWS else "corerun")), str(folders[group] / f"{group}.dll")], cwd=folders[group], env={**base, **MODES[mode], "DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(listing)}, stdin=subprocess.DEVNULL, capture_output=True, timeout=1200)
     count = len(re.findall(r"JIT compiled", listing.read_text(errors="replace"))) if listing.exists() else 0
