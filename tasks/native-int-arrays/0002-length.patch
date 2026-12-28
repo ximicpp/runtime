@@ -1,0 +1,55 @@
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index 2bfe77c953f..784e5448555 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -11650,6 +11650,12 @@ retry_emit:
+                 CorInfoHelpFunc helpFunc = m_compHnd->getNewArrHelper(arrayClsHnd);
+                 DeclarePointerIsClass(arrayClsHnd);
+ 
++                // INTOP_NEWARR takes an int32 length
++                if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
++                {
++                    EmitConv(m_pStackPointer - 1, StackTypeI4, INTOP_CONV_OVF_I4_I8);
++                }
++
+                 m_pStackPointer--;
+                 int newArrLenVar = m_pStackPointer[0].var;
+                 PushInterpType(InterpTypeO, NULL);
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 46a370c328b..ee2c801f4e3 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -2556,6 +2556,7 @@ public class InterpreterTest
+         if (!TestStructArray()) return false;
+         if (!TestStructRefArray()) return false;
+         if (!TestNativeIntIndex()) return false;
++        if (!TestNativeIntLength()) return false;
+         if (!ArrayJagged(1)) return false;
+         if (!ArrayMD1()) return false;
+         if (!ArrayObj(1)) return false;
+@@ -2806,6 +2807,25 @@ public class InterpreterTest
+         return true;
+     }
+ 
++    public static bool TestNativeIntLength()
++    {
++        if (IntPtr.Size == 4)
++            return true;
++
++        // The lower 32 bits are a valid length
++        nint length = unchecked((nint)0x100000001);
++
++        try
++        {
++            int[] array = new int[length];
++            return false;
++        }
++        catch (OverflowException)
++        {
++            return true;
++        }
++    }
++
+     public static bool ArrayJagged(int i)
+     {
+         int[][] a = new int[2][];

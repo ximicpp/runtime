@@ -1,0 +1,87 @@
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e15..2bfe77c953f 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -11811,6 +11811,11 @@ retry_emit:
+                     case InterpTypeVT:
+                     {
+                         int size = m_compHnd->getClassSize(elemClsHnd);
++                        // handle nint index case
++                        if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
++                        {
++                            EmitNintIndexCheck(m_pStackPointer - 2, m_pStackPointer - 1);
++                        }
+                         m_pStackPointer -= 2;
+                         AddIns(INTOP_LDELEM_VT);
+                         m_pLastNewIns->SetSVars2(m_pStackPointer[0].var, m_pStackPointer[1].var);
+@@ -11985,6 +11990,11 @@ retry_emit:
+                     {
+                         int size = m_compHnd->getClassSize(elemClsHnd);
+                         bool hasRefs = GetInterpreterStackMap(elemClsHnd)->m_slotCount > 0;
++                        // handle nint index case
++                        if (m_pStackPointer[-2].GetStackType() == StackTypeI8)
++                        {
++                            EmitNintIndexCheck(m_pStackPointer - 3, m_pStackPointer - 2);
++                        }
+                         m_pStackPointer -= 3;
+                         if (hasRefs)
+                         {
+diff --git a/src/tests/JIT/interpreter/Interpreter.cs b/src/tests/JIT/interpreter/Interpreter.cs
+index 98ee0749fcd..46a370c328b 100644
+--- a/src/tests/JIT/interpreter/Interpreter.cs
++++ b/src/tests/JIT/interpreter/Interpreter.cs
+@@ -2555,6 +2555,7 @@ public class InterpreterTest
+         if (!TestObjectArray()) return false;
+         if (!TestStructArray()) return false;
+         if (!TestStructRefArray()) return false;
++        if (!TestNativeIntIndex()) return false;
+         if (!ArrayJagged(1)) return false;
+         if (!ArrayMD1()) return false;
+         if (!ArrayObj(1)) return false;
+@@ -2765,6 +2766,46 @@ public class InterpreterTest
+         return array[0].field.field == 42;
+     }
+ 
++    public static bool TestNativeIntIndex()
++    {
++        if (IntPtr.Size == 4)
++            return true;
++
++        // The lower 32 bits are a valid index
++        nint index = unchecked((nint)0x100000001);
++        DummyStruct[] array = new DummyStruct[10];
++        DummyStructRef[] refArray = new DummyStructRef[10];
++
++        try
++        {
++            DummyStruct element = array[index];
++            return false;
++        }
++        catch (IndexOutOfRangeException)
++        {
++        }
++
++        try
++        {
++            array[index] = new DummyStruct(42);
++            return false;
++        }
++        catch (IndexOutOfRangeException)
++        {
++        }
++
++        try
++        {
++            refArray[index] = new DummyStructRef(new DummyClass(42));
++            return false;
++        }
++        catch (IndexOutOfRangeException)
++        {
++        }
++
++        return true;
++    }
++
+     public static bool ArrayJagged(int i)
+     {
+         int[][] a = new int[2][];
