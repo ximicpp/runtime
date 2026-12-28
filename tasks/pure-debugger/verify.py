@@ -56,4 +56,11 @@ if code:
 result = f"RESULT: {'all sessions stop where the native JIT does' if code == 0 else 'NOT as expected'}, exit code {code}, {lines[-1] if lines else 'no output'}"
 (out / "summary.md").write_text(result + "\n", encoding="utf-8")
 print(result)
-sys.exit(bool(code))
+# The same build with the settings of the tests and nothing else: nothing may be different from the version before pure mode
+asis = subprocess.run([sys.executable, "-u", str(here.parent / "one-compiler3/verify.py"), "--repo", a.repo, "--phase", "asis", "--out", a.out, "--core-root", a.core_root, "--tests", a.tests, "--both", "--only", r"^JIT\.interpreter|^async", "--modes", "asis", "--at-least", "60"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+text = asis.stdout.replace("RESULT:", "ASIS RESULT:")
+print("=== asis", text, "=== END", sep="\n", flush=True)
+if asis.returncode:
+    result = "RESULT: NOT as expected in mode asis, " + result[8:]
+print(result)
+sys.exit(bool(code) or bool(asis.returncode))

@@ -1,22 +1,47 @@
 [
  {
-  "task": "merged-groups-tls",
+  "task": "pf2-il-p-clang20",
   "arch": "arm64",
   "os": "ubuntu-24.04-arm"
  },
  {
-  "task": "thread-handle-overflow",
+  "task": "pf2-il-p",
   "arch": "x64",
-  "os": "macos-15-intel"
+  "os": "windows-2022"
  },
  {
-  "task": "thread-handle",
-  "arch": "x64",
-  "os": "macos-15-intel"
- },
- {
-  "task": "macos-rwlock-libs",
+  "task": "pf2-il-p",
   "arch": "arm64",
-  "os": "macos-26"
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "pf2-debugger",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "pf2-debugger-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "pf2-cs-p-1",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "pf2-cs-p-2",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "pf2-cs-p-3",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "pf2-cs-p-4",
+  "arch": "x64",
+  "os": "windows-2022"
  }
 ]

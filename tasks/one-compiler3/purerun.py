@@ -40,6 +40,7 @@ MODES = {
     # on-stack replacement at every loop, or at every third one; the slots that must not be used any more are overwritten (Checked)
     "osr1": {**STRICT, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpOSR": "1", "DOTNET_JitInterpOsrPoison": "1", "DOTNET_InterpOSRStress": "1"},
     "osr3": {**STRICT, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpOSR": "1", "DOTNET_JitInterpOsrPoison": "1", "DOTNET_InterpOSRStress": "3"},
+    "asis": {},  # the settings of the test and nothing else: with both compilers this is the version before pure mode
     "own": {"DOTNET_InterpOneCompiler": "2", "DOTNET_InterpReportFallbacks": "1"},  # the settings of the test
     "old": ALL, "jit": {"DOTNET_TieredCompilation": "0"}}
 
@@ -82,6 +83,7 @@ def run(name, mode):
         if (name, mode) in done: return None
         done.add((name, mode))
     args, own = tests[name]
+    if re.search(r"(GcLifetime|InitialJoins|InterpreterTester)$", name): own = {**own, "DOTNET_TieredCompilation": "0"}  # else they skip themselves
     if mode == "jit": own = {k: v for k, v in own.items() if not k.upper().startswith("DOTNET_INTERP")}  # else the program is interpreted
     work = tempfile.mkdtemp(prefix="pure"); log = logs / f"{name}.{mode}.log"; start = time.time()
     env = {**clean, "CORE_ROOT": str(root), "CORE_LIBRARIES": str(root), "DOTNET_DbgEnableMiniDump": "0", **own, **MODES[mode]}
@@ -106,7 +108,7 @@ def one(x):
         for reference in ("jit", "old") if has_old else ("jit",): run(x[0], reference)
 
 OWN = r"\.interpreter\..*(GcLifetime|InitialJoins|ModuleSelection|StrictInterpreter|InterpreterLookahead)$"  # these need their own settings
-work = [(n, m) for n in names for m in a.modes.split(",") if (m == "own" or not re.search(OWN, n)) and not (m == "debug" and n.endswith("FirstVersionLifetime"))]  # debuggable code keeps objects alive on purpose
+work = [(n, m) for n in names for m in a.modes.split(",") if (m in ("own", "asis") or not re.search(OWN, n)) and not (m == "debug" and n.endswith("FirstVersionLifetime"))]  # debuggable code keeps objects alive on purpose
 print(len(names), "tests,", len(work), "runs,", sum(x in done for x in work), "done before", flush=True)
 with ThreadPoolExecutor(a.jobs) as pool: list(pool.map(one, work))
 out.close()
@@ -116,7 +118,7 @@ known = [l.rstrip("\n").split("\t") for l in open(a.known, encoding="utf-8") if 
 for r in rows:
     if r[1] in ("jit", "old") or r[2] == "100": continue
     passes = [m for m in ("jit", "old") if result.get((r[0], m)) == "100"]
-    if not passes: continue
+    if not passes: print("FAILS EVERYWHERE", r[0], r[1], r[2], r[4][:150]); continue
     reason = next((k[1] for k in known if re.search(k[0], r[0]) and (len(k) < 3 or r[1] in k[2].split(","))), None)
     if reason: print("KNOWN", r[0], r[1], r[2], reason)
     elif passes == ["old"]: bad += 1; print("ONLY THE ORIGINAL COMPILER PASSES, the native JIT fails too:", *r)
