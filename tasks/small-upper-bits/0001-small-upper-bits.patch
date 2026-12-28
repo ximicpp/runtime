@@ -1,0 +1,118 @@
+diff --git a/src/coreclr/jit/copyprop.cpp b/src/coreclr/jit/copyprop.cpp
+index 8517f7aa83b..6c8a143db83 100644
+--- a/src/coreclr/jit/copyprop.cpp
++++ b/src/coreclr/jit/copyprop.cpp
+@@ -329,12 +329,14 @@ bool Compiler::optCopyProp(BasicBlock*          block,
+             continue;
+         }
+ 
+-        var_types newLclType = newLclVarDsc->TypeGet();
+-        if (!newLclVarDsc->lvNormalizeOnLoad())
++        // The value number of a normalize-on-load local doesn't describe the upper bits of its register. A use of
++        // another local without a cast relies on them, so this local can't replace it.
++        if (newLclVarDsc->lvNormalizeOnLoad())
+         {
+-            newLclType = genActualType(newLclType);
++            continue;
+         }
+ 
++        var_types newLclType = genActualType(newLclVarDsc);
+         var_types oldLclType = tree->OperIs(GT_LCL_VAR) ? tree->TypeGet() : varDsc->TypeGet();
+         if (newLclType != oldLclType)
+         {
+diff --git a/src/coreclr/jit/optimizer.cpp b/src/coreclr/jit/optimizer.cpp
+index 73e4cb53efb..850f295baff 100644
+--- a/src/coreclr/jit/optimizer.cpp
++++ b/src/coreclr/jit/optimizer.cpp
+@@ -6069,6 +6069,12 @@ PhaseStatus Compiler::optVNBasedDeadStoreRemoval()
+             continue;
+         }
+ 
++        if (varDsc->lvNormalizeOnLoad())
++        {
++            // The value number doesn't describe the upper bits, and this store may be the one that extends the value.
++            continue;
++        }
++
+         if (compIsAsync() && ((varDsc->TypeGet() == TYP_BYREF) ||
+                               ((varDsc->TypeGet() == TYP_STRUCT) && varDsc->GetLayout()->HasGCByRef())))
+         {
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_SmallFieldUpperBits.cs b/src/tests/JIT/Regression_ro_2/Runtime_SmallFieldUpperBits.cs
+new file mode 100644
+index 00000000000..c34f129836a
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_SmallFieldUpperBits.cs
+@@ -0,0 +1,73 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// The register of a small struct field can have wrong upper bits, although the value number is right.
++// So such a field can't replace a local with right upper bits, and a store that corrects them has to stay.
++
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class Runtime_SmallFieldUpperBits
++{
++    private struct Small
++    {
++        public short Value;
++    }
++
++    private struct Large
++    {
++        public Small First;
++        public long A, B, C, D;
++    }
++
++    private struct Pair
++    {
++        public sbyte First, Second;
++    }
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        Small[] array = [new Small { Value = -3 }];
++
++        Assert.Equal(9 - 3, CopyFromMemory(array[0]));
++        Assert.Equal(100 - 20 - 20_000, CopyFromOtherSign(-20));
++        Assert.Equal(-60 + 1_000, StoreSameValue(-20));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int CopyFromMemory(Small s)
++    {
++        Large large = default;
++        large.First = s;
++        Use(large);
++        Use(large);
++
++        Small copy = large.First;
++        return copy.Value * copy.Value + s.Value + (int)large.A;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Use(Large large)
++    {
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int CopyFromOtherSign(int i)
++    {
++        Pair p = new Pair { First = (sbyte)i };
++        Unsafe.As<sbyte, byte>(ref p.Second) = (byte)i;
++        int h = p.Second < 0 ? 100 : 200;
++        return h + p.First + p.Second * 1000;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int StoreSameValue(int i)
++    {
++        Pair p = default;
++        Unsafe.As<sbyte, byte>(ref p.First) = (byte)i;
++        Pair copy = p;
++        p.First = copy.First;
++        return p.First * 3 + (copy.First == p.First ? 1000 : 0);
++    }
++}

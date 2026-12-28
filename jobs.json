@@ -1,1 +1,47 @@
-[{"task": "small-local-store-2", "arch": "arm64", "os": "ubuntu-24.04-arm"}]
+[
+ {
+  "task": "small-upper-bits",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "small-upper-bits",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "small-upper-bits",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "small-upper-bits",
+  "arch": "x86",
+  "os": "windows-2022"
+ },
+ {
+  "task": "debugger-interp2-plain",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "small-upper-bits-suite",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "small-upper-bits-suite",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "small-upper-bits-suite",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "small-upper-bits-suite",
+  "arch": "x86",
+  "os": "windows-2022"
+ }
+]

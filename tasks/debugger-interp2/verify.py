@@ -4,6 +4,7 @@ import argparse, collections, hashlib, io, json, os, pathlib, platform, re, shut
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--no-shadow-stacks", action="store_true")
 a = p.parse_args()
 WINDOWS, AFTER = os.name == "nt", a.phase == "after"
 here, repo, root = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve()
@@ -22,6 +23,10 @@ x86 = WINDOWS and struct.unpack_from("<H", image, struct.unpack_from("<I", image
 print(platform.platform(), platform.machine(), "x86 runtime" if x86 else "", subprocess.run(["git", "log", "-1", "--format=%H"], cwd=repo, capture_output=True, text=True).stdout, flush=True)
 work = pathlib.Path(r"C:\w89" if WINDOWS else "/home/runner/w89")
 work.mkdir(exist_ok=True)
+if WINDOWS:
+    if a.no_shadow_stacks:
+        subprocess.run(["pwsh", "-NoProfile", "-Command", "Set-ProcessMitigation -Name corerun.exe -Disable UserShadowStack"])
+    print("SHADOW STACKS of corerun:", subprocess.run(["pwsh", "-NoProfile", "-Command", "(Get-ProcessMitigation -Name corerun.exe).UserShadowStack | Format-List UserShadowStack, OverrideUserShadowStack"], capture_output=True, text=True).stdout.split(), flush=True)
 get = lambda url: urllib.request.urlopen(url, timeout=180).read()
 if x86:
     dotnet = work / "dotnet-x86"
