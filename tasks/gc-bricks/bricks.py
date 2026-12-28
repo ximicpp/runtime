@@ -25,6 +25,7 @@ def run(root, dll, args, env, limit=600):
 
 quiet = {'DOTNET_TieredCompilation': '0', 'DOTNET_GCgen0size': '0x800000', 'DOTNET_GCGen0MaxBudget': '0x1000000'}
 check, pause, budgets, held, dense = compile('GcCheck'), compile('GcPause'), compile('Budgets'), compile('HeldByRef'), compile('Dense')
+if a.what == 'time': pins, spans = compile('Pins'), compile('Spans')
 pauses = [('300 stores into 400,000 old objects', ['cards', 300, 400000], {}), ('the same, server GC', ['cards', 300, 400000], {'DOTNET_gcServer': '1', 'DOTNET_GCHeapCount': '2'}), ('300 stores into arrays of 60 to 260', ['bigold', 200, 60000], {}),
           ('300 stores into 2,000 arrays of 8,000', ['refarr', 200, 2000], {}), ('objects of 0.9 to 2.1 KB survive', ['surv1k', 600, 20000], {}), ('no stores', ['alloc', 300, 0], {}), ('full compacting GC', ['reloc', 5, 1000000], {})]
 print(platform.platform(), platform.machine(), 'cores', os.cpu_count(), flush=True)
@@ -56,7 +57,7 @@ if a.what == 'time':
 
 if a.what == 'time':  # gen0 pause with budgets of several sizes, us
     for name, mode, steps, size, mb in [('nothing survives, 8 MB', 'empty', 60, 100, 8), ('nothing survives, 128 MB', 'empty', 24, 100, 128), ('a few survive, 32 MB', 'few', 60, 200, 32), ('a few survive, 128 MB', 'few', 40, 200, 128),
-                                        ('256 pinned objects, 32 MB', 'pinned', 60, 200, 32), ('300 stores, 2,000 arrays of 10,600', 'arrs', 60, 10600, 32)]:
+                                        ('256 pinned objects, 32 MB', 'pinned', 60, 200, 32), ('256 pinned objects, 128 MB', 'pinned', 40, 200, 128), ('300 stores, 2,000 arrays of 10,600', 'arrs', 60, 10600, 32)]:
         x = {'base': [], 'again': [], 'new': []}; who = [('base', base), ('again', base), ('new', new)]; b = hex(mb * 2 << 20)
         for i in range(a.rounds):
             for k in range(3):
@@ -73,6 +74,17 @@ if a.what == 'time':  # one store per collection into 200 MB of objects without 
             if rc != 100: sys.exit(f'dense: {rc} {out[-2000:]}')
             x[n].append(float(out.split()[0]) / 1000)
     print(f"{'1 store into 200 MB without gaps':40s} {statistics.median(x['base']):8.3f} | {f('again')} | {f('new')}", flush=True)
+
+if a.what == 'time':  # objects held or pinned by references into them, us
+    for name, dll, args, env in [('250 objects pinned by `fixed`', pins, [300, 250, 100, 400000, 2], {}), ('25 objects pinned by `fixed`', pins, [300, 25, 100, 400000, 2], {}), ('the same, server GC', pins, [200, 25, 100, 400000, 2], {'DOTNET_gcServer': '1', 'DOTNET_GCHeapCount': '2', 'DOTNET_GCNoAffinitize': '1'}),
+                                 ('100 spans into arrays of 1 KB', spans, [300, 100, 1000, 40000], {}), ('100 spans into arrays of 80 KB', spans, [300, 100, 80000, 40000], {})]:
+        x = {'base': [], 'again': [], 'new': []}; who = [('base', base), ('again', base), ('new', new)]
+        for i in range(a.rounds):
+            for k in range(3):
+                n, r = who[(i + k) % 3]; rc, out = run(r, dll, args, {'DOTNET_TieredCompilation': '0', 'DOTNET_gcConcurrent': '0', 'DOTNET_GCgen0size': '0x4000000', **env})
+                if rc != 100: sys.exit(f'{name}: {rc} {out[-2000:]}')
+                x[n].append(float(out.split()[0]) / 1000)
+        print(f"{name:40s} {statistics.median(x['base']):8.3f} | {f('again')} | {f('new')}", flush=True)
 
 if a.what == 'byref':
     bad = 0

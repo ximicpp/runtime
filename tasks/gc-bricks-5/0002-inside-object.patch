@@ -1,0 +1,33 @@
+diff --git a/src/coreclr/gc/card_table.cpp b/src/coreclr/gc/card_table.cpp
+index f13d70d76f8..365b2fa4a66 100644
+--- a/src/coreclr/gc/card_table.cpp
++++ b/src/coreclr/gc/card_table.cpp
+@@ -1527,6 +1527,7 @@ uint8_t* gc_heap::find_first_object (uint8_t* start, uint8_t* first_object)
+ {
+     size_t brick = brick_of (start);
+     uint8_t* o = 0;
++    bool direct_p = false;
+     //last_object == null -> no search shortcut needed
+     if ((brick == brick_of (first_object) || (start <= first_object)))
+     {
+@@ -1548,6 +1549,7 @@ uint8_t* gc_heap::find_first_object (uint8_t* start, uint8_t* first_object)
+                 break;
+             }
+             assert (! ((brick_entry == 0)));
++            direct_p = (prev_brick == ((ptrdiff_t)brick - 1));
+             prev_brick = (brick_entry + prev_brick);
+ 
+         }
+@@ -1558,6 +1560,12 @@ uint8_t* gc_heap::find_first_object (uint8_t* start, uint8_t* first_object)
+ 
+     assert (Align (size (o)) >= Align (min_obj_size));
+     uint8_t*  next_o = o + Align (size (o));
++    if (direct_p && (next_o > start))
++    {
++        // One jump already finds this object, so its bricks don't need to be written again
++        return o;
++    }
++
+     size_t curr_cl = (size_t)next_o / brick_size;
+     size_t min_cl = (size_t)first_object / brick_size;
+ 

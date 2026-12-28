@@ -1,0 +1,137 @@
+diff --git a/src/coreclr/gc/card_table.cpp b/src/coreclr/gc/card_table.cpp
+index 1b755a3e477..f13d70d76f8 100644
+--- a/src/coreclr/gc/card_table.cpp
++++ b/src/coreclr/gc/card_table.cpp
+@@ -1118,13 +1118,10 @@ void gc_heap::clear_gen0_bricks()
+         uint8_t* clear_start = generation_allocation_start (generation_of (0));
+         {
+ #endif //USE_REGIONS
+-            for (size_t b = brick_of (clear_start);
+-                    b < brick_of (align_on_brick
+-                                (heap_segment_allocated (gen0_region)));
+-                    b++)
+-            {
+-                set_brick (b, -1);
+-            }
++            size_t b = brick_of (clear_start);
++            size_t end_b = brick_of (align_on_brick (heap_segment_allocated (gen0_region)));
++            // -1 in every brick
++            memset (&brick_table[b], 0xff, (end_b - b) * sizeof (brick_table[b]));
+ 
+ #ifdef USE_REGIONS
+             gen0_region = heap_segment_next (gen0_region);
+diff --git a/src/coreclr/gc/gcinternal.h b/src/coreclr/gc/gcinternal.h
+index 0fbc43f152d..37b5accd722 100644
+--- a/src/coreclr/gc/gcinternal.h
++++ b/src/coreclr/gc/gcinternal.h
+@@ -3149,6 +3149,28 @@ int gc_heap::get_brick_entry (size_t index)
+ #endif
+ }
+ 
++// Bricks in which no plug starts have negative entries. There are long runs of them behind large plugs and where little
++// survives, skip 16 at a time.
++inline
++size_t gc_heap::skip_empty_bricks (size_t brick, size_t end_brick)
++{
++    uint64_t entries[4];
++    const size_t count = 16;
++    const uint64_t sign_bits = 0x8000800080008000;
++    static_assert (sizeof (entries) == (count * sizeof (short)));
++    while ((brick + count) <= (end_brick + 1))
++    {
++        memcpy (entries, &brick_table[brick], sizeof (entries));
++        if ((entries[0] & entries[1] & entries[2] & entries[3] & sign_bits) != sign_bits)
++        {
++            break;
++        }
++        brick += count;
++    }
++
++    return brick;
++}
++
+ inline
+ uint8_t* gc_heap::card_address (size_t card)
+ {
+diff --git a/src/coreclr/gc/gcpriv.h b/src/coreclr/gc/gcpriv.h
+index adf9b513380..635a50c46d5 100644
+--- a/src/coreclr/gc/gcpriv.h
++++ b/src/coreclr/gc/gcpriv.h
+@@ -2555,6 +2555,7 @@ private:
+     PER_HEAP_METHOD void clear_brick_table (uint8_t* from, uint8_t* end);
+     PER_HEAP_METHOD void set_brick (size_t index, ptrdiff_t val);
+     PER_HEAP_METHOD int get_brick_entry (size_t index);
++    PER_HEAP_METHOD size_t skip_empty_bricks (size_t brick, size_t end_brick);
+ #ifdef BACKGROUND_GC
+     PER_HEAP_METHOD unsigned int mark_array_marked (uint8_t* add);
+     PER_HEAP_METHOD void mark_array_set_marked (uint8_t* add);
+diff --git a/src/coreclr/gc/plan_phase.cpp b/src/coreclr/gc/plan_phase.cpp
+index b680194045e..b79287162ee 100644
+--- a/src/coreclr/gc/plan_phase.cpp
++++ b/src/coreclr/gc/plan_phase.cpp
+@@ -1767,18 +1767,16 @@ size_t gc_heap::update_brick_table (uint8_t* tree, size_t current_brick,
+     size_t last_br = brick_of (plug_end-1);
+     current_brick = brick_of (x-1);
+     dprintf (3, ("ubt: %zx->%zx]->%zx]", b, last_br, current_brick));
+-    while (b <= current_brick)
++    while ((b <= last_br) && (b <= current_brick))
+     {
+-        if (b <= last_br)
+-        {
+-            set_brick (b, --offset);
+-        }
+-        else
+-        {
+-            set_brick (b,-1);
+-        }
++        set_brick (b, --offset);
+         b++;
+     }
++    if (b <= current_brick)
++    {
++        // Every brick behind the last plug points to the one before it: -1
++        memset (&brick_table[b], 0xff, (current_brick - b + 1) * sizeof (brick_table[b]));
++    }
+     return brick_of (x);
+ }
+ 
+@@ -5079,11 +5077,13 @@ void gc_heap::plan_phase (int condemned_gen_number)
+                                     start_brick, end_brick, (size_t)arr));
+                         set_brick (start_brick,
+                                     arr - brick_address (start_brick));
+-                        size_t brick = start_brick+1;
+-                        while (brick < end_brick)
++                        size_t last_brick = end_brick - 1;
++                        if (last_brick != start_brick)
+                         {
+-                            set_brick (brick, start_brick - brick);
+-                            brick++;
++                            // Every brick points to the one before it: -1. Only the last one points to the array,
++                            // because find_first_object starts there for the pinned plug
++                            memset (&brick_table[start_brick + 1], 0xff, (last_brick - start_brick) * sizeof (brick_table[0]));
++                            set_brick (last_brick, start_brick - last_brick);
+                         }
+                     }
+ 
+diff --git a/src/coreclr/gc/relocate_compact.cpp b/src/coreclr/gc/relocate_compact.cpp
+index ea60addcc48..fea3375b541 100644
+--- a/src/coreclr/gc/relocate_compact.cpp
++++ b/src/coreclr/gc/relocate_compact.cpp
+@@ -1152,7 +1152,7 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
+                                                 &args);
+                 }
+             }
+-            current_brick++;
++            current_brick = skip_empty_bricks (current_brick + 1, end_brick);
+         }
+     }
+ }
+@@ -2157,7 +2157,7 @@ void gc_heap::compact_phase (int condemned_gen_number,
+ 
+                 }
+             }
+-            current_brick++;
++            current_brick = skip_empty_bricks (current_brick + 1, end_brick);
+         }
+     }
+ 

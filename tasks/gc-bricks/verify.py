@@ -7,6 +7,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--release", action="store_true")
+p.add_argument("--only-time", action="store_true")
 p.add_argument("--minutes", type=int, default=110, help="after that no more GC tests are started")
 a = p.parse_args()
 WINDOWS, here = os.name == "nt", pathlib.Path(__file__).resolve().parent
@@ -98,7 +99,9 @@ def gc_tests():
         wrong.append(f"only {len(scripts)} GC tests")
 
 
-if a.release:
+if a.only_time:
+    bricks("time", main, root)
+elif a.release:
     bricks("byref", main, root)
     bricks("time", main, root)
     bricks("memory", main, root)

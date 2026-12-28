@@ -1,0 +1,30 @@
+diff --git a/src/coreclr/gc/allocation.cpp b/src/coreclr/gc/allocation.cpp
+index 7aea5ec4848..20b7482fc57 100644
+--- a/src/coreclr/gc/allocation.cpp
++++ b/src/coreclr/gc/allocation.cpp
+@@ -1981,7 +1981,7 @@ void gc_heap::adjust_limit_clr (uint8_t* start, size_t limit_size, size_t size,
+ 
+     //this portion can be done after we release the lock
+     if (seg == gen0_segment ||
+-       ((seg == nullptr) && (gen_number == 0) && (limit_size >= CLR_SIZE / 2)))
++       ((seg == nullptr) && (gen_number == 0) && (limit_size >= brick_size)))
+     {
+         if (gen0_must_clear_bricks > 0)
+         {
+diff --git a/src/coreclr/gc/gcinternal.h b/src/coreclr/gc/gcinternal.h
+index 37b5accd722..8323424cfd6 100644
+--- a/src/coreclr/gc/gcinternal.h
++++ b/src/coreclr/gc/gcinternal.h
+@@ -1904,7 +1904,12 @@ size_t gib (size_t num)
+ }
+ 
+ #ifdef HOST_64BIT
++#ifdef USE_REGIONS
++#define brick_size ((size_t)1024)
++#else
++// Segments commit the brick table for the whole reserved range, so keep it small.
+ #define brick_size ((size_t)4096)
++#endif //USE_REGIONS
+ #else
+ #define brick_size ((size_t)2048)
+ #endif //HOST_64BIT

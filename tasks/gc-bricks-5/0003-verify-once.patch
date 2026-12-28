@@ -1,0 +1,15 @@
+diff --git a/src/coreclr/gc/diagnostics.cpp b/src/coreclr/gc/diagnostics.cpp
+index bcada121e1b..c1b6b5e4404 100644
+--- a/src/coreclr/gc/diagnostics.cpp
++++ b/src/coreclr/gc/diagnostics.cpp
+@@ -1376,8 +1376,10 @@ void gc_heap::verify_heap (BOOL begin_gc_p)
+                                             curr_brick, (size_t)curr_object));
+                                     FATAL_GC_ERROR();
+                                 }
++                                // prev_brick was checked already, no need to go on from there
+                                 ptrdiff_t i = curr_brick;
+                                 while ((i >= ((ptrdiff_t) brick_of (heap_segment_mem (seg)))) &&
++                                       ((size_t)i != prev_brick) &&
+                                        (brick_table[i] < 0))
+                                 {
+                                     i = i + brick_table[i];
