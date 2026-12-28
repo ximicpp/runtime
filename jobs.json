@@ -1,1 +1,1 @@
-[{"task": "host-ends-debug", "arch": "x64", "os": "windows-2022"}, {"task": "host-ends-x86", "arch": "x86", "os": "windows-2022"}]
+[{"task": "merged-groups-two-win", "arch": "x64", "os": "windows-2022"}, {"task": "merged-groups-two-win", "arch": "arm64", "os": "windows-11-arm"}]
