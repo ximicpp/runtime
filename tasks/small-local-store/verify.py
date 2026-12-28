@@ -65,6 +65,12 @@ if a.part == "new":
             states[name] = "pass"  # The other tests of the project don't count here
         lines = [l for l in text.splitlines() if TEST in l or "expected" in l.lower() or "actual" in l.lower()]
         print(f"=== {name}: {states[name]}", *lines[:20], sep="\n", flush=True)
+    # What the JIT makes of the three methods, and every phase of it
+    for kind in ("JitDisasm", "JitDump"):
+        listing = out / f"{kind}.txt"
+        run(direct, script.parent, kind, {"DOTNET_TieredCompilation": "0", f"DOTNET_{kind}": "StoreParameter StoreCall FillBlock", "DOTNET_JitStdOutFile": str(listing)})
+        text = listing.read_text(errors="replace") if listing.exists() else ""
+        print(f"=== {kind}: {len(text)} characters", text[:9000] if kind == "JitDisasm" else "", sep="\n", flush=True)
     if AFTER:
         finish(f"RESULT: {'all pass' if set(states.values()) == {'pass'} else 'NOT as expected'}, {states}")
     finish(f"RESULT: {'the test fails' if states['TieredCompilation=0'] != 'pass' else 'NOT as expected'}, {states}")
