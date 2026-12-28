@@ -56,16 +56,37 @@ if a.part == "new":
     script = next(s for s in scripts if s.stem == "Regression_ro_2")
     direct = [root / ("corerun.exe" if WINDOWS else "corerun"), script.with_suffix(".dll"), TEST]
     CASES = {"default": {}, "TieredCompilation=0": {"DOTNET_TieredCompilation": "0"}, "JITMinOpts=1": {"DOTNET_JITMinOpts": "1"}, "JitStress=2": {"DOTNET_JitStress": "2"}, "precompiled": {"RunCrossGen2": "1"}}
+    # The script of a precompiled run moves the IL of the test to IL-CG2 and leaves machine code in its place. Every phase starts with the IL
+    kept = script.parent / "IL-CG2"
+    if kept.exists():
+        for f in kept.iterdir():
+            shutil.copy2(f, script.parent / f.name)
+        shutil.rmtree(kept)
+        print("the IL of the test is back", flush=True)
+    def machine_code():
+        data = script.with_suffix(".dll").read_bytes()
+        pe = int.from_bytes(data[60:64], "little")
+        at = pe + 24 + (112 if data[pe + 24:pe + 26] == b"\x0b\x02" else 96) + 14 * 8
+        return b"RTR\0" in data, hashlib.sha256(data).hexdigest()[:16]
+    print("the test contains machine code:", machine_code(), flush=True)
+    if machine_code()[0]:
+        finish("RESULT: NOT as expected, the test is precompiled")
+    for f in sorted((root / "crossgen2").glob("*clrjit*")):
+        print("crossgen2", f.name, hashlib.sha256(f.read_bytes()).hexdigest()[:16], flush=True)
     states = {}
     for name, settings in CASES.items():
         code, text = run([*shell, script] if name == "precompiled" else direct, script.parent, name, settings)
         passed, failed = (len(re.findall(rf"{word} test: .*{TEST}", text)) for word in ("Passed", "Failed"))
         states[name] = "pass" if passed == 2 and not failed and (code == 0 or code == 100) else f"FAIL {code}, passed {passed}, failed {failed}" if name != "precompiled" else f"FAIL, passed {passed}, failed {failed}, exit code of all tests {code}"
+        if name == "precompiled":
+            print("after the precompiled run:", machine_code(), "Running CrossGen2" in text, flush=True)
         if name == "precompiled" and passed == 2 and not failed:
             states[name] = "pass"  # The other tests of the project don't count here
         lines = [l for l in text.splitlines() if TEST in l or "expected" in l.lower() or "actual" in l.lower()]
         print(f"=== {name}: {states[name]}", *lines[:20], sep="\n", flush=True)
     # What the JIT makes of the three methods, and every phase of it
+    for f in kept.iterdir() if kept.exists() else ():
+        shutil.copy2(f, script.parent / f.name)
     for kind in ("JitDisasm", "JitDump"):
         listing = out / f"{kind}.txt"
         run(direct, script.parent, kind, {"DOTNET_TieredCompilation": "0", f"DOTNET_{kind}": "StoreParameter StoreCall FillBlock", "DOTNET_JitStdOutFile": str(listing)})
