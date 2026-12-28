@@ -1,4 +1,4 @@
-"""Calls with variable arguments (__arglist, Windows only) with every mix of compiled and interpreted code: run.cmd with this build.
+"""Calls with variable arguments (__arglist, Windows only) with every mix of compiled and interpreted code: run.cmd without its batch file, with this build.
 Every call has to give the right value or an InvalidProgramException"""
 import argparse, os, pathlib, platform, re, subprocess, sys, time
 
@@ -19,11 +19,14 @@ response.write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if "
 subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-langversion:preview", f"-out:{here / 'varargs.dll'}", f"@{response}", str(here / "varargs.cs")], check=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 clean["DOTNET_DbgEnableMiniDump"] = "0"
-began, log = time.time(), out / "run.txt"
-r = subprocess.run(["cmd", "/d", "/c", str(here / "run.cmd"), str(root)], env=clean, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
-print(r.stdout, flush=True)
-log.write_text(r.stdout, encoding="utf-8")
-blocks = re.findall(r"(?ms)^== interpreted: (.*?)\n(.*?)^exit (-?\d+)", r.stdout)
+began, log, blocks, output = time.time(), out / "run.txt", [], ""
+# Without a batch file, whose "for" takes * as a pattern for files
+for name in ("none", "Sum", "NoArgs", "CallSum CallNoArgs CallNative", "P:*", "*"):
+    r = subprocess.run([str(root / "corerun.exe"), str(here / "varargs.dll")], cwd=here, env={**clean, "CORE_ROOT": str(root), "DOTNET_InterpMode": "0", "DOTNET_Interpreter": name}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=600)
+    blocks.append((name, r.stdout, str(r.returncode)))
+    output += f"== interpreted: {name}\n{r.stdout}exit {r.returncode}\n"
+print(output, flush=True)
+log.write_text(output, encoding="utf-8")
 codes = {name.strip(): code for name, _, code in blocks}
 bad = {n: c for n, c in codes.items() if c != "100"}
 if bad:

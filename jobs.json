@@ -1,32 +1,27 @@
 [
  {
-  "task": "host-fix2-release",
+  "task": "mcj-interpreted",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "host-fix2-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "host-fix2-checked",
+  "task": "varargs-p",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "host-fix2-checked",
+  "task": "mcj-interpreted",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "mcj-interpreted",
   "arch": "arm64",
   "os": "windows-11-arm"
  },
  {
-  "task": "host-fix2-official",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "host-fix2-official",
+  "task": "mcj-interpreted",
   "arch": "arm64",
-  "os": "windows-11-arm"
+  "os": "macos-26"
  }
 ]

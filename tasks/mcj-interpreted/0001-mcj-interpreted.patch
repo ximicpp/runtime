@@ -1,0 +1,196 @@
+diff --git a/src/coreclr/vm/prestub.cpp b/src/coreclr/vm/prestub.cpp
+index ab0c5186f4f..fe072ef9b31 100644
+--- a/src/coreclr/vm/prestub.cpp
++++ b/src/coreclr/vm/prestub.cpp
+@@ -744,6 +744,16 @@ PCODE MethodDesc::JitCompileCode(PrepareCodeConfig* pConfig)
+                     bool shouldCountCalls = wasTier0 && pConfig->FinalizeOptimizationTierForTier0LoadOrJit();
+                 #endif
+ 
++                #ifdef FEATURE_INTERPRETER
++                    // The background thread left this to the first call, see JitCompileCodeLocked(). Other threads expect to
++                    // find the interpreter code as soon as SetNativeCode() is called.
++                    TADDR interpreterCode = GetInterpreterCodeFromEntryPointIfPresent(pCode);
++                    if (interpreterCode != pCode)
++                    {
++                        SetInterpreterCode(dac_cast<PTR_InterpByteCodeStart>(interpreterCode));
++                    }
++                #endif // FEATURE_INTERPRETER
++
+                     if (pConfig->SetNativeCode(pCode, &pCode))
+                     {
+                     #ifdef FEATURE_CODE_VERSIONING
+@@ -1107,15 +1117,18 @@ PCODE MethodDesc::JitCompileCodeLocked(PrepareCodeConfig* pConfig, COR_ILMETHOD_
+ #ifdef FEATURE_INTERPRETER
+     if (*pIsInterpreterCode)
+     {
+-        InterpByteCodeStart* interpreterCode;
+ #ifdef FEATURE_PORTABLE_ENTRYPOINTS
+-        interpreterCode = (InterpByteCodeStart*)PortableEntryPoint::GetInterpreterData(pCode);
++        // The entry point has the interpreter code already
++        pConfig->GetMethodDesc()->SetInterpreterCode((InterpByteCodeStart*)PortableEntryPoint::GetInterpreterData(pCode));
+ #else // !FEATURE_PORTABLE_ENTRYPOINTS
+-        InterpreterPrecode* pPrecode = InterpreterPrecode::FromEntryPoint(pCode);
+-        interpreterCode = dac_cast<InterpByteCodeStart*>(pPrecode->GetData()->ByteCodeAddr);
++        // Interpreted callers skip the prestub when a method has interpreter code. The first call has to go through it to use the
++        // code from multi-core JIT's background thread and to record the method, see JitCompileCode().
++        if (!pConfig->IsForMulticoreJit())
++        {
++            InterpreterPrecode* pPrecode = InterpreterPrecode::FromEntryPoint(pCode);
++            pConfig->GetMethodDesc()->SetInterpreterCode(dac_cast<InterpByteCodeStart*>(pPrecode->GetData()->ByteCodeAddr));
++        }
+ #endif // FEATURE_PORTABLE_ENTRYPOINTS
+-
+-        pConfig->GetMethodDesc()->SetInterpreterCode(interpreterCode);
+     }
+ #endif // FEATURE_INTERPRETER
+ 
+diff --git a/src/tests/baseservices/TieredCompilation/McjInterpretedMethods.cs b/src/tests/baseservices/TieredCompilation/McjInterpretedMethods.cs
+new file mode 100644
+index 00000000000..756b3fd0e43
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInterpretedMethods.cs
+@@ -0,0 +1,116 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Threading;
++
++// Starts an interpreted application three times with the same multi-core JIT profile. Each start plays back the profile of the
++// previous one and replaces it. A method that multi-core JIT compiled has to be recorded again when it is called, otherwise it's
++// missing in the third start.
++public static class McjInterpretedMethods
++{
++    private const int Pass = 100;
++
++    // Run, Method, Generic<int>, Generic<string>
++    private const int AppMethods = 4;
++
++    public static int Main(string[] args)
++    {
++        if (args.Length != 0)
++        {
++            return RunScenario(args[0], args[1]);
++        }
++
++        string profile = $"McjInterpretedMethods.{Environment.ProcessId}.mcj";
++        try
++        {
++            bool passed = RunProcess("record", profile);
++            passed &= File.Exists(profile);
++            passed &= RunProcess("play", profile);
++            passed &= RunProcess("play-again", profile);
++            return passed ? Pass : 1;
++        }
++        finally
++        {
++            File.Delete(profile);
++        }
++    }
++
++    private static bool RunProcess(string scenario, string profile)
++    {
++        string corerun = Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), OperatingSystem.IsWindows() ? "corerun.exe" : "corerun");
++        ProcessStartInfo startInfo = new(corerun);
++        startInfo.ArgumentList.Add(typeof(McjInterpretedMethods).Assembly.Location);
++        startInfo.ArgumentList.Add(scenario);
++        startInfo.ArgumentList.Add(profile);
++
++        // Don't depend on the number of processors, or on how long the process runs. The values are hexadecimal.
++        startInfo.Environment["DOTNET_MultiCoreJitMinNumCpus"] = "1";
++        startInfo.Environment["DOTNET_MultiCoreJitProfileWriteDelay"] = "64";
++
++        using Process process = Process.Start(startInfo);
++        process.WaitForExit();
++        Console.WriteLine($"{scenario}: exit code {process.ExitCode}");
++        return process.ExitCode == Pass;
++    }
++
++    private static int RunScenario(string scenario, string profile)
++    {
++        bool play = scenario != "record";
++
++        // Compile the code used for the measurement
++        CountCompiledMethods(static () => 0, out _);
++
++        ProfileOptimization.SetProfileRoot(Environment.CurrentDirectory);
++        ProfileOptimization.StartProfile(profile);
++
++        if (play)
++        {
++            WaitForPlayback();
++        }
++
++        long methods = CountCompiledMethods(Run, out int result);
++
++        // Stop, this also writes the recorded profile
++        ProfileOptimization.StartProfile(null);
++
++        Console.WriteLine($"{scenario}: the main thread compiled {methods} methods");
++
++        return result == 3 && (play ? methods == 0 : methods >= AppMethods) ? Pass : 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Run() => Method() + Generic<int>() + Generic<string>();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Method() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Generic<T>() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Func<int> func, out int result)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        result = func();
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++
++    // Waits until the other threads have not compiled anything for two seconds
++    private static void WaitForPlayback()
++    {
++        long last = -1;
++        int unchanged = 0;
++        for (int i = 0; i < 120 && unchanged < 4; i++)
++        {
++            Thread.Sleep(500);
++            long current = JitInfo.GetCompiledMethodCount() - JitInfo.GetCompiledMethodCount(currentThread: true);
++            unchanged = current != 0 && current == last ? unchanged + 1 : 0;
++            last = current;
++        }
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjInterpretedMethods.csproj b/src/tests/baseservices/TieredCompilation/McjInterpretedMethods.csproj
+new file mode 100644
+index 00000000000..ceb1181d0d3
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInterpretedMethods.csproj
+@@ -0,0 +1,22 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needs an explicit Main, the test starts itself with arguments -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <!-- Starts corerun -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <!-- Counts the methods that the main thread compiles -->
++    <CrossGenTest>false</CrossGenTest>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Starts several processes, which takes too long with GC stress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjInterpretedMethods.cs" />
++
++    <!-- Interpret this assembly in runtimes that have the interpreter -->
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="McjInterpretedMethods!*" />
++  </ItemGroup>
++</Project>
