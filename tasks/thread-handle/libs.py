@@ -33,7 +33,7 @@ def run(*c):
 product = repo / f"artifacts/bin/coreclr/{system}.{arch}.Checked"
 name = pathlib.Path(project).stem
 run("git", "checkout", "HEAD~1", "--", "src/coreclr")
-run("./build.sh", "-s", "clr+libs+clr.hosts", "-rc", "Checked", "-lc", "Release", "-arch", arch)
+run("./build.sh", "-s", "clr+libs+clr.hosts", "-c", "Release", "-rc", "Checked", "-lc", "Release", "-arch", arch)
 testhost = next((repo / "artifacts/bin/testhost").glob(f"net*-{system}-Release-{arch}/shared/Microsoft.NETCore.App/*"))
 digest = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()[:16]
 
@@ -72,6 +72,6 @@ def test(phase):
 
 test("before")
 run("git", "checkout", "HEAD", "--", "src/coreclr")
-run("./build.sh", "-s", "clr.runtime", "-rc", "Checked", "-lc", "Release", "-arch", arch)
+run("./build.sh", "-s", "clr.runtime", "-c", "Release", "-rc", "Checked", "-lc", "Release", "-arch", arch)
 test("after")
 finish(f"RESULT: {'passes with the change' if set(states['after']) == {'Pass'} else 'NOT as expected'}, before {states['before']}, after {states['after']}", set(states["after"]) != {"Pass"})
