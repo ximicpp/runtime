@@ -1,0 +1,123 @@
+diff --git a/src/coreclr/vm/callcounting.cpp b/src/coreclr/vm/callcounting.cpp
+index cd1b757072b..30b42eba426 100644
+--- a/src/coreclr/vm/callcounting.cpp
++++ b/src/coreclr/vm/callcounting.cpp
+@@ -417,6 +417,25 @@ CallCountingManager::~CallCountingManager()
+ #ifndef DACCESS_COMPILE
+     CodeVersionManager::LockHolder codeVersioningLockHolder;
+ 
++    DeleteCallCountingInfos();
++    s_callCountingManagers.FindAndRemove(this);
++#endif
++}
++
++#ifndef DACCESS_COMPILE
++
++void CallCountingManager::DeleteCallCountingInfos()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_ANY;
++    }
++    CONTRACTL_END;
++
++    _ASSERTE(CodeVersionManager::IsLockOwnedByCurrentThread());
++
+     for (auto itEnd = m_callCountingInfoByCodeVersionHash.End(), it = m_callCountingInfoByCodeVersionHash.Begin();
+         it != itEnd;
+         ++it)
+@@ -438,11 +457,13 @@ CallCountingManager::~CallCountingManager()
+         delete callCountingInfo;
+     }
+ 
+-    s_callCountingManagers.FindAndRemove(this);
+-#endif
+-}
++    m_callCountingInfoByCodeVersionHash.RemoveAll();
++    m_methodDescForwarderStubHash.RemoveAll();
+ 
+-#ifndef DACCESS_COMPILE
++    // Clear() has a throwing contract. It only shrinks the array, which does not allocate.
++    CONTRACT_VIOLATION(ThrowsViolation);
++    m_callCountingInfosPendingCompletion.Clear();
++}
+ 
+ // Returns true if the code entry point was updated to reflect the active code version, false otherwise. In normal paths, the
+ // code entry point is not updated only when the use of call counting stubs is disabled, as in that case returning to the
+diff --git a/src/coreclr/vm/callcounting.h b/src/coreclr/vm/callcounting.h
+index d9ed7c3b699..bb1e9a1087e 100644
+--- a/src/coreclr/vm/callcounting.h
++++ b/src/coreclr/vm/callcounting.h
+@@ -266,6 +266,7 @@ private:
+     #ifndef DACCESS_COMPILE
+     public:
+         void Reset();
++        void RemoveCodeRanges() { WRAPPER_NO_CONTRACT; m_heapRangeList.RemoveAllRanges(); }
+         const CallCountingStub *AllocateStub(CallCount *remainingCallCountCell, PCODE targetForMethod);
+     private:
+         InterleavedLoaderHeap *AllocateHeap();
+@@ -334,6 +335,12 @@ public:
+ 
+ public:
+     static void StopAndDeleteAllCallCountingStubs();
++
++    // For the unloading of a collectible LoaderAllocator. The code ranges of the stubs have to be removed while the EE is
++    // suspended, because threads in cooperative mode search the code range map without a lock.
++    void DeleteCallCountingInfos();
++    void RemoveCodeRanges() { WRAPPER_NO_CONTRACT; m_callCountingStubAllocator.RemoveCodeRanges(); }
++
+     static const CallCountingStub* GetCallCountingStub(CallCount *pCallCount)
+     {
+         return CallCountingInfo::From(pCallCount)->GetCallCountingStub();
+diff --git a/src/coreclr/vm/loaderallocator.cpp b/src/coreclr/vm/loaderallocator.cpp
+index 2967dab4a6c..2027959eeb4 100644
+--- a/src/coreclr/vm/loaderallocator.cpp
++++ b/src/coreclr/vm/loaderallocator.cpp
+@@ -539,9 +539,9 @@ void LoaderAllocator::DetachFromTieredCompilation()
+     // LoaderAllocator alive
+     CodeVersionManager::LockHolder codeVersioningLockHolder;
+ 
+-    // Delete the call counting manager first, completing call counting queues methods for tier 1
+-    delete m_callCountingManager;
+-    m_callCountingManager = NULL;
++    // Delete the call counting infos first, completing call counting queues methods for tier 1. The manager is deleted along with
++    // the LoaderAllocator, after the code ranges of its stubs were removed while the EE was suspended.
++    m_callCountingManager->DeleteCallCountingInfos();
+ 
+     GetAppDomain()->GetTieredCompilationManager()->RemoveMethodsOfUnloadedLoaderAllocator(this);
+ }
+@@ -705,6 +705,13 @@ void LoaderAllocator::GCLoaderAllocators(LoaderAllocator* pOriginalLoaderAllocat
+         ExecutionManager::Unload(pDomainLoaderAllocatorDestroyIterator);
+         pDomainLoaderAllocatorDestroyIterator->UninitVirtualCallStubManager();
+ 
++#ifdef FEATURE_TIERED_COMPILATION
++        if (pDomainLoaderAllocatorDestroyIterator->m_callCountingManager != NULL)
++        {
++            pDomainLoaderAllocatorDestroyIterator->m_callCountingManager->RemoveCodeRanges();
++        }
++#endif // FEATURE_TIERED_COMPILATION
++
+ #ifdef FEATURE_INTERPRETER
+         InterpDispatchCache_ClearForLoaderAllocator(pDomainLoaderAllocatorDestroyIterator);
+ #endif
+diff --git a/src/coreclr/vm/loaderallocator.hpp b/src/coreclr/vm/loaderallocator.hpp
+index 1e12a32ec20..d090753ecf2 100644
+--- a/src/coreclr/vm/loaderallocator.hpp
++++ b/src/coreclr/vm/loaderallocator.hpp
+@@ -76,6 +76,14 @@ public:
+         return _rangeListType;
+     }
+ 
++#ifndef DACCESS_COMPILE
++    void RemoveAllRanges()
++    {
++        WRAPPER_NO_CONTRACT;
++        RemoveRangesWorker(_id);
++    }
++#endif // !DACCESS_COMPILE
++
+ private:
+ #ifndef DACCESS_COMPILE
+     void AddRangeWorkerHelper(TADDR start, TADDR end, void* id)

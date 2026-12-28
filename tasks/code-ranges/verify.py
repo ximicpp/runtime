@@ -8,9 +8,11 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--runs", type=int, default=10)
 p.add_argument("--others", action="store_true")
+p.add_argument("--new", default="UnloadDuringLookups", help="the tests that run several times")
+p.add_argument("--modes", default="default,InterpMode=1,InterpMode=3,GCStress=3")
 p.add_argument("--at-least", type=int, default=30, help="so many other tests have to be there")
 a = p.parse_args()
-AFTER, NEW = a.phase == "after", "UnloadDuringLookups"
+AFTER, NEW = a.phase == "after", a.new.split(",")
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
@@ -20,7 +22,11 @@ evidence = Evidence(out, [root, root / "PDB"], reports=12, dumps=2)
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", subprocess.run(["git", "log", "-1", "--format=%H"], cwd=a.repo, capture_output=True, text=True).stdout, flush=True)
 base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 base.update(CORE_ROOT=str(root), CORE_LIBRARIES=str(root), DOTNET_DbgEnableMiniDump="0")
-MODES = {"default": {}, "InterpMode=1": {"DOTNET_InterpMode": "1"}, "InterpMode=3": {"DOTNET_InterpMode": "3"}, "GCStress=3": {"DOTNET_GCStress": "3"}}
+MODES = {"default": {}, "InterpMode=1": {"DOTNET_InterpMode": "1"}, "InterpMode=3": {"DOTNET_InterpMode": "3"}, "GCStress=3": {"DOTNET_GCStress": "3"},
+         # Every completed call counting deletes the stubs, for which the runtime is suspended
+         "DeleteStubs": {"DOTNET_TC_DeleteCallCountingStubsAfter": "1", "DOTNET_TC_CallCountingDelayMs": "1"},
+         "DeleteStubs+GCStress=3": {"DOTNET_TC_DeleteCallCountingStubsAfter": "1", "DOTNET_TC_CallCountingDelayMs": "1", "DOTNET_GCStress": "3"}}
+MODES = {m: MODES[m] for m in a.modes.split(",")}
 scripts = {}
 for f in sorted(tests.rglob("*.cmd")):
     if root not in f.parents and "obj" not in f.parts and f.with_suffix(".dll").exists():
@@ -30,7 +36,7 @@ for f in sorted(tests.rglob("*.cmd")):
 def run(job):
     name, mode, turn = job
     label, began = f"{name} {mode} {turn}", time.time()
-    log, work = out / f"{name}-{mode.replace('=', '')}-{turn}.log", pathlib.Path(r"C:\u") / a.phase / f"{name}-{mode.replace('=', '')}-{turn}"
+    log, work = out / f"{name}-{re.sub('[=+]', '', mode)}-{turn}.log", pathlib.Path(r"C:\u") / a.phase / f"{name}-{re.sub('[=+]', '', mode)}-{turn}"
     shutil.copytree(scripts[name].parent, work)
     with open(log, "wb") as f:
         q = subprocess.Popen(["cmd", "/d", "/c", str(work / scripts[name].name)], cwd=work, env={**base, **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
@@ -53,12 +59,13 @@ def run(job):
     return state
 
 
-if NEW not in scripts:
-    sys.exit("RESULT: NOT as expected, the new test was not built")
-new = [run((NEW, "default", i)) for i in range(1, a.runs + 1)]
+if missing := [n for n in NEW if n not in scripts]:
+    sys.exit(f"RESULT: NOT as expected, not built: {missing}")
+new = [run((n, "default", i)) for i in range(1, a.runs + 1) for n in NEW]
+a.runs *= len(NEW)
 counts, states, lines = collections.Counter(new), {}, []
 if a.others:
-    others = [n for n in scripts if n != NEW]
+    others = [n for n in scripts if n not in NEW or len(NEW) > 1]
     if len(others) < a.at_least:
         sys.exit(f"RESULT: NOT as expected, only {len(others)} other tests")
     jobs = [(n, m, 1) for m in MODES for n in others]
@@ -66,7 +73,7 @@ if a.others:
         states = {f"{n} [{m}]": s for (n, m, _), s in zip(jobs, pool.map(run, jobs))}
     lines += [f"- {a.phase}: {len(others)} other tests in {len(MODES)} modes, {dict(collections.Counter(s.split(',')[0] for s in states.values()))}"]
 (out / "states.json").write_text(json.dumps(states, indent=1))
-lines.insert(0, f"- {a.phase}: {NEW}, {a.runs} runs: {dict(counts)}")
+lines.insert(0, f"- {a.phase}: {' and '.join(NEW)}, {a.runs} runs: {dict(counts)}")
 worse = []
 if AFTER:
     main = json.loads((out.parent / "before/states.json").read_text())
