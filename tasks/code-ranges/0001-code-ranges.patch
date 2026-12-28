@@ -1,0 +1,198 @@
+diff --git a/src/coreclr/vm/loaderallocator.cpp b/src/coreclr/vm/loaderallocator.cpp
+index 784b05d..38bc12e 100644
+--- a/src/coreclr/vm/loaderallocator.cpp
++++ b/src/coreclr/vm/loaderallocator.cpp
+@@ -642,6 +642,7 @@ void LoaderAllocator::GCLoaderAllocators(LoaderAllocator* pOriginalLoaderAllocat
+ 
+         ExecutionManager::Unload(pDomainLoaderAllocatorDestroyIterator);
+         pDomainLoaderAllocatorDestroyIterator->UninitVirtualCallStubManager();
++        pDomainLoaderAllocatorDestroyIterator->RemovePrecodeRanges();
+ 
+ #ifdef FEATURE_INTERPRETER
+         InterpDispatchCache_ClearForLoaderAllocator(pDomainLoaderAllocatorDestroyIterator);
+@@ -1660,6 +1661,21 @@ void LoaderAllocator::UninitVirtualCallStubManager()
+ }
+ 
+ 
++void LoaderAllocator::RemovePrecodeRanges()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++    }
++    CONTRACTL_END;
++
++    _ASSERTE(IsAtProcessExit() || (GetThread() == ThreadSuspend::GetSuspensionThread()));
++
++    m_stubPrecodeRangeList.RemoveAllRanges();
++    m_fixupPrecodeRangeList.RemoveAllRanges();
++}
++
+ EEMarshalingData *LoaderAllocator::GetMarshalingData()
+ {
+     CONTRACTL
+diff --git a/src/coreclr/vm/loaderallocator.hpp b/src/coreclr/vm/loaderallocator.hpp
+index cd9411e..8680acf 100644
+--- a/src/coreclr/vm/loaderallocator.hpp
++++ b/src/coreclr/vm/loaderallocator.hpp
+@@ -76,6 +76,14 @@ public:
+         return _rangeListType;
+     }
+ 
++#ifndef DACCESS_COMPILE
++    void RemoveAllRanges()
++    {
++        WRAPPER_NO_CONTRACT;
++        RemoveRangesWorker(_id);
++    }
++#endif // !DACCESS_COMPILE
++
+ private:
+ #ifndef DACCESS_COMPILE
+     void AddRangeWorkerHelper(TADDR start, TADDR end, void* id)
+@@ -831,6 +839,9 @@ public:
+     void InitVirtualCallStubManager();
+     void UninitVirtualCallStubManager();
+ 
++    // The EE has to be suspended: threads in cooperative mode search the code range map without a lock.
++    void RemovePrecodeRanges();
++
+     inline PTR_VirtualCallStubManager GetVirtualCallStubManager()
+     {
+         LIMITED_METHOD_CONTRACT;
+diff --git a/src/tests/Loader/CollectibleAssemblies/UnloadDuringLookups/UnloadDuringLookups.cs b/src/tests/Loader/CollectibleAssemblies/UnloadDuringLookups/UnloadDuringLookups.cs
+new file mode 100644
+index 0000000..cb517ca
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/UnloadDuringLookups/UnloadDuringLookups.cs
+@@ -0,0 +1,112 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.IO;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++using TestLibrary;
++using Xunit;
++
++// Threads look up the methods of delegates in collectible assemblies while other collectible assemblies are unloaded. The
++// lookups search the code ranges without a lock, so the unloading must not free the data of the ranges at the same time.
++public class UnloadDuringLookups
++{
++    private static byte[] s_image;
++    private static volatile Func<int>[] s_delegates;
++    private static readonly ManualResetEventSlim s_run = new(false);
++    private static volatile bool s_stop;
++
++    public static bool IsSupported =>
++        PlatformDetection.IsMultithreadingSupported && PlatformDetection.IsCollectibleAssembliesSupported && Utilities.HasAssemblyFiles;
++
++    [SkipOnCoreClr("Too slow under GC stress", RuntimeTestModes.AnyGCStress)]
++    [ConditionalFact(typeof(UnloadDuringLookups), nameof(IsSupported))]
++    public static void TestEntryPoint()
++    {
++        s_image = File.ReadAllBytes(typeof(UnloadDuringLookups).Assembly.Location);
++
++        // More threads than processors, so that some are interrupted in the middle of a lookup
++        var threads = new Thread[2 * Environment.ProcessorCount];
++        for (int i = 0; i < threads.Length; i++)
++        {
++            threads[i] = new Thread(LookUp);
++            threads[i].Start();
++        }
++
++        long end = Environment.TickCount64 + 10_000;
++        while (Environment.TickCount64 < end)
++        {
++            s_delegates = LoadAssemblies();
++            s_run.Set();
++            for (int i = 0; i < 3; i++)
++            {
++                GC.Collect();
++                GC.WaitForPendingFinalizers();
++            }
++            s_run.Reset();
++        }
++
++        s_stop = true;
++        s_run.Set();
++        foreach (Thread thread in threads)
++        {
++            thread.Join();
++        }
++    }
++
++    // Loads copies of this assembly. Every third one stays loaded as long as its delegate is used, the others are unloaded
++    // by the next collections.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Func<int>[] LoadAssemblies()
++    {
++        var assemblies = new Assembly[60];
++        for (int i = 0; i < assemblies.Length; i++)
++        {
++            var context = new AssemblyLoadContext(null, isCollectible: true);
++            assemblies[i] = context.LoadFromStream(new MemoryStream(s_image));
++            context.Unload();
++        }
++
++        // The entry points are created together, so that those of different assemblies are close to each other in memory
++        var methods = new MethodInfo[assemblies.Length];
++        for (int i = 0; i < methods.Length; i++)
++        {
++            methods[i] = assemblies[i].GetType(nameof(Plugin)).GetMethod(nameof(Plugin.CreateDelegate));
++            methods[i].MethodHandle.GetFunctionPointer();
++        }
++
++        var delegates = new Func<int>[methods.Length / 3];
++        for (int i = 0; i < delegates.Length; i++)
++        {
++            delegates[i] = (Func<int>)methods[3 * i].Invoke(null, null);
++        }
++        return delegates;
++    }
++
++    private static void LookUp()
++    {
++        while (!s_stop)
++        {
++            s_run.Wait();
++            Func<int>[] delegates = s_delegates;
++            for (int i = 0; i < 20; i++)
++            {
++                foreach (Func<int> d in delegates)
++                {
++                    // A delegate remembers its method after the first lookup, so every lookup needs a new copy
++                    d.Clone().GetHashCode();
++                }
++            }
++        }
++    }
++}
++
++public class Plugin
++{
++    public static Func<int> CreateDelegate() => new Plugin().Method;
++
++    private int Method() => 0;
++}
+diff --git a/src/tests/Loader/CollectibleAssemblies/UnloadDuringLookups/UnloadDuringLookups.csproj b/src/tests/Loader/CollectibleAssemblies/UnloadDuringLookups/UnloadDuringLookups.csproj
+new file mode 100644
+index 0000000..088398b
+--- /dev/null
++++ b/src/tests/Loader/CollectibleAssemblies/UnloadDuringLookups/UnloadDuringLookups.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for collectible AssemblyLoadContext, and a failure ends the process -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <CLRTestPriority>1</CLRTestPriority>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="UnloadDuringLookups.cs" />
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
