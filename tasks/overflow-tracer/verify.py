@@ -5,7 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--runs", default="20,5,5")
+p.add_argument("--direct", nargs="*", default=[], help="stackoverflow.dll itself with these arguments, 5 times each")
 a = p.parse_args()
+RUNS = [int(x) for x in a.runs.split(",")]
 MAC, AFTER = sys.platform == "darwin", a.phase == "after"
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -46,13 +49,29 @@ def run(job):
         print(f"=== OUTPUT {name}, exit code {code}", short[:3000], "[...]", short[-3000:], "=== END", sep="\n", flush=True)
 
 
-for mode, count in (("jit", 20), ("mode1", 5), ("mode3", 5)):
+for mode, count in zip(("jit", "mode1", "mode3"), RUNS):
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(run, [(mode, i) for i in range(1, count + 1)]))
+direct, wanted = [], next(iter(program.parent.rglob("stackoverflow.dll")), None) or next(f for f in sorted(tests.rglob("stackoverflow.dll")) if root not in f.parents and "obj" not in f.parts)
+for arguments in a.direct:
+    codes = collections.Counter()
+    for i in range(1, 6):
+        try:
+            r = subprocess.run([str(root / "corerun"), wanted.name, *arguments.split()], cwd=wanted.parent, env=base, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
+            code, text = r.returncode, r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            code, text = "hang", ""
+        (out / f"direct-{arguments.replace(' ', '-')}-{i}.log").write_text(text)
+        kind = "Stack overflow" if "Stack overflow" in text else "AccessViolationException" if "AccessViolationException" in text else "no message" if not text.strip() else "another output"
+        codes[f"exit code {code}, {kind}"] += 1
+        if i == 1:
+            print(f"=== stackoverflow.dll {arguments}: exit code {code}", text[:1500], "=== END", sep="\n", flush=True)
+    direct.append(f"- {a.phase}, stackoverflow.dll {arguments}: {dict(codes)}")
+    print(direct[-1], flush=True)
 table = collections.Counter(results.values())
 text = "; ".join(f"{m}: {n} x exit code {c}, {s} programs started" for (m, c, s, f), n in sorted(table.items(), key=str))
-good = all(c == 100 for _, c, _, _ in results.values()) and len(results) == 30
+good = all(c == 100 for _, c, _, _ in results.values()) and len(results) == sum(RUNS)
 result = f"RESULT: {('all pass' if good else 'NOT all pass') if AFTER else 'main'}, {text}"
-(out / "summary.md").write_text(result + "\n")
+(out / "summary.md").write_text("\n".join([*direct, result]) + "\n")
 print(result)
 sys.exit("NOT" in result)

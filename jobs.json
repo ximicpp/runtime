@@ -1,12 +1,7 @@
 [
  {
-  "task": "final47-programs",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "final47-programs",
+  "task": "stack-size-5",
   "arch": "arm64",
-  "os": "windows-11-arm"
+  "os": "ubuntu-24.04-arm"
  }
 ]
