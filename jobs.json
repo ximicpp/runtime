@@ -1,22 +1,32 @@
 [
  {
-  "task": "mcj-eager-2",
+  "task": "stack-trace-checked",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "mcj-eager-2",
+  "task": "stack-trace-checked",
   "arch": "arm64",
   "os": "windows-11-arm"
  },
  {
-  "task": "mcj-eager-2",
+  "task": "stack-trace-checked",
   "arch": "arm64",
   "os": "ubuntu-24.04-arm"
  },
  {
-  "task": "mcj-eager-2-release",
+  "task": "stack-trace-release",
   "arch": "x64",
   "os": "windows-2022"
+ },
+ {
+  "task": "stack-trace-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "stack-trace-release",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
  }
 ]
