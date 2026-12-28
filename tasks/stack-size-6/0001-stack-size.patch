@@ -1,0 +1,420 @@
+diff --git a/eng/native/configurecompiler.cmake b/eng/native/configurecompiler.cmake
+index 3143bb415e3..5c929d511b1 100644
+--- a/eng/native/configurecompiler.cmake
++++ b/eng/native/configurecompiler.cmake
+@@ -659,6 +659,16 @@ if (CLR_CMAKE_HOST_UNIX OR CLR_CMAKE_HOST_WASI)
+ 
+   if(NOT CLR_CMAKE_HOST_BROWSER AND NOT CLR_CMAKE_HOST_WASI)
+     add_compile_options(-fstack-protector-strong)
++
++    # Make functions with large frames touch each page of the frame, so that a stack overflow can't jump over the guard page.
++    # Some compilers only warn that the option is unused for the target, so treat warnings as errors in the check.
++    set(PREVIOUS_CMAKE_REQUIRED_FLAGS ${CMAKE_REQUIRED_FLAGS})
++    set(CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} -Werror")
++    check_c_compiler_flag(-fstack-clash-protection COMPILER_SUPPORTS_F_STACK_CLASH_PROTECTION)
++    set(CMAKE_REQUIRED_FLAGS ${PREVIOUS_CMAKE_REQUIRED_FLAGS})
++    if(COMPILER_SUPPORTS_F_STACK_CLASH_PROTECTION)
++      add_compile_options(-fstack-clash-protection)
++    endif()
+   endif()
+ 
+   if(CLR_CMAKE_HOST_OPENHARMONY)
+diff --git a/src/coreclr/pal/src/exception/machexception.cpp b/src/coreclr/pal/src/exception/machexception.cpp
+index cd906a95130..deef439cb17 100644
+--- a/src/coreclr/pal/src/exception/machexception.cpp
++++ b/src/coreclr/pal/src/exception/machexception.cpp
+@@ -789,21 +789,20 @@ HijackFaultingThread(
+             if (pRegionStart == (pFaultPage + cbPage) && pStackTopPage < pRegionEnd)
+                 fIsStackOverflow = true;
+         }
++    }
+ 
+-        if (!fIsStackOverflow)
++    if (!fIsStackOverflow)
++    {
++        // Check if we can read the part of the target thread's stack where the exception data is written below.
++        // If we are unable to, then it implies we have run into SO.
++        char arr[sizeof(CONTEXT) + sizeof(EXCEPTION_RECORD) + sizeof(MachExceptionInfo) + 128];
++        vm_address_t targetAddr = (mach_vm_address_t)(targetSP);
++        targetAddr -= sizeof(arr);
++        vm_size_t data_count = sizeof(arr);
++        machret = vm_read_overwrite(mach_task_self(), targetAddr, sizeof(arr), (pointer_t)arr, &data_count);
++        if (machret != KERN_SUCCESS)
+         {
+-            // Check if we can read pointer sizeD bytes below the target thread's stack pointer.
+-            // If we are unable to, then it implies we have run into SO.
+-            vm_address_t targetAddr = (mach_vm_address_t)(targetSP);
+-            targetAddr -= sizeof(void *);
+-            vm_size_t vm_size = sizeof(void *);
+-            char arr[8];
+-            vm_size_t data_count = 8;
+-            machret = vm_read_overwrite(mach_task_self(), targetAddr, vm_size, (pointer_t)arr, &data_count);
+-            if (machret == KERN_INVALID_ADDRESS)
+-            {
+-                fIsStackOverflow = true;
+-            }
++            fIsStackOverflow = true;
+         }
+     }
+ 
+diff --git a/src/coreclr/pal/src/exception/signal.cpp b/src/coreclr/pal/src/exception/signal.cpp
+index b2d145b3fb6..57580ebb28e 100644
+--- a/src/coreclr/pal/src/exception/signal.cpp
++++ b/src/coreclr/pal/src/exception/signal.cpp
+@@ -641,6 +641,36 @@ static bool SwitchStackAndExecuteHandler(int code, siginfo_t *siginfo, void *con
+ }
+ #endif
+ 
++/*++
++Function :
++    IsStackOverflow
++
++    Detects if a SIGSEGV was caused by a stack overflow
++
++Parameters :
++    sp - stack pointer at the time of the failure
++    failureAddress - address that couldn't be accessed
++
++Return :
++    true if it was a stack overflow
++--*/
++static bool IsStackOverflow(size_t sp, size_t failureAddress)
++{
++    size_t pageSize = minipal_getpagesize();
++
++    // The failure address is at most one page above or below the stack pointer.
++    if ((failureAddress - (sp - pageSize)) < 2 * pageSize)
++    {
++        return true;
++    }
++
++    // The failure address is in the page below the stack. A probe of a large frame or the switch to the original
++    // stack in SwitchStackAndExecuteHandler can get there before the stack pointer does.
++    CPalThread* pThread = GetCurrentPalThread();
++    size_t stackLimit = (pThread != NULL) ? pThread->GetStackLimit() : 0;
++    return (stackLimit != 0) && ((failureAddress - (stackLimit - pageSize)) < pageSize);
++}
++
+ #endif // !HAVE_MACH_EXCEPTIONS
+ 
+ // Temporary locals to debug issue https://github.com/dotnet/runtime/issues/110173
+@@ -669,9 +699,7 @@ static void sigsegv_handler(int code, siginfo_t *siginfo, void *context)
+         size_t sp = (size_t)GetNativeContextSP((native_context_t *)context);
+         size_t failureAddress = (size_t)siginfo->si_addr;
+ 
+-        // If the failure address is at most one page above or below the stack pointer,
+-        // we have a stack overflow.
+-        if ((failureAddress - (sp - minipal_getpagesize())) < 2 * minipal_getpagesize())
++        if (IsStackOverflow(sp, failureAddress))
+         {
+             if (GetCurrentPalThread())
+             {
+@@ -725,6 +753,13 @@ static void sigsegv_handler(int code, siginfo_t *siginfo, void *context)
+ #if HAVE_SIGALTSTACK
+             if (GetCurrentPalThread() && IsRunningOnAlternateStack(context))
+             {
++                // The original stack may not have enough space for the handler. Unblock the signal, so that this is
++                // reported as a stack overflow instead of ending the process.
++                sigset_t signal_set;
++                sigemptyset(&signal_set);
++                sigaddset(&signal_set, code);
++                pthread_sigmask(SIG_UNBLOCK, &signal_set, NULL);
++
+                 if (SwitchStackAndExecuteHandler(code, siginfo, context, 0 /* sp */)) // sp == 0 indicates execution on the original stack
+                 {
+                     return;
+diff --git a/src/coreclr/pal/src/include/pal/thread.hpp b/src/coreclr/pal/src/include/pal/thread.hpp
+index 04b907f8b6e..905151f1b29 100644
+--- a/src/coreclr/pal/src/include/pal/thread.hpp
++++ b/src/coreclr/pal/src/include/pal/thread.hpp
+@@ -241,6 +241,9 @@ namespace CorUnix
+         void* m_alternateStack;
+         size_t m_alternateStackSize;
+ 
++        // The lowest address of the stack, or 0 if it is not known
++        size_t m_stackLimit;
++
+         //
+         // The thread entry routine (called from InternalCreateThread)
+         //
+@@ -291,7 +294,8 @@ namespace CorUnix
+             m_fStartStatus(FALSE),
+             m_fStartStatusSet(FALSE),
+             m_alternateStack(NULL),
+-            m_alternateStackSize(0)
++            m_alternateStackSize(0),
++            m_stackLimit(0)
+         {
+         };
+ 
+@@ -520,6 +524,14 @@ namespace CorUnix
+             );
+ #endif // !HAVE_MACH_EXCEPTIONS
+ 
++        size_t
++        GetStackLimit(
++            void
++            )
++        {
++            return m_stackLimit;
++        };
++
+         void
+         AddThreadReference(
+             void
+diff --git a/src/coreclr/pal/src/thread/thread.cpp b/src/coreclr/pal/src/thread/thread.cpp
+index 087ff3dc9db..54ff4e9c90c 100644
+--- a/src/coreclr/pal/src/thread/thread.cpp
++++ b/src/coreclr/pal/src/thread/thread.cpp
+@@ -584,6 +584,14 @@ CorUnix::InternalEndCurrentThread(
+     pThread->SetThreadState(TS_DONE);
+     pThread->suspensionInfo.ReleaseSuspensionLock(pThread);
+ 
++    //
++    // Wait for a thread that is setting the name or priority of this thread.
++    // It uses the pthread_t under this lock, unless it sees TS_DONE.
++    //
++
++    pThread->Lock(pThread);
++    pThread->Unlock(pThread);
++
+     //
+     // Add a reference to the thread data before releasing the
+     // thread object, so we can still use it
+@@ -945,9 +953,15 @@ SetThreadDescription(
+                 }
+                 else
+                 {
+-                    int setNameResult = minipal_set_thread_name(pTargetThread->GetPThreadSelf(), nameBuf);
+-                    (void)setNameResult; // used
+-                    _ASSERTE(setNameResult == 0);
++                    // The pthread_t must not be used once the thread has ended.
++                    pTargetThread->Lock(pThread);
++                    if (pTargetThread->GetThreadState() != TS_DONE)
++                    {
++                        int setNameResult = minipal_set_thread_name(pTargetThread->GetPThreadSelf(), nameBuf);
++                        (void)setNameResult; // used
++                        _ASSERTE(setNameResult == 0);
++                    }
++                    pTargetThread->Unlock(pThread);
+                 }
+ 
+                 free(nameBuf);
+@@ -1590,6 +1604,14 @@ CPalThread::EnsureSignalAlternateStack()
+ 
+     if (g_registered_signal_handlers)
+     {
++        // The SIGSEGV handler needs the stack limit to detect a stack overflow and can't query it safely.
++        void* stackLimit;
++        void* stackBase;
++        if (minipal_get_current_thread_stack_bounds(&stackLimit, &stackBase))
++        {
++            m_stackLimit = (size_t)stackLimit;
++        }
++
+         stack_t oss;
+ 
+         // Query the current alternate signal stack
+diff --git a/src/libraries/System.Threading.Thread/tests/ThreadTests.cs b/src/libraries/System.Threading.Thread/tests/ThreadTests.cs
+index a65822c7107..bce0d825e7a 100644
+--- a/src/libraries/System.Threading.Thread/tests/ThreadTests.cs
++++ b/src/libraries/System.Threading.Thread/tests/ThreadTests.cs
+@@ -869,6 +869,43 @@ public static void NameTest()
+             });
+         }
+ 
++        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
++        public static void SetNameAndPriorityOfEndingThreads()
++        {
++            for (int i = 0; i < 50; i++)
++            {
++                using var end = new ManualResetEventSlim();
++                var threads = new Thread[100];
++                for (int j = 0; j < threads.Length; j++)
++                {
++                    threads[j] = new Thread(() => end.Wait()) { IsBackground = true };
++                    threads[j].Start();
++                }
++
++                end.Set();
++                for (int j = 0; j < 3; j++)
++                {
++                    foreach (Thread t in threads)
++                    {
++                        t.Name = "ending" + j;
++                        try
++                        {
++                            t.Priority = ThreadPriority.AboveNormal;
++                        }
++                        catch (ThreadStateException)
++                        {
++                            // The thread has already ended
++                        }
++                    }
++                }
++
++                foreach (Thread t in threads)
++                {
++                    t.Join();
++                }
++            }
++        }
++
+         [ConditionalFact(typeof(RemoteExecutor), nameof(RemoteExecutor.IsSupported))]
+         public static void ThreadNameDoesNotAffectProcessName()
+         {
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
+index 9d000fa2856..1dd0627b73f 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
+@@ -136,11 +136,38 @@ static void SecondaryThreadsTest(bool smallframe)
+             }
+         }
+ 
++        static unsafe byte* FindStackEnd()
++        {
++            // TryEnsureSufficientExecutionStack returns false when less than this size is left.
++            int sufficientStackSize = IntPtr.Size * 16 * 1024;
++
++            byte current;
++            return RuntimeHelpers.TryEnsureSufficientExecutionStack() ? FindStackEnd() : &current - sufficientStackSize;
++        }
++
++        static unsafe int NullReferenceAtStackEnd(byte* end, string str)
++        {
++            byte current;
++            return (&current > end) ? NullReferenceAtStackEnd(end, str) : str.Length;
++        }
++
++        static unsafe void NullReferenceTest(int bytesLeft)
++        {
++            NullReferenceAtStackEnd(FindStackEnd() + bytesLeft, null);
++        }
++
+         static void Main(string[] args)
+         {
+             // Ensure that the OS doesn't generate core dump for this intentionally crashing process
+             Utilities.DisableOSCoreDump();
+ 
++            if (args[0] == "nullreference")
++            {
++                int bytesLeft = int.Parse(args[1]);
++                new Thread(() => NullReferenceTest(bytesLeft), 1024 * 1024).Start();
++                return;
++            }
++
+             bool smallframe = (args[0] == "smallframe");
+             if (args[1] == "secondary")
+             {
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.csproj b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.csproj
+index 8e305a86dc8..43b401966fb 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.csproj
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.csproj
+@@ -6,6 +6,7 @@
+     <CLRTestKind>BuildOnly</CLRTestKind>
+ 
+     <Optimize>false</Optimize>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+   </PropertyGroup>
+   <ItemGroup>
+     <Compile Include="stackoverflow.cs" />
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+index 3d98d9c0218..7cd371efa68 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+@@ -91,7 +91,6 @@ static void TestStackOverflow(string testName, string[] testArgs, out List<strin
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameMainThread()
+@@ -126,21 +125,19 @@ public static void TestStackOverflowSmallFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameMainThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+-                (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) || (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) ||
++                (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+-                // Disabled on Unix RISCV64 and LoongArch64, similar to ARM64.
++                // Disabled on Unix RISCV64 and LoongArch64 due to https://github.com/dotnet/runtime/issues/13519
+                 // LoongArch64 hit this issue on Alpine. TODO: implement stack probing using helpers.
+-                // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -174,7 +171,6 @@ public static void TestStackOverflowLargeFrameMainThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowSmallFrameSecondaryThread()
+@@ -204,21 +200,19 @@ public static void TestStackOverflowSmallFrameSecondaryThread()
+ 
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflowLargeFrameSecondaryThread()
+         {
+-            if (((RuntimeInformation.ProcessArchitecture == Architecture.Arm64) || (RuntimeInformation.ProcessArchitecture == Architecture.X64) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
+-                (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) || (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
++            if (((RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) || (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64) ||
++                (RuntimeInformation.ProcessArchitecture == Architecture.Arm)) &&
+                 ((Environment.OSVersion.Platform == PlatformID.Unix) || (Environment.OSVersion.Platform == PlatformID.MacOSX)))
+             {
+-                // Disabled on Unix RISCV64 and LoongArch64, similar to ARM64.
++                // Disabled on Unix RISCV64 and LoongArch64 due to https://github.com/dotnet/runtime/issues/13519
+                 // LoongArch64 hit this issue on Alpine. TODO: implement stack probing using helpers.
+-                // Disabled on Unix ARM64 due to https://github.com/dotnet/runtime/issues/13519
+                 // The current stack probing doesn't move the stack pointer and so the runtime sometimes cannot
+                 // recognize the underlying sigsegv as stack overflow when it probes too far from SP.
+-                // Disabled on Unix X64/Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
++                // Disabled on Unix Arm due to https://github.com/dotnet/runtime/issues/110173 which needs investigation.
+                 return;
+             }
+ 
+@@ -245,8 +239,26 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
+             }
+         }
+ 
++        [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
++        [SkipOnCoreClr("Interpreted code has its own stack.", RuntimeTestModes.InterpreterActive)]
++        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows))]
++        public static void TestNullReferenceAtStackEnd()
++        {
++            if ((RuntimeInformation.ProcessArchitecture == Architecture.Arm) || (RuntimeInformation.ProcessArchitecture == Architecture.RiscV64) ||
++                (RuntimeInformation.ProcessArchitecture == Architecture.LoongArch64))
++            {
++                // The positions below were chosen for x64 and Arm64. Elsewhere, the handler can overflow the stack inside
++                // malloc there and hang.
++                return;
++            }
++
++            for (int bytesLeft = 512; bytesLeft < 2048; bytesLeft += 512)
++            {
++                TestStackOverflow("stackoverflow", ["nullreference", bytesLeft.ToString()], out _);
++            }
++        }
++
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+-        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+         [Fact]
+         public static void TestStackOverflow3()

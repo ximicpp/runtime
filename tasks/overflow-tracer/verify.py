@@ -53,15 +53,16 @@ for mode, count in zip(("jit", "mode1", "mode3"), RUNS):
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(run, [(mode, i) for i in range(1, count + 1)]))
 direct, wanted = [], next(iter(program.parent.rglob("stackoverflow.dll")), None) or next(f for f in sorted(tests.rglob("stackoverflow.dll")) if root not in f.parents and "obj" not in f.parts)
-for arguments in a.direct:
+for arguments in a.direct:  # "3:smallframe secondary" is with InterpMode=3
+    mode, _, words = arguments.rpartition(":")
     codes = collections.Counter()
     for i in range(1, 6):
         try:
-            r = subprocess.run([str(root / "corerun"), wanted.name, *arguments.split()], cwd=wanted.parent, env=base, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
+            r = subprocess.run([str(root / "corerun"), wanted.name, *words.split()], cwd=wanted.parent, env={**base, **({"DOTNET_InterpMode": mode} if mode else {})}, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
             code, text = r.returncode, r.stdout + r.stderr
         except subprocess.TimeoutExpired:
             code, text = "hang", ""
-        (out / f"direct-{arguments.replace(' ', '-')}-{i}.log").write_text(text)
+        (out / f"direct-{arguments.replace(' ', '-').replace(':', '-')}-{i}.log").write_text(text)
         kind = "Stack overflow" if "Stack overflow" in text else "AccessViolationException" if "AccessViolationException" in text else "no message" if not text.strip() else "another output"
         codes[f"exit code {code}, {kind}"] += 1
         if i == 1:
