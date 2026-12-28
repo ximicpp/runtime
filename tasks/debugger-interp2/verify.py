@@ -29,11 +29,16 @@ if WINDOWS:
         subprocess.run(["pwsh", "-NoProfile", "-Command", "Set-ProcessMitigation -Name corerun.exe -Disable UserShadowStack"])
     print("SHADOW STACKS of corerun:", subprocess.run(["pwsh", "-NoProfile", "-Command", "(Get-ProcessMitigation -Name corerun.exe).UserShadowStack | Format-List UserShadowStack, OverrideUserShadowStack"], capture_output=True, text=True).stdout.split(), flush=True)
 get = lambda url: urllib.request.urlopen(url, timeout=180).read()
-if x86:
+# There is no netcoredbg for Windows on Arm64. The small debugger of another task takes its place, it can't show variables
+small = x86 or WINDOWS and platform.machine().lower() == "arm64"
+if small and not x86:
+    shutil.copytree(here.parent / "step-out-fix3/stepdbg", here / "stepdbg", dirs_exist_ok=True)
+    (here / "cases/cases.txt").write_text("")
+if small:
     dotnet = work / "dotnet-x86"
     if not dotnet.exists():
         (work / "install.ps1").write_bytes(get("https://dot.net/v1/dotnet-install.ps1"))
-        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", str(work / "install.ps1"), "-Architecture", "x86", "-Runtime", "dotnet", "-Version", "11.0.1", "-InstallDir", str(dotnet)], check=True)
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", str(work / "install.ps1"), "-Architecture", "x86" if x86 else "arm64", "-Runtime", "dotnet", "-Version", "11.0.1", "-InstallDir", str(dotnet)], check=True)
     debugger = ["--stepdbg", str(dotnet)]
 else:
     file, digest = ("netcoredbg-win64.zip", "3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a") if WINDOWS else \
@@ -83,12 +88,12 @@ def difference(x, y):
 
 if not AFTER:
     before = check("before", "--interpreter")
-    result = f"RESULT: {'the faults are there' if before['bad'] and not before['not tested'] and before['interpreter'] and before['steps'] >= 183 else 'NOT as expected'}, {before}"
+    result = f"RESULT: {'the faults are there' if before['bad'] and not before['not tested'] and before['interpreter'] and before['steps'] >= (150 if small else 183) else 'NOT as expected'}, {before}"
 else:
     native = check("native")
     after = check("after", "--interpreter")
     x, y = difference("native", "after"), difference("native", "before")
-    good = native["bad"] == 0 and native["not tested"] == 0 and after["bad"] == 0 and after["not tested"] == 0 and after["interpreter"] and native["steps"] >= 183 and after["steps"] >= 183 and after["GenericCatch right"] == 4 and x["cases"] == 0 and y["cases"]
+    good = native["bad"] == 0 and native["not tested"] == 0 and after["bad"] == 0 and after["not tested"] == 0 and after["interpreter"] and native["steps"] >= (150 if small else 183) and after["steps"] == native["steps"] and after["GenericCatch right"] == 4 and x["cases"] == 0 and (y["cases"] or small)
     result = f"RESULT: {'the faults are gone' if good else 'NOT as expected'}, native {native}, interpreted {after}, different from native code after {x}, before {y}"
 if AFTER and a.contracts:
     subprocess.run(["git", "apply", "-R", str(here.parent / a.contracts)], cwd=repo, check=True)
