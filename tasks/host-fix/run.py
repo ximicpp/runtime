@@ -17,6 +17,7 @@ p.add_argument("--sanitize", action="store_true")
 p.add_argument("--cexit", type=int, default=0, metavar="RUNS", help="the end with _cexit() instead of fflush(NULL), in the single-file host and in corerun")
 p.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE", help="variables for all apps")
 p.add_argument("--limit", type=int, default=45)
+p.add_argument("--long", action="store_true", help="Windows: long paths, \\\\?\\ and \\\\server\\share, for the app and for the installed .NET")
 a = p.parse_args()
 BEFORE = "6b98a2d054f2305d9ad46e13a4e4e9d3fa0b47ed"
 FILES = ["src/coreclr/dlls/mscoree/exports.cpp", "src/native/corehost/apphost/apphost.c", "src/native/corehost/hostpolicy/hostpolicy_init.cpp"]
@@ -35,6 +36,16 @@ work.mkdir()
 os.environ["MSBUILDDISABLENODEREUSE"] = "1"
 sys.path.insert(0, str(here.parent))
 from evidence import Evidence, without_secrets
+
+def previous():
+    """The state before the change: the parent of a commit that this task has made from its patches, else the commit above"""
+    git = lambda *c: subprocess.run(["git", *c], cwd=repo, capture_output=True, text=True).stdout.strip()
+    if parent := git("rev-parse", "-q", "--verify", "HEAD~1"):
+        return parent, git("diff", "--name-only", "HEAD~1", "HEAD").splitlines()
+    return BEFORE, FILES
+
+BEFORE, FILES = previous()
+print("before:", BEFORE, *FILES, flush=True)
 summary, wrong, lock = [], [], threading.Lock()
 
 
@@ -121,6 +132,21 @@ def bundles(variant):
         for s in (host.with_name(host.name + ".dbg"), *host.parent.rglob("singlefilehost.pdb"), *([host.with_name(host.name + ".dSYM")] if MAC else [])):
             if s.is_file():
                 shutil.copy2(s, target)
+    if a.long:
+        # An installed .NET with the libraries of this host
+        target = work / variant / "dotnet"
+        shutil.copytree(testhost, target)
+        for name in ("hostfxr.dll", "hostpolicy.dll"):
+            new = next(f for f in sorted((repo / f"artifacts/bin/{RID}-{ARCH}.{a.hosts}").rglob(name)) if "test" not in str(f.relative_to(repo)).lower())
+            for old in list(target.rglob(name)):
+                shutil.copy2(new, old)
+                say(f"- {variant}: {old.relative_to(target)} from {new.relative_to(repo)}, sha256 {digest(old)}")
+        plain = next(f for f in (repo / f"artifacts/bin/{RID}-{ARCH}.{a.hosts}").rglob(f"apphost{EXE}"))
+        target = work / variant / "installed"
+        run(dotnet, "exec", work / "Bundle.dll", plain, work / "ExitCases.dll", target, "console", "host")
+        shutil.copy2(work / "ExitCases.dll", target)
+        (target / "ExitCases.runtimeconfig.json").write_text(json.dumps({"runtimeOptions": {"tfm": "net12.0", "framework": {"name": "Microsoft.NETCore.App", "version": version}}}))
+        apps[variant, "installed"] = target / f"ExitCases{EXE}"
     if a.start:
         # The ordinary host for apps that need an installed .NET. It isn't the static one, so nothing may change
         plain = next(f for f in (repo / f"artifacts/bin/{RID}-{ARCH}.{a.hosts}").rglob(f"apphost{EXE}"))
@@ -156,9 +182,10 @@ if a.cexit:
     make("clr.native+host.native")
     bundles("cexit")
     apps["cexit", "corerun"] = corerun_app("cexit")
-if a.exit or a.codes or a.start or any(x.startswith("before") for x in a.ask):
-    run("git", "fetch", "-q", "--depth", "1", "origin", BEFORE)
-    run("git", "checkout", "-q", "FETCH_HEAD", "--", *FILES)
+if a.exit or a.codes or a.start or a.long or any(x.startswith("before") for x in a.ask):
+    if subprocess.run(["git", "cat-file", "-e", f"{BEFORE}^{{commit}}"], cwd=repo, capture_output=True).returncode:
+        run("git", "fetch", "-q", "--depth", "1", "origin", BEFORE)
+    run("git", "checkout", "-q", BEFORE, "--", *FILES)
     print(subprocess.run(["git", "diff", "--cached", "--stat"], cwd=repo, capture_output=True, text=True).stdout, flush=True)
     make("clr.native+host.native")
     bundles("before")
@@ -297,6 +324,47 @@ if a.codes:
         say(f"- return {code}: " + "; ".join(f"{v} {dict(c)}" for v, c in got.items()))
         if set(got["after"]) != {name_of(code & 0xFFFFFFFF if WINDOWS and code < 0 else code)}:
             wrong.append(f"return {code}: {dict(got['after'])}")
+# 2b. Windows: the same app and the same .NET through other forms of their paths
+if a.long:
+    deep = "\\".join(["d" * 60] * 5)
+    share = lambda f: "\\\\localhost\\" + str(f)[0] + "$" + str(f)[2:]
+    forms = {}
+    for variant in variants:
+        top = work / variant
+        for name in ("ExitCases", "installed", "dotnet"):
+            shutil.copytree(top / name, f"\\\\?\\{top}\\long\\{deep}\\{name}")
+        for name in ("ExitCases", "installed", "dotnet"):
+            long = f"{top}\\long\\{deep}\\{name}"
+            forms[variant, name] = {"normal": str(top / name), "\\\\?\\": f"\\\\?\\{top / name}", "share": share(top / name), "\\\\?\\UNC\\": "\\\\?\\UNC" + share(top / name)[1:],
+                                    "long": long, "long \\\\?\\": "\\\\?\\" + long, "long share": share(long), "long \\\\?\\UNC\\": "\\\\?\\UNC" + share(long)[1:]}
+    say(f"- the share is reachable: {os.path.exists(share(work))}, length of the long folder {len(str(work / 'after' / 'long' / deep))}")
+    good = 0
+    TRIES = [("single-file app", f, "normal") for f in forms["after", "ExitCases"]] + [("installed app", f, "normal") for f in forms["after", "installed"]] + [("installed app", "normal", f) for f in forms["after", "dotnet"]] + [("dotnet app.dll", f, "normal") for f in forms["after", "installed"]] + [("dotnet app.dll", "normal", f) for f in forms["after", "dotnet"]]
+    for kind, place, net in TRIES:
+        got = {}
+        for variant in variants:
+            folder, installed = forms[variant, "ExitCases" if kind.startswith("single") else "installed"][place], forms[variant, "dotnet"][net]
+            exe = f"{installed}\\dotnet.exe" if kind.startswith("dotnet") else f"{folder}\\ExitCases.exe"
+            # CreateProcess doesn't start a long path without the prefix, the host still gets the arguments and variables as they are
+            start_as = exe if len(exe) < 250 or exe.startswith("\\\\?") else "\\\\?\\UNC" + exe[1:] if exe.startswith("\\\\") else "\\\\?\\" + exe
+            command = [exe, *([f"{folder}\\ExitCases.dll"] if kind.startswith("dotnet") else []), "return", "42"]
+            try:
+                r = subprocess.run(command, executable=start_as, cwd=work, env={**clean, "DOTNET_ROOT": installed, f"DOTNET_ROOT_{ARCH.upper()}": installed, "DOTNET_DISABLE_GUI_ERRORS": "1"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=a.limit)
+                code, text, errors = name_of(r.returncode), r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
+            except subprocess.TimeoutExpired:
+                code, text, errors = "hang", "", ""
+            except OSError as e:
+                code, text, errors = "not started", "", str(e)
+            got[variant] = (code, len(re.findall(r"^line [0-9]+ x{100}", text, re.M)), " ".join(errors.replace(f"\\{variant}\\", "\\V\\").split()))
+        # Without the fix, a Debug or Checked host can hang at the end. Only a worse result counts
+        same = got["before"] == got["after"] or got["after"][:2] == ("42", 200)
+        good += got["after"][:2] == ("42", 200)
+        say(f"- path, {kind}, app {place}, .NET {net}: after {got['after'][:2]} {got['after'][2][:160]}{'' if got['before'] == got['after'] else ', BEFORE ' + str(got['before'])[:200]}")
+        if not same:
+            wrong.append(f"path {kind} {place} {net}")
+    say(f"- paths: {good} of {len(TRIES)} forms work with the change")
+    if not good:
+        wrong.append("no path works")
 # 3. Windows: the trace, errors at the start, a GUI app
 if a.start:
     def plain(text, variant):

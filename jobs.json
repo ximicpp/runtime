@@ -1,17 +1,32 @@
 [
  {
-  "task": "counting-ranges",
+  "task": "host-fix2-release",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "counting-ranges-release",
+  "task": "host-fix2-release",
   "arch": "arm64",
   "os": "windows-11-arm"
  },
  {
-  "task": "thread-handle-6",
+  "task": "host-fix2-checked",
   "arch": "x64",
-  "os": "macos-15-intel"
+  "os": "windows-2022"
+ },
+ {
+  "task": "host-fix2-checked",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "host-fix2-official",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "host-fix2-official",
+  "arch": "arm64",
+  "os": "windows-11-arm"
  }
 ]

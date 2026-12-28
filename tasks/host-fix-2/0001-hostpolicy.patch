@@ -1,0 +1,137 @@
+diff --git a/src/native/corehost/bundle/info.cpp b/src/native/corehost/bundle/info.cpp
+index c6c3fe1d433..81d1f47c303 100644
+--- a/src/native/corehost/bundle/info.cpp
++++ b/src/native/corehost/bundle/info.cpp
+@@ -40,7 +40,8 @@ StatusCode info_t::process_bundle(const pal::char_t* bundle_path, const pal::cha
+         return StatusCode::Success;
+     }
+ 
+-    static info_t info(bundle_path, app_path, header_offset);
++    // Never destroyed, since the_app points to it until the process exits
++    static info_t& info = *new info_t(bundle_path, app_path, header_offset);
+     StatusCode status = info.process_header();
+ 
+     if (status != StatusCode::Success)
+diff --git a/src/native/corehost/hostmisc/longfile.h b/src/native/corehost/hostmisc/longfile.h
+index dc94bbb5a50..9bae80b626e 100644
+--- a/src/native/corehost/hostmisc/longfile.h
++++ b/src/native/corehost/hostmisc/longfile.h
+@@ -4,13 +4,15 @@
+ #ifndef _LONG_FILE_SUPPORT
+ #define _LONG_FILE_SUPPORT
+ 
++#include <string_view>
++
+ class LongFile
+ {
+ public:
+-    static const pal::string_t ExtendedPrefix;
+-    static const pal::string_t DevicePathPrefix;
+-    static const pal::string_t UNCPathPrefix;
+-    static const pal::string_t UNCExtendedPathPrefix;
++    static const std::wstring_view ExtendedPrefix;
++    static const std::wstring_view DevicePathPrefix;
++    static const std::wstring_view UNCPathPrefix;
++    static const std::wstring_view UNCExtendedPathPrefix;
+     static const pal::char_t VolumeSeparatorChar;
+     static const pal::char_t DirectorySeparatorChar;
+     static const pal::char_t AltDirectorySeparatorChar;
+diff --git a/src/native/corehost/hostmisc/longfile.windows.cpp b/src/native/corehost/hostmisc/longfile.windows.cpp
+index 18872a14e9d..80559c6d47a 100644
+--- a/src/native/corehost/hostmisc/longfile.windows.cpp
++++ b/src/native/corehost/hostmisc/longfile.windows.cpp
+@@ -11,10 +11,10 @@
+ const pal::char_t LongFile::DirectorySeparatorChar = _X('\\');
+ const pal::char_t LongFile::AltDirectorySeparatorChar = _X('/');
+ const pal::char_t LongFile::VolumeSeparatorChar = _X(':');
+-const pal::string_t LongFile::ExtendedPrefix = _X("\\\\?\\");
+-const pal::string_t LongFile::DevicePathPrefix = _X("\\\\.\\");
+-const pal::string_t LongFile::UNCExtendedPathPrefix = _X("\\\\?\\UNC\\");
+-const pal::string_t LongFile::UNCPathPrefix = _X("\\\\");
++const std::wstring_view LongFile::ExtendedPrefix = _X("\\\\?\\");
++const std::wstring_view LongFile::DevicePathPrefix = _X("\\\\.\\");
++const std::wstring_view LongFile::UNCExtendedPathPrefix = _X("\\\\?\\UNC\\");
++const std::wstring_view LongFile::UNCPathPrefix = _X("\\\\");
+ 
+ bool LongFile::IsNormalized(const pal::string_t& path)
+ {
+diff --git a/src/native/corehost/hostpolicy/deps_resolver.h b/src/native/corehost/hostpolicy/deps_resolver.h
+index 239be0d1e5b..acdd7ab340f 100644
+--- a/src/native/corehost/hostpolicy/deps_resolver.h
++++ b/src/native/corehost/hostpolicy/deps_resolver.h
+@@ -187,8 +187,7 @@ public:
+     {
+         if (m_host_mode == host_mode_t::libhost)
+         {
+-            static const pal::string_t s_empty;
+-            *app_dir = s_empty;
++            app_dir->clear();
+             return;
+         }
+         *app_dir = m_app_dir;
+diff --git a/src/native/corehost/hostpolicy/hostpolicy.cpp b/src/native/corehost/hostpolicy/hostpolicy.cpp
+index 96ab82db66f..d70ba19fba6 100644
+--- a/src/native/corehost/hostpolicy/hostpolicy.cpp
++++ b/src/native/corehost/hostpolicy/hostpolicy.cpp
+@@ -23,28 +23,30 @@
+ 
+ namespace
+ {
++    // Threads of the runtime can call into hostpolicy until the process exits, so the objects here are never destroyed.
++
+     // Initialization information set through corehost_load. All other entry points assume this has already
+     // been set and use it to perform the requested operation. Note that this being initialized does not
+     // indicate that the runtime is loaded or that the runtime will be loaded (e.g. host commands).
+-    std::mutex g_init_lock;
++    std::mutex& g_init_lock = *new std::mutex();
+     bool g_init_done;
+-    hostpolicy_init_t g_init;
++    hostpolicy_init_t& g_init = *new hostpolicy_init_t();
+ 
+     // hostpolicy tracks the context used to load and initialize coreclr. This is the first context that
+     // is successfully created and used to load the runtime. There can only be one hostpolicy context.
+-    std::mutex g_context_lock;
++    std::mutex& g_context_lock = *new std::mutex();
+ 
+     // Tracks the hostpolicy context. This is the one and only hostpolicy context. It represents the information
+     // that hostpolicy will use or has already used to load and initialize coreclr. It will be set once a context
+     // is initialized and updated to hold coreclr once the runtime is loaded.
+-    std::shared_ptr<hostpolicy_context_t> g_context;
++    std::shared_ptr<hostpolicy_context_t>& g_context = *new std::shared_ptr<hostpolicy_context_t>();
+ 
+     // Tracks whether the hostpolicy context is initializing (from start of creation of the first context
+     // to loading coreclr). It will be false before initialization starts and after it succeeds or fails.
+     // Attempts to get/create a context should block if the first context is initializing (i.e. this is true).
+     // The condition variable is used to block on and signal changes to this state.
+     std::atomic<bool> g_context_initializing(false);
+-    std::condition_variable g_context_initializing_cv;
++    std::condition_variable& g_context_initializing_cv = *new std::condition_variable();
+ 
+     int HOSTPOLICY_CALLTYPE create_coreclr()
+     {
+@@ -909,8 +911,9 @@ namespace
+         {
+             // The RID graph still has to come from the actual root framework, so get the deps file
+             // for the app's root framework and read in the graph.
+-            static deps_json_t::rid_fallback_graph_t root_rid_fallback_graph =
+-                deps_json_t::get_rid_fallback_graph(get_root_deps_file(init));
++            // Never destroyed, see above
++            static deps_json_t::rid_fallback_graph_t& root_rid_fallback_graph =
++                *new deps_json_t::rid_fallback_graph_t(deps_json_t::get_rid_fallback_graph(get_root_deps_file(init)));
+             return { read_fallback_graph, &root_rid_fallback_graph };
+         }
+         else
+diff --git a/src/native/corehost/hostpolicy/hostpolicy_init.cpp b/src/native/corehost/hostpolicy/hostpolicy_init.cpp
+index c95ad4b3f36..4e57bb123af 100644
+--- a/src/native/corehost/hostpolicy/hostpolicy_init.cpp
++++ b/src/native/corehost/hostpolicy/hostpolicy_init.cpp
+@@ -128,7 +128,8 @@ bool hostpolicy_init_t::init(const host_interface_t* input, hostpolicy_init_t* i
+     {
+         if (input->single_file_bundle_header_offset != 0)
+         {
+-            static bundle::runner_t bundle_runner(input->host_info_host_path, input->host_info_app_path, input->single_file_bundle_header_offset);
++            // Never destroyed: threads of the runtime can call bundle_probe until the process exits
++            static bundle::runner_t& bundle_runner = *new bundle::runner_t(input->host_info_host_path, input->host_info_app_path, input->single_file_bundle_header_offset);
+             bundle::info_t::the_app = &bundle_runner;
+         }
+     }

@@ -1,0 +1,34 @@
+diff --git a/src/coreclr/dlls/mscoree/exports.cpp b/src/coreclr/dlls/mscoree/exports.cpp
+index cf11ef76e8e..90e1bcfb448 100644
+--- a/src/coreclr/dlls/mscoree/exports.cpp
++++ b/src/coreclr/dlls/mscoree/exports.cpp
+@@ -350,8 +350,10 @@ int coreclr_initialize(
+ 
+     if (bundleProbe != nullptr)
+     {
+-        static Bundle bundle(exePath, bundleProbe);
+-        Bundle::AppBundle = &bundle;
++        // Never destroyed: threads can look up assemblies until the process exits
++        static Bundle* bundle = new (nothrow) Bundle(exePath, bundleProbe);
++        ASSERTE_ALL_BUILDS(bundle != nullptr);
++        Bundle::AppBundle = bundle;
+     }
+ 
+     // Take ownership of the converted (unfiltered) property arrays. The unfiltered arrays
+diff --git a/src/native/corehost/apphost/apphost.c b/src/native/corehost/apphost/apphost.c
+index 64aa2dc2552..30bec450acb 100644
+--- a/src/native/corehost/apphost/apphost.c
++++ b/src/native/corehost/apphost/apphost.c
+@@ -385,5 +385,12 @@ int main(const int argc, const pal_char_t* argv[])
+     apphost_write_buffered_errors(exit_code);
+ #endif
+ 
++#if defined(_WIN32) && defined(FEATURE_STATIC_HOST) && defined(_DEBUG)
++    // Threads of the runtime can call back into this executable until the process exits. Do not return, since exit()
++    // shuts down the statically linked debug C runtime before that: https://github.com/dotnet/runtime/issues/108640
++    fflush(NULL);
++    ExitProcess((UINT)exit_code);
++#else
+     return exit_code;
++#endif
+ }

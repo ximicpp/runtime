@@ -13,6 +13,17 @@ WANTED = ("AppHost.Bundle.Tests", "HostActivation.Tests", "Microsoft.NET.HostMod
 os.environ["MSBUILDDISABLENODEREUSE"] = "1"
 lines = []
 
+def previous():
+    """The state before the change: the parent of a commit that this task has made from its patches, else the commit above"""
+    git = lambda *c: subprocess.run(["git", *c], cwd=repo, capture_output=True, text=True).stdout.strip()
+    if parent := git("rev-parse", "-q", "--verify", "HEAD~1"):
+        return parent, git("diff", "--name-only", "HEAD~1", "HEAD").splitlines()
+    return BEFORE, FILES
+
+
+BEFORE, FILES = previous()
+print("before:", BEFORE, *FILES, flush=True)
+
 
 def say(text):
     print(text, flush=True)
@@ -61,8 +72,9 @@ def tests(version, number):
 # The runtime comes from this build, the tests have to use its hosts
 build("-s", "clr+libs+host", "-c", "Release")
 state = {"after": [tests("after", i) for i in (1, 2)]}
-subprocess.run(["git", "fetch", "-q", "--depth", "1", "origin", BEFORE], cwd=repo, check=True)
-subprocess.run(["git", "checkout", "-q", "FETCH_HEAD", "--", *FILES], cwd=repo, check=True)
+if subprocess.run(["git", "cat-file", "-e", BEFORE + "^{commit}"], cwd=repo, capture_output=True).returncode:
+    subprocess.run(["git", "fetch", "-q", "--depth", "1", "origin", BEFORE], cwd=repo, check=True)
+subprocess.run(["git", "checkout", "-q", BEFORE, "--", *FILES], cwd=repo, check=True)
 print(subprocess.run(["git", "diff", "--cached", "--stat"], cwd=repo, capture_output=True, text=True).stdout, flush=True)
 build("-s", "clr.native+host", "-c", "Release")
 state["before"] = [tests("before", i) for i in (1, 2)]
