@@ -1,11 +1,11 @@
 [
  {
-  "task": "brick-loops",
+  "task": "mcj-interpreted-2",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "brick-loops",
+  "task": "mcj-interpreted-2",
   "arch": "arm64",
   "os": "windows-11-arm"
  }

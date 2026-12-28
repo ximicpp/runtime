@@ -5,6 +5,7 @@ import argparse, hashlib, os, pathlib, platform, re, shutil, subprocess, sys, te
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--script-only", action="store_true", help="only the new test, three times with its script")
 a = p.parse_args()
 WINDOWS, MAC, AFTER = os.name == "nt", sys.platform == "darwin", a.phase == "after"
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -43,6 +44,14 @@ def run(title, name, env, script):
     return text
 
 
+if a.script_only:
+    counts = [re.findall(r"(?m)^(?:record|play|play-again): the main thread compiled (\d+) methods", run(f"new test {i}", NEW, {}, True)) for i in (1, 2, 3)]
+    wanted, state = (["4", "0", "0"], "pass") if AFTER else (["4", "0", "4"], "fail 1")
+    good = all(c == wanted for c in counts) and set(states.values()) == {state}
+    result = f"RESULT: {('all pass' if AFTER else 'the test fails on main') if good else 'NOT as expected'}, methods {counts}, {states}"
+    (out / "summary.md").write_text(result + "\n", encoding="utf-8")
+    print(result)
+    sys.exit(not good)
 text = run("new test", NEW, {}, True)
 # The .cmd scripts use delayed expansion, which takes the "!" out of the test's DOTNET_Interpreter. So also without the script
 direct = run("new test without its script", NEW, OWN, False)
