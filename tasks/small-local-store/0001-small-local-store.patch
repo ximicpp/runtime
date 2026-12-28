@@ -1,0 +1,104 @@
+diff --git a/src/coreclr/jit/compiler.h b/src/coreclr/jit/compiler.h
+index 77cb6d0f43c..0642ae2184f 100644
+--- a/src/coreclr/jit/compiler.h
++++ b/src/coreclr/jit/compiler.h
+@@ -505,8 +505,8 @@ enum class AddressExposedReason
+     EXTERNALLY_VISIBLE_IMPLICITLY, // Local is visible externally without explicit escape in JIT IR.
+                                    // For example because it is used by GC or is the outgoing arg area
+                                    // that belongs to callees.
+-    SMALL_TYPE_PARTIAL_DEF,        // A small-typed local has a partial def that doesn't cover the full
+-                                   // local, so we must treat it as normalize-on-load.
++    SMALL_TYPE_PARTIAL_DEF,        // A small-typed local has a partial def, or a full def that doesn't
++                                   // normalize it, so we must treat it as normalize-on-load.
+ };
+ 
+ #endif // DEBUG
+diff --git a/src/coreclr/jit/lclmorph.cpp b/src/coreclr/jit/lclmorph.cpp
+index a521debfb2d..e66f725efd0 100644
+--- a/src/coreclr/jit/lclmorph.cpp
++++ b/src/coreclr/jit/lclmorph.cpp
+@@ -1936,12 +1936,18 @@ private:
+             if (indir->IsPartialLclFld(m_compiler))
+             {
+                 lclNodeFlags |= GTF_VAR_USEASG;
++            }
+ 
+-                // A partial def of a small-typed local can leave upper bits in an
+-                // incorrect state. Address-expose such locals to make them
+-                // normalize-on-load, ensuring correct upper bits on every read.
+-                LclVarDsc* varDsc = m_compiler->lvaGetDesc(lclNum);
+-                if (varTypeIsSmall(varDsc->TypeGet()) && !varDsc->lvIsStructField)
++            // A partial def of a small-typed local can leave upper bits in an
++            // incorrect state, and so can a def with a struct in a register or
++            // with a block init. Address-expose such locals to make them
++            // normalize-on-load, ensuring correct upper bits on every read.
++            // Full defs with a load or zero turn into a normal store in morph.
++            LclVarDsc* varDsc = m_compiler->lvaGetDesc(lclNum);
++            if (indir->OperIs(GT_STORE_LCL_FLD) && varTypeIsSmall(varDsc) && !varDsc->lvIsStructField)
++            {
++                GenTree* value = indir->AsLclFld()->Data();
++                if (indir->IsPartialLclFld(m_compiler) || (!value->OperIsIndir() && !value->IsIntegralConst(0)))
+                 {
+                     m_compiler->lvaSetVarAddrExposed(lclNum DEBUGARG(AddressExposedReason::SMALL_TYPE_PARTIAL_DEF));
+                 }
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_SmallLocalStore.cs b/src/tests/JIT/Regression_ro_2/Runtime_SmallLocalStore.cs
+new file mode 100644
+index 00000000000..1bb869cfc58
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_SmallLocalStore.cs
+@@ -0,0 +1,55 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Small integer locals that are written as a whole through a pointer to a struct, or with InitBlock.
++// The upper bits of the local have to match its type.
++
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class Runtime_SmallLocalStore
++{
++    private struct SmallStruct
++    {
++        public ushort Value;
++    }
++
++    [Theory]
++    [InlineData(-3)]
++    [InlineData(3)]
++    public static void TestEntryPoint(short value)
++    {
++        SmallStruct s = Create(value);
++
++        Assert.Equal(value, StoreParameter(s));
++        Assert.Equal(value, StoreCall(value));
++        Assert.Equal((short)((byte)value * 0x101), FillBlock((byte)value));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static SmallStruct Create(int value) => new SmallStruct { Value = (ushort)value };
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int StoreParameter(SmallStruct s)
++    {
++        short x = 0;
++        Unsafe.As<short, SmallStruct>(ref x) = s;
++        return x;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int StoreCall(int value)
++    {
++        short x = 0;
++        Unsafe.As<short, SmallStruct>(ref x) = Create(value);
++        return x;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int FillBlock(byte value)
++    {
++        short x = 0;
++        Unsafe.InitBlockUnaligned(ref Unsafe.As<short, byte>(ref x), value, sizeof(short));
++        return x;
++    }
++}

@@ -1,0 +1,110 @@
+"""--part new: one new official test, before (it has to fail) and after with several settings.
+--part suite: the official tests of the JIT with the change. What fails runs again with the JIT from before, only what passes there counts"""
+import argparse, collections, hashlib, json, os, pathlib, platform, re, shutil, signal, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+p = argparse.ArgumentParser()
+for name in ("repo", "phase", "out", "core-root", "tests"):
+    p.add_argument(f"--{name}")
+p.add_argument("--part", required=True)
+a = p.parse_args()
+WINDOWS, MAC, AFTER = os.name == "nt", sys.platform == "darwin", a.phase == "after"
+root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
+out = pathlib.Path(a.out).resolve() / a.phase
+out.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from evidence import Evidence
+evidence = Evidence(out, [root, root / "PDB"], reports=20)
+JIT = "clrjit.dll" if WINDOWS else "libclrjit.dylib" if MAC else "libclrjit.so"
+ENDING = ".cmd" if WINDOWS else ".sh"
+print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs,", JIT, hashlib.sha256((root / JIT).read_bytes()).hexdigest()[:16], subprocess.run(["git", "log", "-1", "--format=%H %s"], cwd=a.repo, capture_output=True, text=True).stdout, flush=True)
+base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+base.update(CORE_ROOT=str(root), CORE_LIBRARIES=str(root), DOTNET_DbgEnableMiniDump="0")
+
+
+def run(command, cwd, name, settings={}, limit=3000, folder=None):
+    log = out / (re.sub(r"[^\w.=]+", "-", name) + ".log")
+    environment = {**base, **settings, **({"CORE_ROOT": str(folder), "CORE_LIBRARIES": str(folder)} if folder else {})}
+    with open(log, "wb") as f:
+        q = subprocess.Popen([str(c) for c in command], cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
+        try:
+            code = q.wait(limit)
+        except subprocess.TimeoutExpired:
+            code = "timeout"
+            evidence.hang(q.pid, name, log)
+            if WINDOWS:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True)
+            else:
+                try:
+                    os.killpg(q.pid, signal.SIGKILL)
+                except (PermissionError, ProcessLookupError):
+                    pass
+            q.wait()
+    return code, log.read_text(errors="replace")
+
+
+def finish(result):
+    (out / "summary.md").write_text(result + "\n", encoding="utf-8")
+    print(result)
+    sys.exit("NOT" in result)
+
+
+scripts = sorted(s for s in tests.rglob("*" + ENDING) if root not in s.parents and s.with_suffix(".dll").exists())
+shell = ["cmd", "/d", "/c"] if WINDOWS else ["bash"]
+if a.part == "new":
+    TEST = "Runtime_SmallLocalStore"
+    script = next(s for s in scripts if s.stem == "Regression_ro_2")
+    direct = [root / ("corerun.exe" if WINDOWS else "corerun"), script.with_suffix(".dll"), TEST]
+    CASES = {"default": {}, "TieredCompilation=0": {"DOTNET_TieredCompilation": "0"}, "JITMinOpts=1": {"DOTNET_JITMinOpts": "1"}, "JitStress=2": {"DOTNET_JitStress": "2"}, "precompiled": {"RunCrossGen2": "1"}}
+    states = {}
+    for name, settings in CASES.items():
+        code, text = run([*shell, script] if name == "precompiled" else direct, script.parent, name, settings)
+        passed, failed = (len(re.findall(rf"{word} test: .*{TEST}", text)) for word in ("Passed", "Failed"))
+        states[name] = "pass" if passed == 2 and not failed and (code == 0 or code == 100) else f"FAIL {code}, passed {passed}, failed {failed}" if name != "precompiled" else f"FAIL, passed {passed}, failed {failed}, exit code of all tests {code}"
+        if name == "precompiled" and passed == 2 and not failed:
+            states[name] = "pass"  # The other tests of the project don't count here
+        lines = [l for l in text.splitlines() if TEST in l or "expected" in l.lower() or "actual" in l.lower()]
+        print(f"=== {name}: {states[name]}", *lines[:20], sep="\n", flush=True)
+    if AFTER:
+        finish(f"RESULT: {'all pass' if set(states.values()) == {'pass'} else 'NOT as expected'}, {states}")
+    finish(f"RESULT: {'the test fails' if states['TieredCompilation=0'] != 'pass' else 'NOT as expected'}, {states}")
+old = root.parent / "Core_Root_before"
+if not AFTER:
+    shutil.copy2(root / JIT, tests / "jit-before")
+    finish("RESULT: the JIT before the change is kept")
+counts, bad = collections.Counter(), {}
+
+
+def suite(s, folder=None):
+    name = "-".join(s.relative_to(tests).with_suffix("").parts[-3:]) + (" before" if folder else "")
+    began = time.time()
+    code, text = run([*shell, s], s.parent, name, folder=folder)
+    failed = {m for m in re.findall(r"Failed test: (.*)", text)}
+    good = code == 0 and not failed
+    print(name, "ok" if good else f"FAIL {code} {sorted(failed)[:6]}", len(re.findall(r"Passed test: ", text)), "tests", f"{time.time() - began:.0f} s", flush=True)
+    return code, failed, len(re.findall(r"Passed test: ", text)), text, name
+
+
+def one(s):
+    code, failed, passed, text, name = suite(s)
+    counts["programs"] += 1
+    counts["tests"] += passed
+    if code != 0 or failed:
+        bad[s] = (code, failed)
+    else:
+        (out / (re.sub(r"[^\w.=]+", "-", name) + ".log")).unlink()
+
+
+print(len(scripts), "programs", flush=True)
+with ThreadPoolExecutor(3) as pool:
+    list(pool.map(one, scripts))
+worse = {}
+if bad:
+    shutil.copytree(root, old)
+    (old / JIT).unlink()
+    shutil.copy2(tests / "jit-before", old / JIT)
+    for s, (code, failed) in bad.items():
+        code2, failed2, _, _, name = suite(s, old)
+        if failed - failed2 or (code2 == 0) or (not failed and code != code2):
+            worse[name] = (code, sorted(failed - failed2)[:10], code2)
+finish(f"RESULT: {'nothing is worse' if not worse and len(scripts) >= 20 else 'NOT as expected'}, {counts['programs']} programs with {counts['tests']} passed tests, {len(bad)} fail with the change, only with it: {worse}, fail with both: {[s.stem for s in bad if s.stem not in ' '.join(worse)]}")

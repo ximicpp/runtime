@@ -1,11 +1,31 @@
 [
  {
-  "task": "stack-trace-win-release",
+  "task": "small-local-store",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "small-local-store",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "stack-trace-win-release",
+  "task": "small-local-store",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "small-local-store-suite",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "small-local-store-suite",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "small-local-store-suite",
   "arch": "arm64",
   "os": "windows-11-arm"
  }
