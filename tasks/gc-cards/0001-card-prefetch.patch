@@ -1,0 +1,120 @@
+diff --git a/src/coreclr/gc/card_table.cpp b/src/coreclr/gc/card_table.cpp
+index 1b755a3e477..f5783aff9e4 100644
+--- a/src/coreclr/gc/card_table.cpp
++++ b/src/coreclr/gc/card_table.cpp
+@@ -1561,6 +1561,7 @@ uint8_t* gc_heap::find_first_object (uint8_t* start, uint8_t* first_object)
+ 
+     assert (Align (size (o)) >= Align (min_obj_size));
+     uint8_t*  next_o = o + Align (size (o));
++    walk_first_object_size = next_o - o;
+     size_t curr_cl = (size_t)next_o / brick_size;
+     size_t min_cl = (size_t)first_object / brick_size;
+ 
+@@ -1704,6 +1705,55 @@ BOOL gc_heap::find_card_dword (size_t& cardw, size_t cardw_end)
+ 
+ #endif //CARD_BUNDLE
+ 
++// Looks for the next set card after end_card, but not far, and fetches the memory that will be read for it:
++// find_first_object walks from the last object of the brick before to the card.
++void gc_heap::prefetch_next_card (uint32_t* card_table, size_t end_card, size_t card_word_end)
++{
++    const size_t max_words = 64;
++    const size_t line_size = 64;
++
++    size_t cardw = card_word (end_card);
++    size_t cardw_end = min (card_word_end, cardw + max_words);
++    if (cardw >= cardw_end)
++    {
++        return;
++    }
++
++    uint32_t card_word_value = card_table[cardw] & (~0u << card_bit (end_card));
++    while (card_word_value == 0)
++    {
++        if (++cardw >= cardw_end)
++        {
++            return;
++        }
++        card_word_value = card_table[cardw];
++    }
++
++    uint32_t bit_index;
++    minipal_bit_scan_forward (&bit_index, card_word_value);
++    uint8_t* start = card_address (cardw * card_word_width + bit_index);
++
++    // The card first, then the walk to it. Prefetching memory that isn't committed does nothing.
++    for (size_t offset = 0; offset < card_size; offset += line_size)
++    {
++        Prefetch (start + offset);
++    }
++
++    // A brick without an object start has a negative entry, a brick of UOH objects has 0
++    size_t brick = brick_of (start);
++    int brick_entry = (brick > 0) ? get_brick_entry (brick - 1) : 0;
++    if (brick_entry > 0)
++    {
++        // Only the first line of the first object is read. Assume that it is as large as the one of the last walk
++        uint8_t* o = brick_address (brick - 1) + brick_entry - 1;
++        Prefetch (o);
++        for (uint8_t* line = o + walk_first_object_size; line < start; line += line_size)
++        {
++            Prefetch (line);
++        }
++    }
++}
++
+ // Find cards that are set between two points in a card table.
+ // Parameters
+ //     card_table    : The card table.
+@@ -1808,6 +1858,7 @@ BOOL gc_heap::find_card(uint32_t* card_table,
+     } while (card_word_value & 1);
+ 
+     end_card = (last_card_word - &card_table [0])* card_word_width + bit_position;
++    prefetch_next_card (card_table, end_card, card_word_end);
+ 
+     //dprintf (3, ("find_card: [%zx, %zx[ set", card, end_card));
+     dprintf (3, ("fc: [%zx, %zx[", card, end_card));
+diff --git a/src/coreclr/gc/gc.cpp b/src/coreclr/gc/gc.cpp
+index aba552832a4..0c2113f3a62 100644
+--- a/src/coreclr/gc/gc.cpp
++++ b/src/coreclr/gc/gc.cpp
+@@ -1381,6 +1381,8 @@ BOOL        gc_heap::gen0_bricks_cleared = FALSE;
+ 
+ int         gc_heap::gen0_must_clear_bricks = 0;
+ 
++size_t      gc_heap::walk_first_object_size = 0;
++
+ #ifdef FEATURE_PREMORTEM_FINALIZATION
+ CFinalize*  gc_heap::finalize_queue = 0;
+ #endif // FEATURE_PREMORTEM_FINALIZATION
+@@ -3354,6 +3356,8 @@ gc_heap::init_gc_heap (int h_number)
+ 
+     gen0_must_clear_bricks = 0;
+ 
++    walk_first_object_size = 0;
++
+     allocation_quantum = CLR_SIZE;
+ 
+     more_space_lock_soh = gc_lock;
+diff --git a/src/coreclr/gc/gcpriv.h b/src/coreclr/gc/gcpriv.h
+index adf9b513380..aeb624cfdde 100644
+--- a/src/coreclr/gc/gcpriv.h
++++ b/src/coreclr/gc/gcpriv.h
+@@ -2548,6 +2548,7 @@ private:
+ 
+ #endif //CARD_BUNDLE
+ 
++    PER_HEAP_METHOD void prefetch_next_card (uint32_t* card_table, size_t end_card, size_t card_word_end);
+     PER_HEAP_METHOD BOOL find_card (uint32_t* card_table, size_t& card,
+                     size_t card_word_end, size_t& end_card);
+     PER_HEAP_METHOD BOOL grow_heap_segment (heap_segment* seg, uint8_t* high_address, bool* hard_limit_exceeded_p=NULL);
+@@ -3824,6 +3825,9 @@ private:
+     // It only affects perf.
+     PER_HEAP_FIELD_MAINTAINED int gen0_must_clear_bricks;
+ 
++    // Size of the object where the last walk of find_first_object began
++    PER_HEAP_FIELD_MAINTAINED size_t walk_first_object_size;
++
+     // This is maintained as BGC can indicate regions to add to it and the next blocking GC will thread
+     // these regions to this list. A blocking GC can also add to this list. Regions on this list will be
+     // freed later during that GC.

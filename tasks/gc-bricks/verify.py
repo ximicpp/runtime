@@ -8,6 +8,7 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--release", action="store_true")
 p.add_argument("--only-time", action="store_true")
+p.add_argument("--cards", action="store_true", help="cards.py instead of bricks.py")
 p.add_argument("--minutes", type=int, default=110, help="after that no more GC tests are started")
 a = p.parse_args()
 WINDOWS, here = os.name == "nt", pathlib.Path(__file__).resolve().parent
@@ -35,9 +36,10 @@ def say(text):
 
 
 def bricks(what, *roots, limit=5400):
-    began, log = time.time(), out / f"bricks-{what}.txt"
+    program = "cards" if a.cards else "bricks"
+    began, log = time.time(), out / f"{program}-{what}.txt"
     with open(log, "wb") as f:
-        q = subprocess.Popen([sys.executable, "-u", str(here / "bricks.py"), what, *map(str, roots), "--dotnet", str(pathlib.Path(a.repo).resolve() / ".dotnet"), "--work", str(pathlib.Path(tempfile.gettempdir()) / "bricks")], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        q = subprocess.Popen([sys.executable, "-u", str(here / f"{program}.py"), what, *map(str, roots), "--dotnet", str(pathlib.Path(a.repo).resolve() / ".dotnet"), "--work", str(pathlib.Path(tempfile.gettempdir()) / "bricks")], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
         try:
             code = q.wait(limit)
         except subprocess.TimeoutExpired:
@@ -45,9 +47,9 @@ def bricks(what, *roots, limit=5400):
             q.kill()
     text = log.read_text(errors="replace")
     ok = len(re.findall(r"(?m)^ok  ", text))
-    print(f"=== bricks.py {what}", text, "=== END", sep="\n", flush=True)
-    say(f"- bricks.py {what}: exit code {code}, {ok} lines ok, {len(re.findall(r'(?m)^FAIL', text))} FAIL, {time.time() - began:.0f} s")
-    if code or {"check": 34, "byref": 12}.get(what, 0) != ok:
+    print(f"=== {program}.py {what}", text, "=== END", sep="\n", flush=True)
+    say(f"- {program}.py {what}: exit code {code}, {ok} lines ok, {len(re.findall(r'(?m)^FAIL', text))} FAIL, {time.time() - began:.0f} s")
+    if code or {"check": 27 if a.cards else 34, "byref": 12}.get(what, 0) != ok:
         wrong.append(what)
         evidence.crash(f"bricks {what}", began, log, wait=5)
 
