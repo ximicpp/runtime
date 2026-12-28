@@ -3,7 +3,7 @@ forceinlining.*PositiveCases	expects inlining	count,debug,look,count3,stress
 arrres_il_r	expects that an object dies right after its last use	count,debug,look,count3,stress
 Runtime_135557	expects optimized code	debug,stress,osr1,osr3
 GuardedDevirtualization.*badinlinee	expects optimized code	debug,stress,osr1,osr3
-async\.async-versions	the native JIT rejects its IL as well	own,count,full,debug,look,look2,count3,stress
+async\.async-versions	the native JIT rejects its IL as well	own,asis,count,full,debug,look,look2,count3,stress
 InterpreterOptimizer_(Synchronous|Background)$	expects optimized code	debug,stress
 InterpreterCrashReport$	expects optimized code	debug
 localloc_operand_[dr]$	invalid IL (prefix before a wrong instruction): the native JIT rejects it as well, only the original compiler accepts it; disabled in the repository	own,count,full,debug,look,look2,count3,stress
