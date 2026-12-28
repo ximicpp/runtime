@@ -7,9 +7,10 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--runs", default="20,5,5")
 p.add_argument("--direct", nargs="*", default=[], help="stackoverflow.dll itself with these arguments, 5 times each")
+p.add_argument("--second", default="", metavar="FILE", help="Unix: after that the same again with this change on top")
 a = p.parse_args()
 RUNS = [int(x) for x in a.runs.split(",")]
-MAC, AFTER = sys.platform == "darwin", a.phase == "after"
+MAC, AFTER = sys.platform == "darwin", a.phase.startswith("after")
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
@@ -55,7 +56,7 @@ for mode, count in zip(("jit", "mode1", "mode3"), RUNS):
 direct, wanted = [], next(iter(program.parent.rglob("stackoverflow.dll")), None) or next(f for f in sorted(tests.rglob("stackoverflow.dll")) if root not in f.parents and "obj" not in f.parts)
 for arguments in a.direct:  # "3:smallframe secondary" is with InterpMode=3
     mode, _, words = arguments.rpartition(":")
-    codes = collections.Counter()
+    codes, direct_began = collections.Counter(), time.time()
     for i in range(1, 6):
         try:
             r = subprocess.run([str(root / "corerun"), wanted.name, *words.split()], cwd=wanted.parent, env={**base, **({"DOTNET_InterpMode": mode} if mode else {})}, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
@@ -67,6 +68,12 @@ for arguments in a.direct:  # "3:smallframe secondary" is with InterpMode=3
         codes[f"exit code {code}, {kind}"] += 1
         if i == 1:
             print(f"=== stackoverflow.dll {arguments}: exit code {code}", text[:1500], "=== END", sep="\n", flush=True)
+    if MAC and any("exit code -11" in c for c in codes):
+        time.sleep(20)  # the system writes its reports later
+        reports = [f for f in (pathlib.Path.home() / "Library/Logs/DiagnosticReports").glob("corerun*.ips") if f.stat().st_mtime > direct_began]
+        for f in sorted(reports, key=lambda f: f.stat().st_mtime)[-2:]:
+            (out / f"report-{arguments.replace(' ', '-').replace(':', '-')}-{f.name}").write_bytes(f.read_bytes())
+        print(len(reports), "crash reports of the system", flush=True)
     direct.append(f"- {a.phase}, stackoverflow.dll {arguments}: {dict(codes)}")
     print(direct[-1], flush=True)
 table = collections.Counter(results.values())
@@ -75,4 +82,25 @@ good = all(c == 100 for _, c, _, _ in results.values()) and len(results) == sum(
 result = f"RESULT: {('all pass' if good else 'NOT all pass') if AFTER else 'main'}, {text}"
 (out / "summary.md").write_text("\n".join([*direct, result]) + "\n")
 print(result)
+if a.second and a.phase == "after":
+    # The whole test again with one more change
+    repo = pathlib.Path(a.repo).resolve()
+    change = next((pathlib.Path(__file__).resolve().parent.parent).glob(f"*/{a.second}"))
+    subprocess.run(["git", "apply", "--verbose", str(change)], cwd=repo, check=True)
+    machine = "arm64" if platform.machine() in ("arm64", "aarch64") else "x64"
+    subprocess.run(["./build.sh", "-s", "clr.runtime", "-rc", "Checked", "-lc", "Release", "-arch", machine], cwd=repo, check=True)
+    name = "libcoreclr.dylib" if MAC else "libcoreclr.so"
+    new = next((repo / "artifacts/bin/coreclr").glob(f"*.{machine}.Checked/{name}")).read_bytes()
+    if new == (root / name).read_bytes():
+        sys.exit("RESULT: NOT built again with the second change")
+    (root / name).unlink()
+    (root / name).write_bytes(new)
+    (root / name).chmod(0o755)
+    here = [x for i, x in enumerate(sys.argv[1:]) if x != "--second" and sys.argv[i] != "--second"]
+    here[here.index("--phase") + 1] = "after-second"
+    r = subprocess.run([sys.executable, "-u", __file__, *here], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print(r.stdout.replace("RESULT:", "SECOND RESULT:"), flush=True)
+    second = [l for l in r.stdout.splitlines() if l.startswith("RESULT:")][-1:] or ["no result"]
+    result += " | with the second change: " + second[0]
+    print(result)
 sys.exit("NOT" in result)

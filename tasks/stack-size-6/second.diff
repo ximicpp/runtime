@@ -1,0 +1,147 @@
+diff --git a/src/coreclr/vm/amd64/asmhelpers.S b/src/coreclr/vm/amd64/asmhelpers.S
+index 3aee9caf7f6..3d9c72d512e 100644
+--- a/src/coreclr/vm/amd64/asmhelpers.S
++++ b/src/coreclr/vm/amd64/asmhelpers.S
+@@ -1643,9 +1643,9 @@ LEAF_END Load_XMM7, _TEXT
+ NESTED_ENTRY CallJittedMethodRetVoid, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rax // align
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1661,9 +1661,9 @@ NESTED_END CallJittedMethodRetVoid, _TEXT
+ NESTED_ENTRY CallJittedMethodRetBuffRDI, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rax // align
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1680,9 +1680,9 @@ NESTED_END CallJittedMethodRetBuffRDI, _TEXT
+ NESTED_ENTRY CallJittedMethodRetBuffRSI, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rax // align
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1699,9 +1699,9 @@ NESTED_END CallJittedMethodRetBuffRSI, _TEXT
+ NESTED_ENTRY CallJittedMethodRetDouble, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1719,9 +1719,9 @@ NESTED_END CallJittedMethodRetDouble, _TEXT
+ NESTED_ENTRY CallJittedMethodRetI1, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1740,9 +1740,9 @@ NESTED_END CallJittedMethodRetI1, _TEXT
+ NESTED_ENTRY CallJittedMethodRetI2, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1761,9 +1761,9 @@ NESTED_END CallJittedMethodRetI2, _TEXT
+ NESTED_ENTRY CallJittedMethodRetI8, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1781,9 +1781,9 @@ NESTED_END CallJittedMethodRetI8, _TEXT
+ NESTED_ENTRY CallJittedMethodRetU1, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1802,9 +1802,9 @@ NESTED_END CallJittedMethodRetU1, _TEXT
+ NESTED_ENTRY CallJittedMethodRetU2, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1823,9 +1823,9 @@ NESTED_END CallJittedMethodRetU2, _TEXT
+ NESTED_ENTRY CallJittedMethodRetI8I8, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1844,9 +1844,9 @@ NESTED_END CallJittedMethodRetI8I8, _TEXT
+ NESTED_ENTRY CallJittedMethodRetI8Double, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1865,9 +1865,9 @@ NESTED_END CallJittedMethodRetI8Double, _TEXT
+ NESTED_ENTRY CallJittedMethodRetDoubleI8, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
+@@ -1886,9 +1886,9 @@ NESTED_END CallJittedMethodRetDoubleI8, _TEXT
+ NESTED_ENTRY CallJittedMethodRetDoubleDouble, _TEXT, NoHandler
+         push_nonvol_reg rbp
+         mov  rbp, rsp
+-        set_cfa_register rbp, 0
+         push_register r8
+         push_register rdx
++        set_cfa_register rbp, (2*8)
+ END_PROLOGUE
+         sub rsp, rcx // total stack space
+         mov r11, rdi // The routines list
