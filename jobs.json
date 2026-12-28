@@ -1,1 +1,32 @@
-[{"task":"layout-times","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[
+ {
+  "task": "stack-trace-checked",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "stack-trace-checked",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "stack-trace-win-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "stack-trace-win-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "stack-trace-one",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "stack-trace-checked",
+  "arch": "arm64",
+  "os": "macos-26"
+ }
+]

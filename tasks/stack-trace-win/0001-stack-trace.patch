@@ -1,28 +1,3 @@
-diff --git a/src/coreclr/vm/debugdebugger.cpp b/src/coreclr/vm/debugdebugger.cpp
-index 2163940f86c..b79ea2ea06a 100644
---- a/src/coreclr/vm/debugdebugger.cpp
-+++ b/src/coreclr/vm/debugdebugger.cpp
-@@ -545,7 +545,7 @@ extern "C" void QCALLTYPE StackTrace_GetStackFrames(
-                 iNumDynamics++;
-             }
-             else
--            if (pMethod->GetMethodTable()->Collectible())
-+            if (pMethod->IsCollectible())
-             {
-                 iNumDynamics++;
-             }
-@@ -607,9 +607,9 @@ extern "C" void QCALLTYPE StackTrace_GetStackFrames(
- 
-                     ((PTRARRAYREF)gc.pStackFrameHelper->dynamicMethods)->SetAt(iCurDynamic++, pResolver);
-                 }
--                else if (pMethod->GetMethodTable()->Collectible())
-+                else if (pMethod->IsCollectible())
-                 {
--                    OBJECTREF pLoaderAllocator = pMethod->GetMethodTable()->GetLoaderAllocator()->GetExposedObject();
-+                    OBJECTREF pLoaderAllocator = pMethod->GetLoaderAllocator()->GetExposedObject();
-                     _ASSERTE(pLoaderAllocator != NULL);
-                     ((PTRARRAYREF)gc.pStackFrameHelper->dynamicMethods)->SetAt(iCurDynamic++, pLoaderAllocator);
-                 }
 diff --git a/src/coreclr/vm/excep.cpp b/src/coreclr/vm/excep.cpp
 index 69c00634cea..c375e67d51e 100644
 --- a/src/coreclr/vm/excep.cpp

@@ -9,6 +9,7 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 p.add_argument("--new", required=True)
 p.add_argument("--at-least", type=int, default=30)
 p.add_argument("--modes", default="jit,1,3")
+p.add_argument("--only-new", action="store_true")
 a = p.parse_args()
 WINDOWS, MAC, AFTER = os.name == "nt", sys.platform == "darwin", a.phase == "after"
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -26,7 +27,7 @@ results = {}
 
 def run(job):
     script, mode = job
-    name, began = f"{script.stem} {mode}", time.time()
+    name, began = f"{script.stem if names[script.stem.lower()] == 1 else script.parent.name + chr(47) + script.stem} {mode}", time.time()
     log = out / (re.sub(r"[^\w.=]+", "-", name) + ".log")
     with open(log, "wb") as f:
         q = subprocess.Popen([*(["cmd", "/d", "/c"] if WINDOWS else ["bash"]), str(script)], cwd=script.parent, env={**base, **({} if mode == "jit" else {"DOTNET_InterpMode": mode})}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
@@ -54,7 +55,9 @@ def run(job):
 
 
 scripts = sorted(s for s in tests.rglob("*.cmd" if WINDOWS else "*.sh") if root not in s.parents and s.with_suffix(".dll").exists())
-names = collections.Counter(s.stem for s in scripts)
+names = collections.Counter(s.stem.lower() for s in scripts)
+if a.only_new:
+    scripts, a.at_least = [s for s in scripts if s.stem == a.new], 1
 print(len(scripts), "tests, names that exist twice:", [n for n, c in names.items() if c > 1], flush=True)
 for mode in a.modes.split(","):
     with ThreadPoolExecutor(3) as pool:
