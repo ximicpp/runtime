@@ -44,8 +44,10 @@ def run(title, name, env, script):
 
 
 text = run("new test", NEW, {}, True)
+# The .cmd scripts use delayed expansion, which takes the "!" out of the test's DOTNET_Interpreter. So also without the script
+direct = run("new test without its script", NEW, OWN, False)
 if AFTER:
-    ok = re.search(r"(?m)^play: the main thread compiled 0 methods", text) and re.search(r"(?m)^play-again: the main thread compiled 0 methods", text)
+    ok = all(re.search(rf"(?m)^{x}: the main thread compiled 0 methods", t) for x in ("play", "play-again") for t in (text, direct))
     for title, env in (("new test InterpMode=1", {**OWN, "DOTNET_InterpMode": "1"}), ("new test InterpMode=3", {**OWN, "DOTNET_InterpMode": "3"}), ("new test JIT", {}), ("new test TieredCompilation=0", {**OWN, "DOTNET_TieredCompilation": "0"})):
         run(title, NEW, env, False)
     for name in ("BasicTestWithMcj", "McjRecorderTimeoutBeforeStop"):
@@ -54,8 +56,8 @@ if AFTER:
     good = ok and set(states.values()) == {"pass"}
     result = f"RESULT: {'all pass' if good else 'NOT as expected'}, play and play-again {'0 methods' if ok else 'NOT 0 methods'}, {states}"
 else:
-    count = re.search(r"play-again: the main thread compiled (\d+) methods", text)
-    good = states["new test"] != "pass" and count and count[1] == "4"
+    count = re.search(r"play-again: the main thread compiled (\d+) methods", direct)
+    good = states["new test without its script"] != "pass" and count and count[1] == "4"
     result = f"RESULT: {'the test fails on main' if good else 'NOT as expected on main'}, {states}, play-again {count[1] if count else 'not found'} methods"
 (out / "summary.md").write_text(result + "\n", encoding="utf-8")
 print(result)

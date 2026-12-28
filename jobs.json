@@ -1,1 +1,12 @@
-[{"task": "host-fix2-259", "arch": "x64", "os": "windows-2022"}]
+[
+ {
+  "task": "mcj-interpreted",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "mcj-interpreted",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ }
+]
