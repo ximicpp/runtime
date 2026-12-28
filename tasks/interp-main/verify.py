@@ -54,6 +54,7 @@ p.add_argument("--only", default="", metavar="TESTS", help="only these tests, th
 p.add_argument("--every-mode-for", default="", metavar="TESTS", help="run these tests in every mode, not only with the optimizer")
 p.add_argument("--memory", type=float, default=0, metavar="GB", help="Linux: show the memory of each test and stop a test that needs more than this")
 p.add_argument("--part", default="0/1", metavar="N/ALL", help="only every ALL-th test, from the N-th on")
+p.add_argument("--group-test", help="GROUP:TEST, one test of a merged group")
 a = p.parse_args()
 WINDOWS = os.name == "nt"
 # Not from platform.machine(), Python can be an emulated x64 program
@@ -1132,6 +1133,18 @@ for name, dll in programs.items():
         print(notes[-1], flush=True)
         if not ok or not ran:
             failures.append(f"{last}/without-tiering")
+if a.group_test:
+    group, test = a.group_test.split(":")
+    dll = next((f for f in sorted(pathlib.Path(a.tests).resolve().rglob(f"{group}.dll")) if core_root not in f.parents and "obj" not in f.parts), None)
+    for title, settings in (("JIT, TieredCompilation=0", {"DOTNET_TieredCompilation": "0"}), ("interpreted, optimized at the first call", {"DOTNET_InterpMode": "1", "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"})):
+        count += 1
+        clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+        r = subprocess.run([str(core_root / ("corerun.exe" if WINDOWS else "corerun")), str(dll), test], cwd=dll.parent if dll else None, env={**clean, **settings, "CORE_ROOT": str(core_root), "DOTNET_DbgEnableMiniDump": "0"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
+        passed, failed = (len(re.findall(rf"{word} test: .*{test}", r.stdout)) for word in ("Passed", "Failed"))
+        notes.append(f"- {test}, {title}: {passed} passed, {failed} failed, exit code {r.returncode}")
+        print(notes[-1], r.stdout[-1500:] if failed or not passed else "", flush=True)
+        if failed or not passed:
+            failures.append(f"{test}/{title}")
 for name, wanted in (("--repeat", a.repeat[0]), ("--jit-too", a.jit_too), ("--ahead-repeat", a.ahead_repeat[0])):
     if wanted and wanted not in {n.split(".")[-1] for n in programs}:
         failures.append(f"{wanted} was not built")
