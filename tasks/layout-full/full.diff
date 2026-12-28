@@ -1,0 +1,119 @@
+diff --git a/src/coreclr/vm/peimage.cpp b/src/coreclr/vm/peimage.cpp
+index ffe42c1aeac..ea8345bd30c 100644
+--- a/src/coreclr/vm/peimage.cpp
++++ b/src/coreclr/vm/peimage.cpp
+@@ -608,7 +608,8 @@ void PEImage::SetLayout(DWORD dwLayout, PEImageLayout* pLayout)
+     _ASSERTE(m_pLayoutLock->IsWriterLock());
+     _ASSERTE(m_pLayouts[dwLayout] == NULL);
+ 
+-    m_pLayouts[dwLayout] = pLayout;
++    // Other threads read the slot without the lock, so the layout has to be initialized before it is visible
++    VolatileStore(&m_pLayouts[dwLayout], pLayout);
+ }
+ 
+ PTR_PEImageLayout PEImage::GetOrCreateLayoutInternal(DWORD imageLayoutMask)
+@@ -819,11 +820,9 @@ BOOL PEImage::IsPtrInImage(PTR_CVOID data)
+ 
+     for (int i = 0; i < IMAGE_COUNT; i++)
+     {
+-        if (m_pLayouts[i] != NULL)
+-        {
+-            if (m_pLayouts[i]->PointerInPE(data))
+-                return TRUE;
+-        }
++        PTR_PEImageLayout pLayout = LoadLayoutSlot(i);
++        if (pLayout != NULL && pLayout->PointerInPE(data))
++            return TRUE;
+     }
+ 
+     return FALSE;
+diff --git a/src/coreclr/vm/peimage.h b/src/coreclr/vm/peimage.h
+index d8258129164..defefbf292d 100644
+--- a/src/coreclr/vm/peimage.h
++++ b/src/coreclr/vm/peimage.h
+@@ -200,6 +200,9 @@ private:
+     // Get an existing layout corresponding to the mask, no AddRef
+     PTR_PEImageLayout GetExistingLayoutInternal(DWORD imageLayoutMask);
+ 
++    // Read a layout slot without taking m_pLayoutLock
++    PTR_PEImageLayout LoadLayoutSlot(DWORD dwLayout);
++
+     void OpenMDImport();
+     // ------------------------------------------------------------
+     // Private routines
+diff --git a/src/coreclr/vm/peimage.inl b/src/coreclr/vm/peimage.inl
+index b329a98d81a..e4d79308a52 100644
+--- a/src/coreclr/vm/peimage.inl
++++ b/src/coreclr/vm/peimage.inl
+@@ -128,6 +128,16 @@ inline BOOL PEImage::IsFile()
+     return !IsExternalData() && !GetPathToLoad().IsEmpty();
+ }
+ 
++// Layouts are published by SetLayout under m_pLayoutLock, but read without the lock.
++inline PTR_PEImageLayout PEImage::LoadLayoutSlot(DWORD dwLayout)
++{
++    LIMITED_METHOD_CONTRACT;
++    SUPPORTS_DAC;
++    _ASSERTE(dwLayout < IMAGE_COUNT);
++
++    return VolatileLoad(&m_pLayouts[dwLayout]);
++}
++
+ //
+ // GetExistingLayout - get an layout corresponding to the specified mask, or null if none.
+ // Does not take any locks or call AddRef.
+@@ -148,9 +158,9 @@ inline PTR_PEImageLayout PEImage::GetExistingLayoutInternal(DWORD imageLayoutMas
+     PTR_PEImageLayout pRetVal = NULL;
+ 
+     if (imageLayoutMask&PEImageLayout::LAYOUT_LOADED)
+-        pRetVal=m_pLayouts[IMAGE_LOADED];
++        pRetVal=LoadLayoutSlot(IMAGE_LOADED);
+     if (pRetVal==NULL && (imageLayoutMask & PEImageLayout::LAYOUT_FLAT))
+-        pRetVal=m_pLayouts[IMAGE_FLAT];
++        pRetVal=LoadLayoutSlot(IMAGE_FLAT);
+ 
+     return pRetVal;
+ }
+@@ -161,9 +171,9 @@ inline BOOL PEImage::HasLoadedLayout()
+     LIMITED_METHOD_CONTRACT;
+     SUPPORTS_DAC;
+ #ifdef PEIMAGE_FLAT_LAYOUT_ONLY
+-    return m_pLayouts[IMAGE_FLAT]!=NULL;
++    return LoadLayoutSlot(IMAGE_FLAT)!=NULL;
+ #else
+-    return m_pLayouts[IMAGE_LOADED]!=NULL;
++    return LoadLayoutSlot(IMAGE_LOADED)!=NULL;
+ #endif
+ }
+ 
+@@ -175,8 +185,9 @@ inline PTR_PEImageLayout PEImage::GetLoadedLayout()
+     LIMITED_METHOD_CONTRACT;
+     SUPPORTS_DAC;
+ 
+-    _ASSERTE(m_pLayouts[IMAGE_LOADED] != NULL);
+-    return m_pLayouts[IMAGE_LOADED];
++    PTR_PEImageLayout pLayout = LoadLayoutSlot(IMAGE_LOADED);
++    _ASSERTE(pLayout != NULL);
++    return pLayout;
+ }
+ 
+ inline PTR_PEImageLayout PEImage::GetFlatLayout()
+@@ -184,14 +195,15 @@ inline PTR_PEImageLayout PEImage::GetFlatLayout()
+     LIMITED_METHOD_CONTRACT;
+     SUPPORTS_DAC;
+ 
+-    _ASSERTE(m_pLayouts[IMAGE_FLAT] != NULL);
+-    return m_pLayouts[IMAGE_FLAT];
++    PTR_PEImageLayout pLayout = LoadLayoutSlot(IMAGE_FLAT);
++    _ASSERTE(pLayout != NULL);
++    return pLayout;
+ }
+ 
+ inline BOOL PEImage::IsOpened()
+ {
+     LIMITED_METHOD_CONTRACT;
+-    return m_pLayouts[IMAGE_LOADED]!=NULL || m_pLayouts[IMAGE_FLAT] !=NULL;
++    return LoadLayoutSlot(IMAGE_LOADED)!=NULL || LoadLayoutSlot(IMAGE_FLAT)!=NULL;
+ }
+ 
+ inline BOOL PEImage::HasHeaders()

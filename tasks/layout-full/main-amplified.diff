@@ -1,0 +1,85 @@
+diff --git a/src/coreclr/vm/peimage.cpp b/src/coreclr/vm/peimage.cpp
+index ffe42c1ae..ffeab4dc9 100644
+--- a/src/coreclr/vm/peimage.cpp
++++ b/src/coreclr/vm/peimage.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "common.h"
+ 
++#include <minipal/time.h>
+ #include "peimage.h"
+ #include "eeconfig.h"
+ #include <objbase.h>
+@@ -556,7 +557,8 @@ PEImage::PEImage(const WCHAR* path):
+     m_hFile(VMToOSInterface::InvalidFileHandle),
+     m_dwPEKind(0),
+     m_dwMachine(0),
+-    m_pMDImport(NULL)
++    m_pMDImport(NULL),
++    m_testArrivals(0)
+ {
+     CONTRACTL
+     {
+@@ -582,6 +584,18 @@ PTR_PEImageLayout PEImage::GetOrCreateLayout(DWORD imageLayoutMask)
+     // Note: we use reader-writer lock, but only writes are synchronized.
+     PTR_PEImageLayout pRetVal = GetExistingLayoutInternal(imageLayoutMask);
+ 
++#ifndef DACCESS_COMPILE
++    if (pRetVal == NULL && (TestFlags() & 2) && (imageLayoutMask & PEImageLayout::LAYOUT_FLAT) && InterlockedIncrement(&m_testArrivals) > 1)
++    {
++        int64_t end = minipal_hires_ticks() + minipal_hires_tick_frequency() / 1000;
++        do
++        {
++            for (int i = 0; i < 64 && pRetVal == NULL; i++)
++                pRetVal = *(PEImageLayout* volatile*)&m_pLayouts[IMAGE_FLAT];
++        } while (pRetVal == NULL && minipal_hires_ticks() < end);
++    }
++#endif
++
+     if (pRetVal == NULL)
+     {
+ #ifndef DACCESS_COMPILE
+diff --git a/src/coreclr/vm/peimage.h b/src/coreclr/vm/peimage.h
+index d82581291..9e2d02c08 100644
+--- a/src/coreclr/vm/peimage.h
++++ b/src/coreclr/vm/peimage.h
+@@ -310,9 +310,19 @@ private:
+         IMAGE_COUNT=2
+     };
+ 
++public:
++    // Test build only. 1: writes to a new layout miss the cache, 2: all threads but the first wait up to 1 ms for a layout before they take the lock.
++    static int TestFlags()
++    {
++        static int s_flags = -1;
++        if (s_flags < 0) { char* v = getenv("QA_LAYOUT_FLAGS"); s_flags = v ? atoi(v) : 0; }
++        return s_flags;
++    }
++private:
+     SimpleRWLock *m_pLayoutLock;
+     PTR_PEImageLayout m_pLayouts[IMAGE_COUNT];
+     IMDInternalImport* m_pMDImport;
++    LONG m_testArrivals;
+ 
+     friend struct cdac_data<PEImage>;
+ };
+diff --git a/src/coreclr/vm/peimagelayout.cpp b/src/coreclr/vm/peimagelayout.cpp
+index 1004eeaa8..b29150c0e 100644
+--- a/src/coreclr/vm/peimagelayout.cpp
++++ b/src/coreclr/vm/peimagelayout.cpp
+@@ -855,6 +855,15 @@ FlatImageLayout::FlatImageLayout(PEImage* pOwner)
+         }
+     }
+ 
++#ifdef TARGET_ARM64
++    // Test build only: the next writes to this object miss the cache and take longer than the write of its address.
++    if (PEImage::TestFlags() & 1)
++    {
++        for (BYTE* p = (BYTE*)((size_t)this & ~(size_t)63); p < (BYTE*)(this + 1); p += 64)
++            __asm__ __volatile__("dc civac, %0" : : "r"(p) : "memory");
++        __asm__ __volatile__("dsb sy" : : : "memory");
++    }
++#endif
+     InitDecoders(addr, (COUNT_T)size);
+ }
+ 

@@ -1,22 +1,17 @@
 [
  {
-  "task": "step-out-fix3",
+  "task": "debugger-interp2",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "step-out-fix3",
-  "arch": "x86",
-  "os": "windows-2022"
+  "task": "debugger-interp2",
+  "arch": "arm64",
+  "os": "windows-11-arm"
  },
  {
-  "task": "step-out-fix3-new",
+  "task": "debugger-interp2",
   "arch": "arm64",
   "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "host-fix-mac",
-  "arch": "arm64",
-  "os": "macos-15"
  }
 ]
