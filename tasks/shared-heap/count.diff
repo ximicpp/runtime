@@ -1,0 +1,19 @@
+diff --git a/src/coreclr/vm/codeman.cpp b/src/coreclr/vm/codeman.cpp
+index 641e3d4ac6e..4d1007599cb 100644
+--- a/src/coreclr/vm/codeman.cpp
++++ b/src/coreclr/vm/codeman.cpp
+@@ -6078,6 +6078,14 @@ void ExecutionManager::DeleteRange(TADDR pStartRange)
+     } CONTRACTL_END;
+ 
+     RangeSection *pCurr = FindCodeRangeWithLock(pStartRange);
++    if ((pCurr->_flags & RangeSection::RANGE_SECTION_RANGELIST) != 0)
++    {
++        static LONG s_n[2][32]; static LONG s_first;
++        struct P { static void Print() { for (int i = 0; i < 32; i++) if (s_n[0][i] + s_n[1][i] != 0) fprintf(stderr, "RANGES kind %d: %d with running threads, %d suspended\n", i, (int)s_n[0][i], (int)s_n[1][i]); } };
++        if (InterlockedExchange(&s_first, 1) == 0) { fprintf(stderr, "RANGES call counting is kind %d\n", (int)STUB_CODE_BLOCK_CALLCOUNTING); atexit([]() { P::Print(); }); }
++        int kind = (int)pCurr->_pRangeList->GetCodeBlockKind();
++        InterlockedIncrement(&s_n[(GetThreadNULLOk() != NULL) && (GetThreadNULLOk() == ThreadSuspend::GetSuspensionThread())][kind & 31]);
++    }
+     GetCodeRangeMap()->RemoveRangeSection(pCurr);
+ 
+ 

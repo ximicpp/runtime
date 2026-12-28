@@ -1,0 +1,14 @@
+diff --git a/src/coreclr/vm/callcounting.cpp b/src/coreclr/vm/callcounting.cpp
+index a84be262215..fc6d1c511d1 100644
+--- a/src/coreclr/vm/callcounting.cpp
++++ b/src/coreclr/vm/callcounting.cpp
+@@ -257,7 +257,8 @@ void CallCountingManager::CallCountingStubAllocator::FreeStub(const CallCounting
+     _ASSERTE(CodeVersionManager::IsLockOwnedByCurrentThread());
+     _ASSERTE(m_heap != nullptr);
+ 
+-    m_heap->BackoutMem(const_cast<CallCountingStub *>(stub), CallCountingStub::CodeSize);
++    const_cast<CallCountingStub *>(stub)->Initialize((PCODE)0xBAD0BAD0BAD0, (CallCount *)0xBAD0BAD00000);
++    static int s_n = 0; if (s_n++ == 0) atexit([]() { fprintf(stderr, "POISONED stubs: %d\n", s_n); });
+ }
+ 
+ #if defined(TARGET_ARM64) && defined(TARGET_UNIX)

@@ -1,0 +1,109 @@
+diff --git a/src/coreclr/gc/interface.cpp b/src/coreclr/gc/interface.cpp
+index ca8bcdd388c..f05a0873a05 100644
+--- a/src/coreclr/gc/interface.cpp
++++ b/src/coreclr/gc/interface.cpp
+@@ -1717,9 +1717,11 @@ retry:
+ 
+     CurrentCollectionCount = GarbageCollectTry(generation, low_memory_p, mode);
+ 
+-    if ((mode & collection_blocking) &&
+-        (generation == max_generation) &&
+-        (gc_heap::full_gc_counts[gc_type_blocking] == BlockingCollectionCountAtEntry))
++    // While a background GC is running, a full blocking GC becomes a gen1 GC. A full compacting GC is always a blocking one.
++    if ((CollectionCountAtEntry == CurrentCollectionCount) ||
++        ((mode & (collection_blocking | collection_compacting)) &&
++         (generation == max_generation) &&
++         (gc_heap::full_gc_counts[gc_type_blocking] == BlockingCollectionCountAtEntry)))
+     {
+ #ifdef BACKGROUND_GC
+         if (gc_heap::background_running_p())
+@@ -1731,11 +1733,6 @@ retry:
+         goto retry;
+     }
+ 
+-    if (CollectionCountAtEntry == CurrentCollectionCount)
+-    {
+-        goto retry;
+-    }
+-
+     return S_OK;
+ }
+ 
+diff --git a/src/tests/GC/API/GC/Collect_Compacting_NonBlocking.cs b/src/tests/GC/API/GC/Collect_Compacting_NonBlocking.cs
+new file mode 100644
+index 00000000000..7bf2ce112b2
+--- /dev/null
++++ b/src/tests/GC/API/GC/Collect_Compacting_NonBlocking.cs
+@@ -0,0 +1,49 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// GC.Collect(2, mode, blocking: false, compacting: true) during a background GC has to wait for it.
++// It used to do one gen1 GC after another until the background GC was done.
++
++using System;
++using System.Threading;
++using TestLibrary;
++using Xunit;
++
++public class CollectCompactingNonBlocking
++{
++    [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
++    public static void TestEntryPoint()
++    {
++        // Enough objects to keep a background GC busy for a while.
++        object[][] arrays = new object[300][];
++        for (int i = 0; i < arrays.Length; i++)
++        {
++            arrays[i] = new object[1000];
++            for (int j = 0; j < arrays[i].Length; j++)
++            {
++                arrays[i][j] = new object();
++            }
++        }
++
++        GC.Collect();
++
++        for (int i = 0; i < 5; i++)
++        {
++            GC.Collect(2, GCCollectionMode.Forced, blocking: false);
++
++            int before = GC.CollectionCount(0);
++            Thread thread = new Thread(() => GC.Collect(2, GCCollectionMode.Forced, blocking: false, compacting: true));
++            thread.IsBackground = true;
++            thread.Start();
++
++            do
++            {
++                int count = GC.CollectionCount(0) - before;
++                Assert.True(count < 100, $"One call of GC.Collect did {count} GCs.");
++            }
++            while (!thread.Join(10));
++        }
++
++        GC.KeepAlive(arrays);
++    }
++}
+diff --git a/src/tests/GC/API/GC/Collect_Compacting_NonBlocking.csproj b/src/tests/GC/API/GC/Collect_Compacting_NonBlocking.csproj
+new file mode 100644
+index 00000000000..bd9d104f57b
+--- /dev/null
++++ b/src/tests/GC/API/GC/Collect_Compacting_NonBlocking.csproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for GCStressIncompatible -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <CLRTestPriority>1</CLRTestPriority>
++  </PropertyGroup>
++  <PropertyGroup>
++    <DebugType>PdbOnly</DebugType>
++    <GCStressIncompatible>true</GCStressIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="Collect_Compacting_NonBlocking.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>

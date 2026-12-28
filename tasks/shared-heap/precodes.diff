@@ -1,0 +1,63 @@
+diff --git a/src/coreclr/vm/loaderallocator.cpp b/src/coreclr/vm/loaderallocator.cpp
+index 784b05d..38bc12e 100644
+--- a/src/coreclr/vm/loaderallocator.cpp
++++ b/src/coreclr/vm/loaderallocator.cpp
+@@ -642,6 +642,7 @@ void LoaderAllocator::GCLoaderAllocators(LoaderAllocator* pOriginalLoaderAllocat
+ 
+         ExecutionManager::Unload(pDomainLoaderAllocatorDestroyIterator);
+         pDomainLoaderAllocatorDestroyIterator->UninitVirtualCallStubManager();
++        pDomainLoaderAllocatorDestroyIterator->RemovePrecodeRanges();
+ 
+ #ifdef FEATURE_INTERPRETER
+         InterpDispatchCache_ClearForLoaderAllocator(pDomainLoaderAllocatorDestroyIterator);
+@@ -1660,6 +1661,21 @@ void LoaderAllocator::UninitVirtualCallStubManager()
+ }
+ 
+ 
++void LoaderAllocator::RemovePrecodeRanges()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++    }
++    CONTRACTL_END;
++
++    _ASSERTE(IsAtProcessExit() || (GetThread() == ThreadSuspend::GetSuspensionThread()));
++
++    m_stubPrecodeRangeList.RemoveAllRanges();
++    m_fixupPrecodeRangeList.RemoveAllRanges();
++}
++
+ EEMarshalingData *LoaderAllocator::GetMarshalingData()
+ {
+     CONTRACTL
+diff --git a/src/coreclr/vm/loaderallocator.hpp b/src/coreclr/vm/loaderallocator.hpp
+index cd9411e..8680acf 100644
+--- a/src/coreclr/vm/loaderallocator.hpp
++++ b/src/coreclr/vm/loaderallocator.hpp
+@@ -76,6 +76,14 @@ public:
+         return _rangeListType;
+     }
+ 
++#ifndef DACCESS_COMPILE
++    void RemoveAllRanges()
++    {
++        WRAPPER_NO_CONTRACT;
++        RemoveRangesWorker(_id);
++    }
++#endif // !DACCESS_COMPILE
++
+ private:
+ #ifndef DACCESS_COMPILE
+     void AddRangeWorkerHelper(TADDR start, TADDR end, void* id)
+@@ -831,6 +839,9 @@ public:
+     void InitVirtualCallStubManager();
+     void UninitVirtualCallStubManager();
+ 
++    // The EE has to be suspended: threads in cooperative mode search the code range map without a lock.
++    void RemovePrecodeRanges();
++
+     inline PTR_VirtualCallStubManager GetVirtualCallStubManager()
+     {
+         LIMITED_METHOD_CONTRACT;
