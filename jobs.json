@@ -1,1 +1,22 @@
-[{"task": "code-ranges-groups-2", "arch": "x64", "os": "windows-2022"}]
+[
+ {
+  "task": "gc-loop",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "gc-loop",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "gc-loop",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "gc-loop",
+  "arch": "arm64",
+  "os": "macos-26"
+ }
+]
