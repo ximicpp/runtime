@@ -1,7 +1,12 @@
 [
  {
-  "task": "pf3-p-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
+  "task": "host-probe-checked",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "host-probe-release",
+  "arch": "x64",
+  "os": "windows-2022"
  }
 ]
