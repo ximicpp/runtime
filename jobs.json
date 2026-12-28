@@ -1,17 +1,7 @@
 [
  {
-  "task": "interpreter-tester-2",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "interpreter-tester-2",
+  "task": "pf3-p-release",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "stack-size",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "windows-11-arm"
  }
 ]
