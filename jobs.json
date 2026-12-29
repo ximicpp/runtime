@@ -1,12 +1,12 @@
 [
  {
-  "task": "next-fixes",
+  "task": "pr1-v4-list-1",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "next-fixes",
-  "arch": "arm64",
-  "os": "windows-11-arm"
+  "task": "pr1-v4-list-2",
+  "arch": "x64",
+  "os": "windows-2022"
  }
 ]
