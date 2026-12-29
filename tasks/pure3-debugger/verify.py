@@ -44,6 +44,14 @@ else:
             tarfile.open(fileobj=io.BytesIO(data)).extractall(folder, filter="data")
     debugger = ["--netcoredbg", str(next(f for f in folder.rglob("netcoredbg.exe" if WINDOWS else "netcoredbg") if f.is_file()))]
 
+sys.path.insert(0, str(here.parent))
+from evidence import Evidence, without_secrets
+import time
+
+evidence, began = Evidence(out, [product, product / "PDB", root, root / "PDB"], dumps=2), time.time()
+os.environ.update({"DOTNET_DbgEnableMiniDump": "0"})
+for name in set(os.environ) - set(without_secrets(dict(os.environ))):  # a dump contains them
+    del os.environ[name]
 q = subprocess.Popen([sys.executable, "-u", str(here / "dbgpure.py"), "--root", str(root), *debugger, "--sdk", str(repo / ".dotnet"), "--seeds", "3,4", "--jobs", "1", "--work", str(work / "pure")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 lines = []
 for line in q.stdout:
@@ -53,6 +61,8 @@ code = q.wait()
 (out / "dbgpure.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 if code:
     shutil.make_archive(str(out / "work"), "zip", work / "pure")
+if code:
+    evidence.crash("the program that is debugged", began, wait=10)
 result = f"RESULT: {'all sessions stop where the native JIT does' if code == 0 else 'NOT as expected'}, exit code {code}, {lines[-1] if lines else 'no output'}"
 (out / "summary.md").write_text(result + "\n", encoding="utf-8")
 print(result)

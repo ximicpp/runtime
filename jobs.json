@@ -1,6 +1,6 @@
 [
  {
-  "task": "next17w-callsites-hang",
+  "task": "pure3-debugger",
   "arch": "x64",
   "os": "windows-2022"
  }
