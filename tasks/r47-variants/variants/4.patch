@@ -1,0 +1,57 @@
+diff --git a/src/coreclr/vm/interpcallshapes.inl b/src/coreclr/vm/interpcallshapes.inl
+index 29900384c74..4b16bd50344 100644
+--- a/src/coreclr/vm/interpcallshapes.inl
++++ b/src/coreclr/vm/interpcallshapes.inl
+@@ -362,8 +362,7 @@ struct InterpShapeCall<index, std::integer_sequence<int, I...>>
+         }
+         else
+         {
+-            const Result value = CallTarget(target, operands, stack, result);
+-            memcpy(result, &value, sizeof(value));
++            *(Result*)result = CallTarget(target, operands, stack, result);
+         }
+     }
+ };
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 2bc8d3f14e7..6e91ebe5cd6 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -1414,6 +1414,12 @@ template <typename THelper> static THelper GetPossiblyIndirectHelper(const Inter
+     return (THelper)addr;
+ }
+ 
++// The usual case of GetPossiblyIndirectHelper, without a function call
++static FORCEINLINE PCODE GetCallTarget(const InterpMethod* pMethod, int32_t data)
++{
++    return LIKELY(((uint32_t)data >> 29) == IAT_VALUE) ? (PCODE)pMethod->pDataItems[data] : GetPossiblyIndirectHelper<PCODE>(pMethod, data);
++}
++
+ // Load a value into a general-purpose register. The compiler would copy neighbouring slots with a vector register, but it takes a
+ // processor many times as long to load 16 bytes that were just written as two slots.
+ template <typename T> static FORCEINLINE T LoadToRegister(const void* source)
+diff --git a/src/coreclr/vm/interpexecjops.inl b/src/coreclr/vm/interpexecjops.inl
+index 5a0f2284e87..22a56900db8 100644
+--- a/src/coreclr/vm/interpexecjops.inl
++++ b/src/coreclr/vm/interpexecjops.inl
+@@ -275,7 +275,7 @@
+ #define J_CALL(op, n, next) \
+                 INTOP_CASE(op) \
+                 { \
+-                    PCODE target = GetPossiblyIndirectHelper<PCODE>(pMethod, ip[2]); \
++                    PCODE target = GetCallTarget(pMethod, ip[2]); \
+                     const int32_t* operands = ip; \
+                     ip += 4 + (n); \
+                     pFrame->ip = ip; \
+diff --git a/src/coreclr/vm/wks/CMakeLists.txt b/src/coreclr/vm/wks/CMakeLists.txt
+index 91e48822f39..5c69cd7a83b 100644
+--- a/src/coreclr/vm/wks/CMakeLists.txt
++++ b/src/coreclr/vm/wks/CMakeLists.txt
+@@ -15,6 +15,8 @@ target_precompile_headers(cee_wks_mergeable PRIVATE [["common.h"]])
+ if (MSVC)
+     # corelib.cpp does not compile with precompiled header file
+     set_source_files_properties(../corelib.cpp PROPERTIES COMPILE_FLAGS "/Y-")
++    # The profile data doesn't cover the interpreter, so whole program optimization would make this file small instead of fast
++    set_source_files_properties(../interpexec.cpp PROPERTIES COMPILE_OPTIONS "/GL-;/Y-")
+ endif()
+ 
+ if (CLR_CMAKE_HOST_ARCH_ARM64 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")

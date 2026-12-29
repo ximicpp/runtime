@@ -1,0 +1,14 @@
+diff --git a/src/coreclr/vm/interpcallshapes.inl b/src/coreclr/vm/interpcallshapes.inl
+index 29900384c74..4b16bd50344 100644
+--- a/src/coreclr/vm/interpcallshapes.inl
++++ b/src/coreclr/vm/interpcallshapes.inl
+@@ -362,8 +362,7 @@ struct InterpShapeCall<index, std::integer_sequence<int, I...>>
+         }
+         else
+         {
+-            const Result value = CallTarget(target, operands, stack, result);
+-            memcpy(result, &value, sizeof(value));
++            *(Result*)result = CallTarget(target, operands, stack, result);
+         }
+     }
+ };

@@ -1,0 +1,13 @@
+diff --git a/src/coreclr/vm/wks/CMakeLists.txt b/src/coreclr/vm/wks/CMakeLists.txt
+index 91e48822f39..5c69cd7a83b 100644
+--- a/src/coreclr/vm/wks/CMakeLists.txt
++++ b/src/coreclr/vm/wks/CMakeLists.txt
+@@ -15,6 +15,8 @@ target_precompile_headers(cee_wks_mergeable PRIVATE [["common.h"]])
+ if (MSVC)
+     # corelib.cpp does not compile with precompiled header file
+     set_source_files_properties(../corelib.cpp PROPERTIES COMPILE_FLAGS "/Y-")
++    # The profile data doesn't cover the interpreter, so whole program optimization would make this file small instead of fast
++    set_source_files_properties(../interpexec.cpp PROPERTIES COMPILE_OPTIONS "/GL-;/Y-")
+ endif()
+ 
+ if (CLR_CMAKE_HOST_ARCH_ARM64 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")

@@ -1,0 +1,123 @@
+diff --git a/src/coreclr/vm/interpcallshapes.inl b/src/coreclr/vm/interpcallshapes.inl
+index 29900384c74..4b16bd50344 100644
+--- a/src/coreclr/vm/interpcallshapes.inl
++++ b/src/coreclr/vm/interpcallshapes.inl
+@@ -362,8 +362,7 @@ struct InterpShapeCall<index, std::integer_sequence<int, I...>>
+         }
+         else
+         {
+-            const Result value = CallTarget(target, operands, stack, result);
+-            memcpy(result, &value, sizeof(value));
++            *(Result*)result = CallTarget(target, operands, stack, result);
+         }
+     }
+ };
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 2bc8d3f14e7..67aefae4546 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -1414,6 +1414,12 @@ template <typename THelper> static THelper GetPossiblyIndirectHelper(const Inter
+     return (THelper)addr;
+ }
+ 
++// The usual case of GetPossiblyIndirectHelper, without a function call
++static FORCEINLINE PCODE GetCallTarget(const InterpMethod* pMethod, int32_t data)
++{
++    return LIKELY(((uint32_t)data >> 29) == IAT_VALUE) ? (PCODE)pMethod->pDataItems[data] : GetPossiblyIndirectHelper<PCODE>(pMethod, data);
++}
++
+ // Load a value into a general-purpose register. The compiler would copy neighbouring slots with a vector register, but it takes a
+ // processor many times as long to load 16 bytes that were just written as two slots.
+ template <typename T> static FORCEINLINE T LoadToRegister(const void* source)
+@@ -1593,6 +1599,33 @@ static FORCEINLINE int64_t LoadHelperOperand(const int8_t* stack, const InterpMe
+ 
+ #include "interpcallshapes.inl"
+ 
++#if defined(HOST_AMD64) && defined(HOST_WINDOWS)
++struct DirectCalls { uint8_t kind[InterpCallShape::NumShapes]; };
++static constexpr DirectCalls MakeDirectCalls()
++{
++    DirectCalls result = {};
++    for (int i = 0; i < InterpCallShape::NumShapes; i++)
++    {
++        const InterpCallShape shape = InterpCallShape::Decode(i);
++        result.kind[i] = (shape.ints > 4) ? 0 : (shape.result == InterpCallShape::Float) ? 1 : (shape.result == InterpCallShape::Int) ? 2 : 0;
++    }
++    return result;
++}
++static constexpr DirectCalls s_direct = MakeDirectCalls();
++#define s_directCalls s_direct.kind
++
++static FORCEINLINE double LoadBoth(const int8_t* stack, int32_t operand)
++{
++    if (LIKELY((operand & InterpCallShape::OperandFlags) == 0))
++    {
++        return *(const double*)(stack + operand);
++    }
++    const int64_t value = ((operand & InterpCallShape::FourBytes) != 0) ? (int64_t)*(const uint32_t*)(stack + operand - InterpCallShape::FourBytes)
++                                                                        : (int64_t)(stack + operand - InterpCallShape::Address);
++    return _mm_cvtsd_f64(_mm_castsi128_pd(_mm_cvtsi64_si128(value)));
++}
++#endif
++
+ // Counts bits like System.Numerics.BitOperations: a value of 0 has as many leading and trailing zeros as it has bits.
+ template <typename T> static FORCEINLINE int32_t PopCount(T value)
+ {
+diff --git a/src/coreclr/vm/interpexecjops.inl b/src/coreclr/vm/interpexecjops.inl
+index 5a0f2284e87..d82dd298c6a 100644
+--- a/src/coreclr/vm/interpexecjops.inl
++++ b/src/coreclr/vm/interpexecjops.inl
+@@ -272,14 +272,38 @@
+ #undef AFTER_HELPER
+                 // Calls of managed methods that have machine code, see InterpCallShape
+ #ifdef INTERP_CALL_SHAPES
++#define J_CALL_THROUGH_TABLE(target, operands) s_shapeCallers.callers[InterpCallShape::FunctionOf(operands[3])](target, operands + 3, stack, LOCAL_VAR_ADDR(operands[1], int8_t))
++#if defined(HOST_AMD64) && defined(HOST_WINDOWS) // Up to 4 arguments and no buffer: the executor calls the target itself
++#define J_CALL_FUNCTION(target, operands) \
++                    do \
++                    { \
++                        const uint8_t direct = s_directCalls[operands[3]]; \
++                        if (direct == 1) \
++                        { \
++                            double value = ((double (*)(...))target)(LoadBoth(stack, operands[4]), LoadBoth(stack, operands[5]), LoadBoth(stack, operands[6]), LoadBoth(stack, operands[7])); \
++                            LOCAL_VAR(operands[1], double) = value; \
++                        } \
++                        else if (direct == 2) \
++                        { \
++                            int64_t value = ((int64_t (*)(...))target)(LoadBoth(stack, operands[4]), LoadBoth(stack, operands[5]), LoadBoth(stack, operands[6]), LoadBoth(stack, operands[7])); \
++                            LOCAL_VAR(operands[1], int64_t) = value; \
++                        } \
++                        else \
++                        { \
++                            J_CALL_THROUGH_TABLE(target, operands); \
++                        } \
++                    } while (0)
++#else
++#define J_CALL_FUNCTION(target, operands) J_CALL_THROUGH_TABLE(target, operands)
++#endif
+ #define J_CALL(op, n, next) \
+                 INTOP_CASE(op) \
+                 { \
+-                    PCODE target = GetPossiblyIndirectHelper<PCODE>(pMethod, ip[2]); \
++                    PCODE target = GetCallTarget(pMethod, ip[2]); \
+                     const int32_t* operands = ip; \
+                     ip += 4 + (n); \
+                     pFrame->ip = ip; \
+-                    s_shapeCallers.callers[InterpCallShape::FunctionOf(operands[3])](target, operands + 3, stack, LOCAL_VAR_ADDR(operands[1], int8_t)); \
++                    J_CALL_FUNCTION(target, operands); \
+                     next; \
+                 }
+ #else
+diff --git a/src/coreclr/vm/wks/CMakeLists.txt b/src/coreclr/vm/wks/CMakeLists.txt
+index 91e48822f39..5c69cd7a83b 100644
+--- a/src/coreclr/vm/wks/CMakeLists.txt
++++ b/src/coreclr/vm/wks/CMakeLists.txt
+@@ -15,6 +15,8 @@ target_precompile_headers(cee_wks_mergeable PRIVATE [["common.h"]])
+ if (MSVC)
+     # corelib.cpp does not compile with precompiled header file
+     set_source_files_properties(../corelib.cpp PROPERTIES COMPILE_FLAGS "/Y-")
++    # The profile data doesn't cover the interpreter, so whole program optimization would make this file small instead of fast
++    set_source_files_properties(../interpexec.cpp PROPERTIES COMPILE_OPTIONS "/GL-;/Y-")
+ endif()
+ 
+ if (CLR_CMAKE_HOST_ARCH_ARM64 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
