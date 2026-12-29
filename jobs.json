@@ -1,1 +1,17 @@
-[{"task":"next18-compile-arm64","arch":"arm64","os":"windows-11-arm"}]
+[
+ {
+  "task": "next18-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "next18-calls",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "next18-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ }
+]

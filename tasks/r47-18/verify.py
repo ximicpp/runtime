@@ -77,6 +77,14 @@ for seed in range(1, 7):
         if wrong or code != 100 or len(jit[0]) < 1000:
             bad.append(f"seed {seed} {tier}")
             print(*(f"   JIT {jit[0][i]}\n   HERE {text[i] if i < len(text) else 'nothing'}" for i in wrong[:6]), sep="\n", flush=True)
+# A quaternion that another thread changes: is it read only once?
+compiled("rotate", here / "rotate.cs")
+for title, settings in (("regular JIT", {}), ("InterpMode=1, InterpTieredCompilation=2", {"InterpMode": "1", "InterpTieredCompilation": "2"}), *((f"{what}, {tier}", {**WHAT[what], **TIERS[tier]}) for what in ("InterpMode=1", "InterpMode=3") for tier in TIERS)):
+    code, text, log = run("rotate", 10, settings)
+    made = sorted(set(re.findall(r"P:(R\d)\(.*?Tier1", log)))
+    say(f"rotate, {title}: exit code {code}, {' | '.join(text)}, optimized {made}")
+    if code != 100:
+        bad.append(f"rotate {title}")
 result = f"RESULT: {'all right' if first.startswith('RESULT: all right') and not bad else 'NOT all right'}, own tests: {first[8:] or 'no result'} | aborts: {bad or 'all as with the JIT'}"
 summary.write_text(kept + "\n" + "\n".join([*lines, "", result]) + "\n", encoding="utf-8")
 print(result)

@@ -14,7 +14,7 @@ if a.phase == "before":
     print(f"RESULT: main is kept, {digest(kept)}")
     sys.exit()
 print(platform.platform(), platform.machine(), platform.processor(), os.cpu_count(), "CPUs", f"\nmain {digest(kept)}\nall {digest(root)}", flush=True)
-q = subprocess.Popen([sys.executable, "-u", str(here / "run6.py"), "--dotnet", str(repo / ".dotnet"), "--tests", str(repo / "src/tests"), f"main={kept}", f"all={root}", "-j", "3", "--only", "92", "-o", str(out / "out")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+q = subprocess.Popen([sys.executable, "-u", str(here / "run6.py"), "--dotnet", str(repo / ".dotnet"), "--tests", str(repo / "src/tests"), f"main={kept}", f"all={root}", "-j", "3", "-o", str(out / "out")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 lines = []
 for line in q.stdout:
     print(line, end="", flush=True)

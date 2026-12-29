@@ -8,7 +8,7 @@ ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescr
 H=os.path.dirname(os.path.abspath(__file__)); W=os.name=='nt'; X='.exe' if W else ''; B={n:os.path.abspath(r) for n,r in (x.split('=',1) for x in A.roots)}; O=os.path.abspath(A.o); os.makedirs(O,exist_ok=True)
 D=os.path.join(os.path.abspath(A.dotnet),'dotnet'+X); csc=sorted(glob.glob(os.path.join(os.path.abspath(A.dotnet),'sdk','*','Roslyn','bincore','csc.dll')))[-1]
 J=os.path.join; src={'Runtime_138648':J(A.tests,'JIT/Regression_ro_2/Runtime_138648.cs'),'Runtime_121507':J(A.tests,'JIT/Regression_ro_2/Runtime_121507.cs'),'InlineIntoFilter':J(A.tests,'JIT/opt/Inline/tests/InlineIntoFilter.cs'),**{n:J(H,'src',n+'.cs') for n in ('One','VO','NativeInt','Adv15')}}
-r=B['main']; refs=[f for f in glob.glob(J(r,'*.dll')) if os.path.basename(f).startswith(('System.','xunit.','Microsoft.Win32')) and 'Private.Xml' not in f and not f.endswith('.ni.dll')]
+r=B['main']; refs=[f for f in glob.glob(J(r,'*.dll')) if os.path.basename(f).startswith(('System.','xunit.','Microsoft.Win32')) and 'Private.Xml' not in f and not f.endswith('.ni.dll') and '.Native.' not in f]
 rsp=J(O,'refs.rsp'); open(rsp,'w').write('\n'.join(f'-r:"{f}"' for f in refs)+'\n'); done=set()
 import re,shutil
 def comp(n):
