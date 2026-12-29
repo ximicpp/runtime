@@ -1,0 +1,379 @@
+diff --git a/src/coreclr/interpreter/inc/interpcallshapes.h b/src/coreclr/interpreter/inc/interpcallshapes.h
+index 6f32887c8..a52d73f93 100644
+--- a/src/coreclr/interpreter/inc/interpcallshapes.h
++++ b/src/coreclr/interpreter/inc/interpcallshapes.h
+@@ -246,77 +246,6 @@ struct InterpCallShape
+     }
+ };
+ static_assert(InterpCallShape::NumShapes <= 0x100, "The number of a function needs more than 8 bits");
+-
+-#elif defined(HOST_AMD64) && defined(HOST_WINDOWS)
+-#define INTERP_CALL_SHAPES 1
+-
+-// Each argument takes one position, whatever its type: a register for the first four, then 8 bytes on the stack. Structs
+-// that don't have 1, 2, 4 or 8 bytes are passed by reference. So only the number of positions matters, and a call can also
+-// pass more than the method has.
+-struct InterpCallShape
+-{
+-    enum Result
+-    {
+-        Void,    // Leaves the slot for the result as it is. Only call stubs need this.
+-        Int,     // rax, or no result
+-        Float,   // xmm0
+-        Buffer0, // The address of the result is the first argument
+-        Buffer1, // It is the second one, after the this pointer
+-        NumResults
+-    };
+-
+-    // One of these bits can be set in an operand, whose offset is a multiple of 4.
+-    // The value has only 4 bytes. To load 8 bytes that were just written as 4 takes a processor many times as long.
+-    static const int FourBytes = 1;
+-    // The argument is the address of the slot
+-    static const int Address      = 2;
+-    static const int OperandFlags = 3;
+-
+-    static const int MaxInts   = 8;
+-    static const int MaxFloats = 8;
+-
+-    static const int NumLevels = 7;
+-    static const int NumShapes = NumLevels * 2 * NumResults;
+-
+-    static constexpr int IntsOf(int level) { return (level < 5) ? level : 2 * level - 4; } // 0, 1, 2, 3, 4, 6, 8
+-
+-    int    ints;   // arguments, without the one for the buffer
+-    int    floats; // how many of them are floating-point numbers, for Encode. 0 in a shape that exists.
+-    bool   inBoth; // The values are loaded into both kinds of registers, because at least one is a floating-point number
+-    Result result;
+-
+-    constexpr bool HasBuffer() const { return (result == Buffer0) || (result == Buffer1); }
+-    constexpr int  NumOperands() const { return ints; }
+-    constexpr int  OperandSize(int, int32_t) const { return 8; }
+-
+-    // The number of the function for this shape
+-    static constexpr int FunctionOf(int index) { return index; }
+-
+-    static constexpr InterpCallShape Decode(int index)
+-    {
+-        InterpCallShape shape = {IntsOf(index / (NumResults * 2)), 0, (index / NumResults % 2) != 0,
+-                                 (Result)(index % NumResults)};
+-        return shape;
+-    }
+-
+-    // Round the number up to a shape that exists, and get its index. Returns -1 if there is none.
+-    int Encode()
+-    {
+-        int level = 0;
+-        while ((level < NumLevels) && (IntsOf(level) < ints))
+-        {
+-            level++;
+-        }
+-        if ((level == NumLevels) || ((result == Buffer1) && (ints == 0)))
+-        {
+-            return -1;
+-        }
+-        ints   = IntsOf(level);
+-        inBoth = floats != 0;
+-        floats = 0;
+-        return (level * 2 + (inBoth ? 1 : 0)) * NumResults + result;
+-    }
+-};
+-#endif // HOST_AMD64 && HOST_WINDOWS
++#endif // HOST_ARM64 && HOST_UNIX
+ 
+ #endif // _INTERPCALLSHAPES_H_
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index d363456a9..e69113fcb 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -3407,7 +3407,7 @@ bool InterpCodeGen::TryEmitDirectCall(GenTreeCall* call, int32_t dst)
+     return true;
+ }
+ 
+-#if defined(INTERP_CALL_SHAPES) && defined(HOST_AMD64) && defined(HOST_UNIX)
++#if defined(INTERP_CALL_SHAPES) && defined(HOST_AMD64)
+ // HasAvx: Whether the processor can run the shapes that need it, see InterpCallShape::inPairs
+ static bool HasAvx()
+ {
+@@ -3440,14 +3440,6 @@ static int GetHfaElementSize(ICorJitInfo* jitInfo, CORINFO_CLASS_HANDLE cls)
+ }
+ #endif
+ 
+-#if defined(INTERP_CALL_SHAPES) && defined(HOST_AMD64) && defined(HOST_WINDOWS)
+-// IsStructInRegister: Whether the calling convention for Windows passes and returns a struct of this size by value
+-static bool IsStructInRegister(unsigned size)
+-{
+-    return (size <= 8) && isPow2(size);
+-}
+-#endif
+-
+ //------------------------------------------------------------------------
+ // GetCallShape: Find out in which registers the native calling convention passes the arguments of a call, and where
+ // the result is.
+@@ -3477,15 +3469,6 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+             shape.result = (size > 16) ? InterpCallShape::Buffer
+                                        : ((size > 8) ? InterpCallShape::IntInt : InterpCallShape::Int);
+         }
+-#elif defined(HOST_WINDOWS)
+-        if (IsStructInRegister(m_compiler->typGetObjLayout(call->gtRetClsHnd)->GetSize()))
+-        {
+-            shape.result = InterpCallShape::Int;
+-        }
+-        else
+-        {
+-            shape.result = call->gtArgs.HasThisPointer() ? InterpCallShape::Buffer1 : InterpCallShape::Buffer0;
+-        }
+ #else
+         SYSTEMV_AMD64_CORINFO_STRUCT_REG_PASSING_DESCRIPTOR desc;
+         jitInfo->getSystemVAmd64PassStructInRegisterDescriptor(call->gtRetClsHnd, &desc);
+@@ -3522,7 +3505,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+ 
+     int  maxInts   = InterpCallShape::MaxInts;
+     int  index     = 0;
+-#if defined(HOST_AMD64) && defined(HOST_UNIX)
++#ifndef HOST_ARM64
+     bool lastWhole = true;
+     maxInts -= shape.HasBuffer() ? 1 : 0;
+ #endif
+@@ -3560,13 +3543,6 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+                     return false;
+                 }
+             }
+-#elif defined(HOST_WINDOWS)
+-            const unsigned size = arg.GetSignatureLayout()->GetSize();
+-            shape.ints++;
+-            if (!add(IsStructInRegister(size) ? CallShape::Int : CallShape::Address, 0, (size <= 4) ? 4 : 8))
+-            {
+-                return false;
+-            }
+ #else
+             SYSTEMV_AMD64_CORINFO_STRUCT_REG_PASSING_DESCRIPTOR desc;
+             jitInfo->getSystemVAmd64PassStructInRegisterDescriptor(arg.GetSignatureClassHandle(), &desc);
+@@ -3607,13 +3583,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+         else if (varTypeIsFloating(type))
+         {
+             shape.floats++;
+-#ifdef HOST_WINDOWS
+-            shape.ints++; // Both kinds of registers belong to one position
+-            const CallShape::Kind kind = CallShape::Int;
+-#else
+-            const CallShape::Kind kind = CallShape::Float;
+-#endif
+-            if (!add(kind, 0, genTypeSize(type)))
++            if (!add(CallShape::Float, 0, genTypeSize(type)))
+             {
+                 return false;
+             }
+@@ -3634,7 +3604,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+         index++;
+     }
+     result->number = shape.Encode();
+-#if defined(HOST_AMD64) && defined(HOST_UNIX)
++#ifdef HOST_AMD64
+     if (shape.inPairs && !HasAvx())
+     {
+         return false;
+@@ -3681,7 +3651,7 @@ bool InterpCodeGen::CallShape::IsPassedInFields(int arg, GenTreeFieldList* field
+ // NeedsCopy: Whether a struct that is in the frame has to be copied into the slot of the argument
+ bool InterpCodeGen::CallShape::NeedsCopy(int arg, unsigned size)
+ {
+-#if defined(INTERP_CALL_SHAPES) && defined(HOST_AMD64) && defined(HOST_UNIX)
++#if defined(INTERP_CALL_SHAPES) && defined(HOST_AMD64)
+     for (int i = 0; i < count; i++)
+     {
+         if ((operands[i].arg == arg) && (operands[i].kind == Stack))
+@@ -3755,7 +3725,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+ {
+     assert(operand.slot >= 0);
+ #ifdef INTERP_CALL_SHAPES
+-#if defined(HOST_ARM64) || defined(HOST_WINDOWS)
++#ifdef HOST_ARM64
+     if (operand.kind == CallShape::Address)
+     {
+         assert((operand.slot & InterpCallShape::OperandFlags) == 0);
+@@ -3768,12 +3738,10 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+         EmitVectorMove(temp, operand.slot, operand.size);
+         return ShapeOperand({operand.arg, operand.kind, operand.size, operand.offset, temp});
+     }
+-#ifdef HOST_ARM64
+     if (operand.size == 16)
+     {
+         return operand.slot + InterpCallShape::SixteenBytes;
+     }
+-#endif
+ #else
+     if (operand.kind == CallShape::Stack)
+     {
+@@ -3786,7 +3754,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+         }
+         return slot + ((operand.size == 8) ? InterpCallShape::HalfUnit : 0);
+     }
+-#endif // HOST_ARM64 || HOST_WINDOWS
++#endif // HOST_ARM64
+ #endif // INTERP_CALL_SHAPES
+     return RegisterOperand(operand.slot, operand.size == 4);
+ }
+diff --git a/src/coreclr/vm/callstubgenerator.cpp b/src/coreclr/vm/callstubgenerator.cpp
+index 09625fe48..2647a043b 100644
+--- a/src/coreclr/vm/callstubgenerator.cpp
++++ b/src/coreclr/vm/callstubgenerator.cpp
+@@ -2319,14 +2319,11 @@ void CallStubGenerator::ComputeCallStubWorker(bool hasUnmanagedCallConv, CorInfo
+     LOG2((LF2_INTERPRETER, LL_INFO10000, "ComputeCallStub\n"));
+     int numArgs = sig.NumFixedArgs() + (sig.HasThis() ? 1 : 0);
+ #ifdef INTERP_CALL_SHAPES
+-    // Only the routines can pass arguments on the stack, except on Windows, and return a continuation. Native code may
+-    // return small integers that aren't extended to 32 bits.
++    // Only the routines can pass arguments on the stack and return a continuation. Native code may return small integers
++    // that aren't extended to 32 bits.
+     m_hasShape                 = false;
+     m_shapeOperands            = {};
+-    m_shapeOperands.isComplete = !hasUnmanagedCallConv && !sig.IsAsyncCall();
+-#ifndef TARGET_WINDOWS
+-    m_shapeOperands.isComplete = m_shapeOperands.isComplete && (m_totalStackSize == 0);
+-#endif // !TARGET_WINDOWS
++    m_shapeOperands.isComplete = !hasUnmanagedCallConv && !sig.IsAsyncCall() && (m_totalStackSize == 0);
+ #endif // INTERP_CALL_SHAPES
+ 
+     if (argIt.HasThis())
+@@ -2583,17 +2580,6 @@ void CallStubGenerator::ComputeCallStubWorker(bool hasUnmanagedCallConv, CorInfo
+                     m_shapeOperands.Add(false, argOffset + i * 8, (int)argIt.GetArgSize() - i * 8);
+                 }
+             }
+-#elif defined(TARGET_WINDOWS)
+-            // Both kinds of registers belong to one position
+-            m_shapeOperands.numFloats += (argLocDesc.m_cFloatReg != 0) ? 1 : 0;
+-            if (argIt.IsArgPassedByRef())
+-            {
+-                m_shapeOperands.AddOperand(false, argOffset + InterpCallShape::Address);
+-            }
+-            else
+-            {
+-                m_shapeOperands.Add(false, argOffset, argIt.GetArgSize());
+-            }
+ #else
+             m_shapeOperands.Add(argLocDesc.m_cFloatReg != 0, argOffset, argIt.GetArgSize());
+ #endif // TARGET_ARM64
+@@ -2782,7 +2768,6 @@ void CallStubGenerator::AddShape(ReturnType returnType, PCODE *pRoutines)
+         case ReturnTypeDouble:
+             shape.result = InterpCallShape::Float;
+             break;
+-#ifndef TARGET_WINDOWS
+         case ReturnTypeI8I8:
+             shape.result = InterpCallShape::IntInt;
+             break;
+@@ -2795,7 +2780,6 @@ void CallStubGenerator::AddShape(ReturnType returnType, PCODE *pRoutines)
+         case ReturnTypeDoubleI8:
+             shape.result = InterpCallShape::FloatInt;
+             break;
+-#endif // !TARGET_WINDOWS
+         case ReturnTypeBuffArg1:
+             shape.result = InterpCallShape::Buffer0;
+             break;
+diff --git a/src/coreclr/vm/interpcallshapes.inl b/src/coreclr/vm/interpcallshapes.inl
+index 29900384c..f4a88a5c2 100644
+--- a/src/coreclr/vm/interpcallshapes.inl
++++ b/src/coreclr/vm/interpcallshapes.inl
+@@ -9,7 +9,7 @@
+ #ifdef INTERP_CALL_SHAPES
+ template <int, typename T> using InterpIndexed = T;
+ 
+-#if defined(HOST_AMD64) && defined(HOST_UNIX)
++#ifdef HOST_AMD64
+ #include <immintrin.h>
+ 
+ template <InterpCallShape::Result> struct InterpCallResult          { typedef void Type; };
+@@ -151,7 +151,7 @@ template <int index> static constexpr InterpShapeCaller GetShapeCaller()
+     }
+ }
+ 
+-#elif defined(HOST_ARM64)
++#else // HOST_AMD64
+ #include <arm_neon.h>
+ 
+ struct InterpIntResult   { int64_t first; int64_t second; };
+@@ -295,85 +295,7 @@ template <int index> static constexpr InterpShapeCaller GetShapeCaller()
+     constexpr InterpCallShape shape = InterpCallShape::Decode(index);
+     return InterpShapeCall<index, std::make_integer_sequence<int, shape.ints>, std::make_integer_sequence<int, shape.floats>>::Call;
+ }
+-
+-#else // HOST_AMD64 && HOST_WINDOWS
+-#include <emmintrin.h>
+-
+-template <InterpCallShape::Result> struct InterpCallResult  { typedef void Type; };
+-template <> struct InterpCallResult<InterpCallShape::Int>   { typedef int64_t Type; };
+-template <> struct InterpCallResult<InterpCallShape::Float> { typedef double Type; };
+-
+-template <int index, typename Ints> struct InterpShapeCall;
+-
+-template <int index, int... I>
+-struct InterpShapeCall<index, std::integer_sequence<int, I...>>
+-{
+-    static constexpr InterpCallShape Shape = InterpCallShape::Decode(index);
+-    static constexpr int             BufferIndex = (Shape.result == InterpCallShape::Buffer0) ? 0
+-                                                 : (Shape.result == InterpCallShape::Buffer1) ? 1 : -1;
+-
+-    typedef typename InterpCallResult<Shape.result>::Type Result;
+-    typedef Result (*Target)(InterpIndexed<I, int64_t>...);
+-    // The compiler loads floating-point numbers for unknown parameters into both kinds of registers, because it doesn't
+-    // know which of them the callee reads. So these types also stand for integers.
+-    typedef Result (*TargetOfBoth)(...);
+-
+-    static FORCEINLINE int64_t LoadInt(const int8_t* stack, const int32_t* operands, int8_t* result, int i)
+-    {
+-        if (i == BufferIndex)
+-        {
+-            return (int64_t)result;
+-        }
+-        const int32_t operand = operands[((BufferIndex >= 0) && (i > BufferIndex)) ? (i - 1) : i];
+-        if (LIKELY((operand & InterpCallShape::OperandFlags) == 0))
+-        {
+-            return *(const int64_t*)(stack + operand);
+-        }
+-        if ((operand & InterpCallShape::FourBytes) != 0)
+-        {
+-            return *(const uint32_t*)(stack + operand - InterpCallShape::FourBytes);
+-        }
+-        return (int64_t)(stack + operand - InterpCallShape::Address);
+-    }
+-
+-    static FORCEINLINE double LoadBoth(const int8_t* stack, const int32_t* operands, int8_t* result, int i)
+-    {
+-        return _mm_cvtsd_f64(_mm_castsi128_pd(_mm_cvtsi64_si128(LoadInt(stack, operands, result, i))));
+-    }
+-
+-    static FORCEINLINE Result CallTarget(PCODE target, const int32_t* operands, const int8_t* stack, int8_t* result)
+-    {
+-        if constexpr (Shape.inBoth)
+-        {
+-            return ((TargetOfBoth)target)(LoadBoth(stack, operands, result, I)...);
+-        }
+-        else
+-        {
+-            return ((Target)target)(LoadInt(stack, operands, result, I)...);
+-        }
+-    }
+-
+-    static void Call(PCODE target, const int32_t* operands, int8_t* stack, int8_t* result)
+-    {
+-        operands++; // The first one is the number of the shape
+-        if constexpr (std::is_void_v<Result>)
+-        {
+-            CallTarget(target, operands, stack, result);
+-        }
+-        else
+-        {
+-            const Result value = CallTarget(target, operands, stack, result);
+-            memcpy(result, &value, sizeof(value));
+-        }
+-    }
+-};
+-
+-template <int index> static constexpr InterpShapeCaller GetShapeCaller()
+-{
+-    constexpr InterpCallShape shape = InterpCallShape::Decode(index);
+-    return InterpShapeCall<index, std::make_integer_sequence<int, shape.ints + (shape.HasBuffer() ? 1 : 0)>>::Call;
+-}
+-#endif // HOST_AMD64 && HOST_UNIX
++#endif // HOST_AMD64
+ 
+ struct InterpShapeCallers
+ {

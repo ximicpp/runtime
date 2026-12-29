@@ -1,27 +1,12 @@
 [
  {
-  "task": "corerun5-checked",
+  "task": "next47-tests",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "corerun5-release",
+  "task": "next47-speed",
   "arch": "x64",
   "os": "windows-2022"
- },
- {
-  "task": "corerun5-compile-debug",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "corerun5-compile-x86",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "corerun5-compile-arm64",
-  "arch": "arm64",
-  "os": "windows-11-arm"
  }
 ]
