@@ -1,0 +1,430 @@
+diff --git a/src/coreclr/inc/jithelpers.h b/src/coreclr/inc/jithelpers.h
+index 4d408ac818d..c3710d7a70e 100644
+--- a/src/coreclr/inc/jithelpers.h
++++ b/src/coreclr/inc/jithelpers.h
+@@ -109,7 +109,7 @@
+     JITHELPER(CORINFO_HELP_DBLREM,              Math_FMod,          METHOD__NIL)
+ 
+     // Allocating a new object
+-    JITHELPER(CORINFO_HELP_NEWFAST,                     RhpNew,                   METHOD__NIL)
++    DYNAMICJITHELPER(CORINFO_HELP_NEWFAST,              RhpNew,                   METHOD__NIL)
+     JITHELPER(CORINFO_HELP_NEWFAST_MAYBEFROZEN,         RhpNewMaybeFrozen,        METHOD__NIL)
+     DYNAMICJITHELPER(CORINFO_HELP_NEWSFAST,             RhpNew,                   METHOD__NIL)
+     JITHELPER(CORINFO_HELP_NEWSFAST_FINALIZE,           NULL,                     METHOD__NIL)
+@@ -118,7 +118,7 @@
+     JITHELPER(CORINFO_HELP_NEWSFAST_ALIGN8_FINALIZE,    NULL,                     METHOD__NIL)
+     DYNAMICJITHELPER(CORINFO_HELP_NEW_MDARR,            NULL,                     METHOD__ARRAY__CTOR)
+     DYNAMICJITHELPER(CORINFO_HELP_NEW_MDARR_RARE,       NULL,                     METHOD__ARRAY__CTOR)
+-    JITHELPER(CORINFO_HELP_NEWARR_1_DIRECT,             RhpNewVariableSizeObject, METHOD__NIL)
++    DYNAMICJITHELPER(CORINFO_HELP_NEWARR_1_DIRECT,      RhpNewVariableSizeObject, METHOD__NIL)
+     JITHELPER(CORINFO_HELP_NEWARR_1_MAYBEFROZEN,        RhpNewArrayMaybeFrozen,   METHOD__NIL)
+     DYNAMICJITHELPER(CORINFO_HELP_NEWARR_1_PTR,         RhpNewVariableSizeObject, METHOD__NIL)
+     DYNAMICJITHELPER(CORINFO_HELP_NEWARR_1_VC,          RhpNewVariableSizeObject, METHOD__NIL)
+diff --git a/src/coreclr/vm/amd64/AllocSlow.S b/src/coreclr/vm/amd64/AllocSlow.S
+index 44f6dd33fae..017d81d1c12 100644
+--- a/src/coreclr/vm/amd64/AllocSlow.S
++++ b/src/coreclr/vm/amd64/AllocSlow.S
+@@ -17,6 +17,19 @@ LEAF_ENTRY RhpNew, _TEXT
+ 
+ LEAF_END RhpNew, _TEXT
+ 
++//
++// Object* RhpNewMaybeFast(MethodTable *pMT)
++//
++// Allocate non-array object, takes the fast path if the type allows it.
++//
++LEAF_ENTRY RhpNewMaybeFast, _TEXT
++
++    test        dword ptr [rdi + OFFSETOF__MethodTable__m_dwFlags], MethodTable__enum_flag_HasFinalizer + MethodTable__enum_flag_ComObject
++    jz          C_FUNC(RhpNewFast)
++    jmp         C_FUNC(RhpNew)
++
++LEAF_END RhpNewMaybeFast, _TEXT
++
+ //
+ // Object* RhpNewMaybeFrozen(MethodTable *pMT)
+ //
+diff --git a/src/coreclr/vm/amd64/AllocSlow.asm b/src/coreclr/vm/amd64/AllocSlow.asm
+index af89bb58666..9e3e1f4ce37 100644
+--- a/src/coreclr/vm/amd64/AllocSlow.asm
++++ b/src/coreclr/vm/amd64/AllocSlow.asm
+@@ -4,6 +4,7 @@
+ include AsmMacros.inc
+ include asmconstants.inc
+ 
++EXTERN RhpNewFast : PROC
+ EXTERN RhpNewObject : PROC
+ EXTERN RhpNewVariableSizeObject : PROC
+ EXTERN RhpGcAllocMaybeFrozen : PROC
+@@ -21,6 +22,19 @@ LEAF_ENTRY RhpNew, _TEXT
+ 
+ LEAF_END RhpNew, _TEXT
+ 
++;
++; Object* RhpNewMaybeFast(MethodTable *pMT)
++;
++; Allocate non-array object, takes the fast path if the type allows it.
++;
++LEAF_ENTRY RhpNewMaybeFast, _TEXT
++
++        test        dword ptr [rcx + OFFSETOF__MethodTable__m_dwFlags], MethodTable__enum_flag_HasFinalizer + MethodTable__enum_flag_ComObject
++        jz          RhpNewFast
++        jmp         RhpNew
++
++LEAF_END RhpNewMaybeFast, _TEXT
++
+ ;
+ ; Object* RhpNewMaybeFrozen(MethodTable *pMT)
+ ;
+diff --git a/src/coreclr/vm/amd64/asmconstants.h b/src/coreclr/vm/amd64/asmconstants.h
+index d6dd8a208dd..e1dc1065e2d 100644
+--- a/src/coreclr/vm/amd64/asmconstants.h
++++ b/src/coreclr/vm/amd64/asmconstants.h
+@@ -206,6 +206,14 @@ ASMCONSTANTS_C_ASSERT(METHODTABLE_EQUIVALENCE_FLAGS
+ #define               METHODTABLE_EQUIVALENCE_FLAGS 0x0
+ #endif
+ 
++#define               MethodTable__enum_flag_HasFinalizer 0x00100000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_HasFinalizer
++                    == MethodTable::enum_flag_HasFinalizer);
++
++#define               MethodTable__enum_flag_ComObject 0x40000000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_ComObject
++                    == MethodTable::enum_flag_ComObject);
++
+ #define               MethodTable__enum_flag_ContainsGCPointers 0x01000000
+ ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_ContainsGCPointers
+                     == MethodTable::enum_flag_ContainsGCPointers);
+diff --git a/src/coreclr/vm/arm64/AllocSlow.S b/src/coreclr/vm/arm64/AllocSlow.S
+index 469c63c3966..620778929cf 100644
+--- a/src/coreclr/vm/arm64/AllocSlow.S
++++ b/src/coreclr/vm/arm64/AllocSlow.S
+@@ -16,6 +16,23 @@ LEAF_ENTRY RhpNew, _TEXT
+ 
+ LEAF_END RhpNew, _TEXT
+ 
++//
++// Object* RhpNewMaybeFast(MethodTable *pMT)
++//
++// Allocate non-array object, takes the fast path if the type allows it.
++//
++LEAF_ENTRY RhpNewMaybeFast, _TEXT
++
++    ldr         w1, [x0, #OFFSETOF__MethodTable__m_dwFlags]
++    tbnz        w1, #MethodTable__enum_flag_HasFinalizer_BIT, LOCAL_LABEL(RhpNewMaybeFast_Slow)
++    tbnz        w1, #MethodTable__enum_flag_ComObject_BIT, LOCAL_LABEL(RhpNewMaybeFast_Slow)
++    b           C_FUNC(RhpNewFast)
++
++LOCAL_LABEL(RhpNewMaybeFast_Slow):
++    b           C_FUNC(RhpNew)
++
++LEAF_END RhpNewMaybeFast, _TEXT
++
+ //
+ // Object* RhpNewMaybeFrozen(MethodTable *pMT)
+ //
+diff --git a/src/coreclr/vm/arm64/AllocSlow.asm b/src/coreclr/vm/arm64/AllocSlow.asm
+index 79e13f7a6c0..353ba64acba 100644
+--- a/src/coreclr/vm/arm64/AllocSlow.asm
++++ b/src/coreclr/vm/arm64/AllocSlow.asm
+@@ -5,6 +5,7 @@
+ #include "asmconstants.h"
+ #include "asmmacros.h"
+ 
++    IMPORT RhpNewFast
+     IMPORT RhpNewObject
+     IMPORT RhpGcAllocMaybeFrozen
+     IMPORT RhExceptionHandling_FailedAllocation_Helper
+@@ -23,6 +24,23 @@
+ 
+     LEAF_END
+ 
++;
++; Object* RhpNewMaybeFast(MethodTable *pMT)
++;
++; Allocate non-array object, takes the fast path if the type allows it.
++;
++    LEAF_ENTRY RhpNewMaybeFast
++
++        ldr         w1, [x0, #OFFSETOF__MethodTable__m_dwFlags]
++        tbnz        w1, #MethodTable__enum_flag_HasFinalizer_BIT, RhpNewMaybeFast_Slow
++        tbnz        w1, #MethodTable__enum_flag_ComObject_BIT, RhpNewMaybeFast_Slow
++        b           RhpNewFast
++
++RhpNewMaybeFast_Slow
++        b           RhpNew
++
++    LEAF_END
++
+ ;
+ ; Object* RhpNewMaybeFrozen(MethodTable *pMT)
+ ;
+diff --git a/src/coreclr/vm/arm64/asmconstants.h b/src/coreclr/vm/arm64/asmconstants.h
+index 361b31c8fba..a2bb329a984 100644
+--- a/src/coreclr/vm/arm64/asmconstants.h
++++ b/src/coreclr/vm/arm64/asmconstants.h
+@@ -138,6 +138,12 @@ ASMCONSTANTS_C_ASSERT(OFFSETOF__InstantiatedMethodDesc__m_pPerInstInfo
+ #define               OFFSETOF__MethodTable__m_dwFlags    0x0
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_dwFlags == offsetof(MethodTable, m_dwFlags));
+ 
++#define               MethodTable__enum_flag_HasFinalizer_BIT 20
++ASMCONSTANTS_C_ASSERT((1 << MethodTable__enum_flag_HasFinalizer_BIT) == MethodTable::enum_flag_HasFinalizer);
++
++#define               MethodTable__enum_flag_ComObject_BIT 30
++ASMCONSTANTS_C_ASSERT((1 << MethodTable__enum_flag_ComObject_BIT) == MethodTable::enum_flag_ComObject);
++
+ #define               OFFSETOF__MethodTable__m_usComponentSize    0
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_usComponentSize == offsetof(MethodTable, m_dwFlags));
+ 
+diff --git a/src/coreclr/vm/i386/AllocSlow.asm b/src/coreclr/vm/i386/AllocSlow.asm
+index 1a846526493..b39a0dbcc37 100644
+--- a/src/coreclr/vm/i386/AllocSlow.asm
++++ b/src/coreclr/vm/i386/AllocSlow.asm
+@@ -11,6 +11,7 @@ include asmmacros.inc
+ 
+ EXTERN _RhpGcAllocMaybeFrozen@12 : PROC
+ EXTERN _RhExceptionHandling_FailedAllocation_Helper@12 : PROC
++EXTERN @RhpNewFast@4 : PROC
+ EXTERN @RhpNewObject@8 : PROC
+ EXTERN @RhpNewVariableSizeObject@8 : PROC
+ 
+@@ -24,6 +25,17 @@ FASTCALL_FUNC RhpNew, 4
+         jmp         @RhpNewObject@8
+ FASTCALL_ENDFUNC
+ 
++;
++; Object* RhpNewMaybeFast(MethodTable *pMT)
++;
++; Allocate non-array object, takes the fast path if the type allows it.
++;
++FASTCALL_FUNC RhpNewMaybeFast, 4
++        test        dword ptr [ecx + OFFSETOF__MethodTable__m_dwFlags], MethodTable__enum_flag_HasFinalizer + MethodTable__enum_flag_ComObject
++        jz          @RhpNewFast@4
++        jmp         @RhpNew@4
++FASTCALL_ENDFUNC
++
+ ;
+ ; Object* RhpNewMaybeFrozen(MethodTable *pMT)
+ ;
+diff --git a/src/coreclr/vm/i386/asmconstants.h b/src/coreclr/vm/i386/asmconstants.h
+index 914fe06566e..f6fb418623a 100644
+--- a/src/coreclr/vm/i386/asmconstants.h
++++ b/src/coreclr/vm/i386/asmconstants.h
+@@ -144,6 +144,12 @@ ASMCONSTANTS_C_ASSERT(SIZEOF_InterfaceInfo_t == sizeof(InterfaceInfo_t))
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_dwFlags
+                     == offsetof(MethodTable, m_dwFlags));
+ 
++#define               MethodTable__enum_flag_HasFinalizer 0x00100000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_HasFinalizer == MethodTable::enum_flag_HasFinalizer);
++
++#define               MethodTable__enum_flag_ComObject 0x40000000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_ComObject == MethodTable::enum_flag_ComObject);
++
+ #define               OFFSETOF__MethodTable__m_usComponentSize    0
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_usComponentSize == offsetof(MethodTable, m_dwFlags));
+ 
+diff --git a/src/coreclr/vm/jitinterface.h b/src/coreclr/vm/jitinterface.h
+index a4fabc61927..d2d26177e04 100644
+--- a/src/coreclr/vm/jitinterface.h
++++ b/src/coreclr/vm/jitinterface.h
+@@ -141,6 +141,7 @@ EXTERN_C FCDECL2(Object*, RhpNewArrayFastAlign8, MethodTable* pMT, INT_PTR size)
+ #endif
+ 
+ EXTERN_C FCDECL1(Object*, RhpNew, MethodTable* pMT);
++EXTERN_C FCDECL1(Object*, RhpNewMaybeFast, MethodTable* pMT);
+ EXTERN_C FCDECL2(Object*, RhpNewVariableSizeObject, MethodTable* pMT, INT_PTR size);
+ EXTERN_C FCDECL1(Object*, RhpNewMaybeFrozen, MethodTable* pMT);
+ EXTERN_C FCDECL2(Object*, RhpNewArrayMaybeFrozen, MethodTable* pMT, INT_PTR size);
+diff --git a/src/coreclr/vm/jitinterfacegen.cpp b/src/coreclr/vm/jitinterfacegen.cpp
+index 7d50747a56d..3debe183d2a 100644
+--- a/src/coreclr/vm/jitinterfacegen.cpp
++++ b/src/coreclr/vm/jitinterfacegen.cpp
+@@ -44,6 +44,14 @@ void InitJITAllocationHelpers()
+         SetJitHelperFunction(CORINFO_HELP_NEWSFAST_ALIGN8, RhpNewFastAlign8);
+         SetJitHelperFunction(CORINFO_HELP_NEWSFAST_ALIGN8_VC, RhpNewFastMisalign);
+         SetJitHelperFunction(CORINFO_HELP_NEWARR_1_ALIGN8, RhpNewArrayFastAlign8);
++#else
++        // Precompiled code of shared generics allocates objects and arrays of any type with these two helpers.
++        // JIT-compiled code relies on them to trigger GCs under GC stress.
++        if (!GCStress<cfg_alloc>::IsEnabled())
++        {
++            SetJitHelperFunction(CORINFO_HELP_NEWFAST, RhpNewMaybeFast);
++            SetJitHelperFunction(CORINFO_HELP_NEWARR_1_DIRECT, RhpNewArrayFast);
++        }
+ #endif
+ 
+         ECall::DynamicallyAssignFCallImpl(GetEEFuncEntryPoint(RhNewString), ECall::FastAllocateString);
+diff --git a/src/coreclr/vm/loongarch64/AllocSlow.S b/src/coreclr/vm/loongarch64/AllocSlow.S
+index cd72e5b09f2..eda9eab2b40 100644
+--- a/src/coreclr/vm/loongarch64/AllocSlow.S
++++ b/src/coreclr/vm/loongarch64/AllocSlow.S
+@@ -16,6 +16,24 @@ LEAF_ENTRY RhpNew, _TEXT
+ 
+ LEAF_END RhpNew, _TEXT
+ 
++//
++// Object* RhpNewMaybeFast(MethodTable *pMT)
++//
++// Allocate non-array object, takes the fast path if the type allows it.
++//
++LEAF_ENTRY RhpNewMaybeFast, _TEXT
++
++    ld.w     $a1, $a0, OFFSETOF__MethodTable__m_dwFlags
++    lu12i.w  $a2, ((MethodTable__enum_flag_HasFinalizer + MethodTable__enum_flag_ComObject) >> 12)
++    and      $a1, $a1, $a2
++    bnez     $a1, LOCAL_LABEL(RhpNewMaybeFast_Slow)
++    b        C_FUNC(RhpNewFast)
++
++LOCAL_LABEL(RhpNewMaybeFast_Slow):
++    b        C_FUNC(RhpNew)
++
++LEAF_END RhpNewMaybeFast, _TEXT
++
+ //
+ // Object* RhpNewMaybeFrozen(MethodTable *pMT)
+ //
+diff --git a/src/coreclr/vm/loongarch64/asmconstants.h b/src/coreclr/vm/loongarch64/asmconstants.h
+index 0f81f89f878..2b2afdead18 100644
+--- a/src/coreclr/vm/loongarch64/asmconstants.h
++++ b/src/coreclr/vm/loongarch64/asmconstants.h
+@@ -90,6 +90,12 @@ ASMCONSTANTS_C_ASSERT(OFFSETOF__CONTEXT__Fp == offsetof(T_CONTEXT, Fp));
+ #define               OFFSETOF__MethodTable__m_dwFlags    0x0
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_dwFlags == offsetof(MethodTable, m_dwFlags));
+ 
++#define               MethodTable__enum_flag_HasFinalizer 0x00100000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_HasFinalizer == MethodTable::enum_flag_HasFinalizer);
++
++#define               MethodTable__enum_flag_ComObject 0x40000000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_ComObject == MethodTable::enum_flag_ComObject);
++
+ #define               OFFSETOF__MethodTable__m_usComponentSize    0
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_usComponentSize == offsetof(MethodTable, m_dwFlags));
+ 
+diff --git a/src/coreclr/vm/riscv64/AllocSlow.S b/src/coreclr/vm/riscv64/AllocSlow.S
+index d9aabe10eda..d14fc0f589c 100644
+--- a/src/coreclr/vm/riscv64/AllocSlow.S
++++ b/src/coreclr/vm/riscv64/AllocSlow.S
+@@ -16,6 +16,24 @@ LEAF_ENTRY RhpNew, _TEXT
+ 
+ LEAF_END RhpNew, _TEXT
+ 
++//
++// Object* RhpNewMaybeFast(MethodTable *pMT)
++//
++// Allocate non-array object, takes the fast path if the type allows it.
++//
++LEAF_ENTRY RhpNewMaybeFast, _TEXT
++
++    lw          a1, OFFSETOF__MethodTable__m_dwFlags(a0)
++    li          a2, MethodTable__enum_flag_HasFinalizer + MethodTable__enum_flag_ComObject
++    and         a1, a1, a2
++    bnez        a1, LOCAL_LABEL(RhpNewMaybeFast_Slow)
++    tail        C_FUNC(RhpNewFast)
++
++LOCAL_LABEL(RhpNewMaybeFast_Slow):
++    tail        C_FUNC(RhpNew)
++
++LEAF_END RhpNewMaybeFast, _TEXT
++
+ //
+ // Object* RhpNewMaybeFrozen(MethodTable *pMT)
+ //
+diff --git a/src/coreclr/vm/riscv64/asmconstants.h b/src/coreclr/vm/riscv64/asmconstants.h
+index 3e7b13ef116..44366f3eb8e 100644
+--- a/src/coreclr/vm/riscv64/asmconstants.h
++++ b/src/coreclr/vm/riscv64/asmconstants.h
+@@ -94,6 +94,12 @@ ASMCONSTANTS_C_ASSERT(OFFSETOF__CONTEXT__F == offsetof(T_CONTEXT, F));
+ #define               OFFSETOF__MethodTable__m_dwFlags    0x0
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_dwFlags == offsetof(MethodTable, m_dwFlags));
+ 
++#define               MethodTable__enum_flag_HasFinalizer 0x00100000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_HasFinalizer == MethodTable::enum_flag_HasFinalizer);
++
++#define               MethodTable__enum_flag_ComObject 0x40000000
++ASMCONSTANTS_C_ASSERT(MethodTable__enum_flag_ComObject == MethodTable::enum_flag_ComObject);
++
+ #define               OFFSETOF__MethodTable__m_usComponentSize    0
+ ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_usComponentSize == offsetof(MethodTable, m_dwFlags));
+ 
+diff --git a/src/tests/readytorun/crossgen2/Program.cs b/src/tests/readytorun/crossgen2/Program.cs
+index 38a5321f4d0..d97189cf4d4 100644
+--- a/src/tests/readytorun/crossgen2/Program.cs
++++ b/src/tests/readytorun/crossgen2/Program.cs
+@@ -11,6 +11,7 @@
+ using System.Runtime.InteropServices;
+ using System.Runtime.CompilerServices;
+ using System.Text;
++using System.Threading;
+ using TestLibrary;
+ using Xunit;
+ 
+@@ -1103,6 +1104,58 @@ private static bool SharedGenericTlsNonGcStaticTest()
+         return MyGen<object>.TlsNonGcValue == objectValue && MyGen<string>.TlsNonGcValue == stringValue;
+     }
+ 
++    private class FinalizableGen<T>
++    {
++        ~FinalizableGen() => Interlocked.Increment(ref s_finalizedObjects);
++    }
++
++    private static int s_finalizedObjects;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void AllocateFinalizableObjects<T>(int count)
++    {
++        for (int i = 0; i < count; i++)
++        {
++            GC.KeepAlive(new FinalizableGen<T>());
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static T[] AllocateArray<T>(int length) => new T[length];
++
++    private static bool SharedGenericAllocationTest()
++    {
++        const int ObjectCount = 1000;
++        AllocateFinalizableObjects<string>(ObjectCount);
++        GC.Collect();
++        GC.WaitForPendingFinalizers();
++        // Finalizers don't run synchronously on browser. A few objects may still be reachable with conservative stack scanning.
++        if (!OperatingSystem.IsBrowser() && s_finalizedObjects < ObjectCount / 2)
++        {
++            Console.WriteLine("Finalized objects: {0}, expected {1}", s_finalizedObjects, ObjectCount);
++            return false;
++        }
++
++        string[] smallArray = AllocateArray<string>(3);
++        string[] largeArray = AllocateArray<string>(100_000);
++        if (smallArray.Length != 3 || largeArray.Length != 100_000 || GC.GetGeneration(largeArray) != GC.MaxGeneration)
++        {
++            Console.WriteLine("Unexpected array length or generation of a large array");
++            return false;
++        }
++
++        try
++        {
++            AllocateArray<string>(-1);
++            Console.WriteLine("Negative array length did not throw");
++            return false;
++        }
++        catch (OverflowException)
++        {
++            return true;
++        }
++    }
++
+     static bool RVAFieldTest()
+     {
+         ReadOnlySpan<byte> value = new byte[] { 9, 8, 7, 6, 5, 4, 3, 2, 1, 0 };
+@@ -2256,6 +2309,7 @@ public static int Main()
+         RunTest("SharedGenericNonGcStaticTest", SharedGenericNonGcStaticTest());
+         RunTest("SharedGenericTlsGcStaticTest", SharedGenericTlsGcStaticTest());
+         RunTest("SharedGenericTlsNonGcStaticTest", SharedGenericTlsNonGcStaticTest());
++        RunTest("SharedGenericAllocationTest", SharedGenericAllocationTest());
+         RunTest("VirtualDelegateLoadTest", VirtualDelegateLoadTest());
+         RunTest("GVMTest", GVMTest());
+         RunTest("RuntimeMethodHandle", RuntimeMethodHandle());
+-- 
+2.43.0
+

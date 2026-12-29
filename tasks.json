@@ -976,5 +976,6 @@
   "cdac-x86-head": {"directory": "cdac-x86", "base": "ff0e3a48718ea482945f93b53e6ea75bd52730cc", "release": "clr", "interpreter": false, "after": "RESULT: complete", "program": ["run.py", "head"]},
   "cdac-x86-main": {"directory": "cdac-x86", "base": "5e71779b0bd6c7685e0af97f317718dc17684361", "release": "clr", "interpreter": false, "after": "RESULT: complete", "program": ["run.py", "main"]},
   "prestub-b-merge": {"directory": "prestub-warning-b", "base": "10d846e1f2e40bbbc2a32660d3e3b30db82cf999", "release": "clr", "interpreter": false, "after": "RESULT: compiled", "program": ["run.py", "Release"]},
-  "prestub-c-merge": {"directory": "prestub-warning-c", "base": "10d846e1f2e40bbbc2a32660d3e3b30db82cf999", "release": "clr", "interpreter": false, "after": "RESULT: compiled", "program": ["run.py", "Release"]}
+  "prestub-c-merge": {"directory": "prestub-warning-c", "base": "10d846e1f2e40bbbc2a32660d3e3b30db82cf999", "release": "clr", "interpreter": false, "after": "RESULT: compiled", "program": ["run.py", "Release"]},
+  "generic-allocation": {"base": "47ee60179d3729175570675bc4c2a6d758c0c9e0", "script": "compare-scripts", "tests": [{"dirs": ["Interop/COM"], "tree": true, "standalone": true}, {"dirs": ["readytorun/crossgen2"], "tree": true}], "test_arguments": ["-priority1"], "before": "RESULT: complete", "after": "RESULT: complete", "verify": ["--show", "crossgen2smoke"]}
 }
