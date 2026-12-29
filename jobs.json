@@ -1,12 +1,17 @@
 [
  {
-  "task": "next47-tests",
+  "task": "load-contexts-settings",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "next47-speed",
+  "task": "in-memory-settings",
   "arch": "x64",
   "os": "windows-2022"
+ },
+ {
+  "task": "profile-instruction-sets",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
  }
 ]
