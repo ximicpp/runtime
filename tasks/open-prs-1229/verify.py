@@ -8,6 +8,7 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--release", action="store_true", help="a Release build, it has no interpreter")
 p.add_argument("--repeat", type=int, default=20)
+p.add_argument("--only", help="only this new test")
 a = p.parse_args()
 AFTER = a.phase == "after"
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -21,6 +22,8 @@ base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET
 base.update(CORE_ROOT=str(root), DOTNET_DbgEnableMiniDump="0")
 find = lambda name: next(f for f in sorted(tests.rglob(name)) if root not in f.parents and "obj" not in f.parts)
 NEW = ("McjInstructionSets", "McjLoadContexts", "ReadTextProfile", "CollectibleAssemblies", "rejitcollectible")
+if a.only:
+    NEW = (a.only,)
 NO_INTERPRETER = ("McjInstructionSets", "ReadTextProfile")
 PRECOMPILED = {"RunCrossGen2": "1"}
 INTERPRETER = [] if a.release else [("InterpMode=1", {"DOTNET_InterpMode": "1"}), ("InterpMode=3", {"DOTNET_InterpMode": "3"}), ("InterpMode=3 RunCrossGen2=1", {"DOTNET_InterpMode": "3", **PRECOMPILED})]
@@ -85,7 +88,7 @@ if AFTER:
     (other / "crossgen2/crossgen2.exe").unlink()
     shutil.copy2(r"C:\Windows\System32\where.exe", other / "crossgen2/crossgen2.exe")
     print("the broken crossgen2 ends with", subprocess.run([str(other / "crossgen2/crossgen2.exe"), "--out", "x.dll", "y.dll"], capture_output=True).returncode)
-    for name in ("McjInstructionSets", "BasicTestWithMcj"):
+    for name in () if a.only else ("McjInstructionSets", "BasicTestWithMcj"):
         file, work = find(name + ".cmd"), pathlib.Path(tempfile.mkdtemp()) / name
         shutil.copytree(file.parent, work)
         first = start(f"{name} once with a good crossgen2", work, file.name, {}, False)[0]
@@ -98,7 +101,7 @@ if AFTER:
         say(f"- crossgen2 fails, {name}: first {first}; now {state}, the test was {'started' if ran else 'not started'}; the same script without \"|| exit /b 1\" ({count}): {old}")
         if first != "pass" or not state.startswith("FAIL") or ran or count < 1:
             wrong.append(f"{name} with a failing crossgen2")
-    for name in ("McjInstructionSets", "McjLoadContexts", "BasicTestWithMcj"):
+    for name in NEW if a.only else ("McjInstructionSets", "McjLoadContexts", "BasicTestWithMcj"):
         with ThreadPoolExecutor(4) as pool:
             got = collections.Counter(pool.map(lambda i: one(f"{name} repeat {i}", name, {}, False), range(a.repeat)))
         say(f"- {name}, {a.repeat} times, 4 at a time: {dict(got)}")

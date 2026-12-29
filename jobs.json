@@ -1,21 +1,41 @@
 [
  {
-  "task": "open-prs-1229",
+  "task": "collectible-profile",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "open-prs-1229",
+  "task": "collectible-profile",
   "arch": "arm64",
   "os": "windows-11-arm"
  },
  {
-  "task": "open-prs-1229-release",
+  "task": "collectible-profile-release",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "open-prs-1229-release",
+  "task": "collectible-profile-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "in-memory-profile",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "in-memory-profile",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "in-memory-profile-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "in-memory-profile-release",
   "arch": "arm64",
   "os": "windows-11-arm"
  }
