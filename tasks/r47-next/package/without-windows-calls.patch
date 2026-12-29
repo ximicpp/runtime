@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/interpreter/inc/interpcallshapes.h b/src/coreclr/interpreter/inc/interpcallshapes.h
-index 6f32887c8..a52d73f93 100644
+index 6f32887c8a8..a52d73f932b 100644
 --- a/src/coreclr/interpreter/inc/interpcallshapes.h
 +++ b/src/coreclr/interpreter/inc/interpcallshapes.h
 @@ -246,77 +246,6 @@ struct InterpCallShape
@@ -82,10 +82,10 @@ index 6f32887c8..a52d73f93 100644
  
  #endif // _INTERPCALLSHAPES_H_
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index d363456a9..e69113fcb 100644
+index cf2bfbe0f14..0ff2b4204d1 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
-@@ -3407,7 +3407,7 @@ bool InterpCodeGen::TryEmitDirectCall(GenTreeCall* call, int32_t dst)
+@@ -3448,7 +3448,7 @@ bool InterpCodeGen::TryEmitDirectCall(GenTreeCall* call, int32_t dst)
      return true;
  }
  
@@ -94,7 +94,7 @@ index d363456a9..e69113fcb 100644
  // HasAvx: Whether the processor can run the shapes that need it, see InterpCallShape::inPairs
  static bool HasAvx()
  {
-@@ -3440,14 +3440,6 @@ static int GetHfaElementSize(ICorJitInfo* jitInfo, CORINFO_CLASS_HANDLE cls)
+@@ -3481,14 +3481,6 @@ static int GetHfaElementSize(ICorJitInfo* jitInfo, CORINFO_CLASS_HANDLE cls)
  }
  #endif
  
@@ -109,7 +109,7 @@ index d363456a9..e69113fcb 100644
  //------------------------------------------------------------------------
  // GetCallShape: Find out in which registers the native calling convention passes the arguments of a call, and where
  // the result is.
-@@ -3477,15 +3469,6 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3518,15 +3510,6 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
              shape.result = (size > 16) ? InterpCallShape::Buffer
                                         : ((size > 8) ? InterpCallShape::IntInt : InterpCallShape::Int);
          }
@@ -125,7 +125,7 @@ index d363456a9..e69113fcb 100644
  #else
          SYSTEMV_AMD64_CORINFO_STRUCT_REG_PASSING_DESCRIPTOR desc;
          jitInfo->getSystemVAmd64PassStructInRegisterDescriptor(call->gtRetClsHnd, &desc);
-@@ -3522,7 +3505,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3563,7 +3546,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
  
      int  maxInts   = InterpCallShape::MaxInts;
      int  index     = 0;
@@ -134,7 +134,7 @@ index d363456a9..e69113fcb 100644
      bool lastWhole = true;
      maxInts -= shape.HasBuffer() ? 1 : 0;
  #endif
-@@ -3560,13 +3543,6 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3601,13 +3584,6 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
                      return false;
                  }
              }
@@ -148,7 +148,7 @@ index d363456a9..e69113fcb 100644
  #else
              SYSTEMV_AMD64_CORINFO_STRUCT_REG_PASSING_DESCRIPTOR desc;
              jitInfo->getSystemVAmd64PassStructInRegisterDescriptor(arg.GetSignatureClassHandle(), &desc);
-@@ -3607,13 +3583,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3648,13 +3624,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
          else if (varTypeIsFloating(type))
          {
              shape.floats++;
@@ -163,8 +163,8 @@ index d363456a9..e69113fcb 100644
              {
                  return false;
              }
-@@ -3634,7 +3604,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
-         index++;
+@@ -3681,7 +3651,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+         result->onlyInts &= result->operands[i].kind == CallShape::Int;
      }
      result->number = shape.Encode();
 -#if defined(HOST_AMD64) && defined(HOST_UNIX)
@@ -172,7 +172,7 @@ index d363456a9..e69113fcb 100644
      if (shape.inPairs && !HasAvx())
      {
          return false;
-@@ -3681,7 +3651,7 @@ bool InterpCodeGen::CallShape::IsPassedInFields(int arg, GenTreeFieldList* field
+@@ -3728,7 +3698,7 @@ bool InterpCodeGen::CallShape::IsPassedInFields(int arg, GenTreeFieldList* field
  // NeedsCopy: Whether a struct that is in the frame has to be copied into the slot of the argument
  bool InterpCodeGen::CallShape::NeedsCopy(int arg, unsigned size)
  {
@@ -181,7 +181,7 @@ index d363456a9..e69113fcb 100644
      for (int i = 0; i < count; i++)
      {
          if ((operands[i].arg == arg) && (operands[i].kind == Stack))
-@@ -3755,7 +3725,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+@@ -3803,7 +3773,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
  {
      assert(operand.slot >= 0);
  #ifdef INTERP_CALL_SHAPES
@@ -190,7 +190,7 @@ index d363456a9..e69113fcb 100644
      if (operand.kind == CallShape::Address)
      {
          assert((operand.slot & InterpCallShape::OperandFlags) == 0);
-@@ -3768,12 +3738,10 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+@@ -3816,12 +3786,10 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
          EmitVectorMove(temp, operand.slot, operand.size);
          return ShapeOperand({operand.arg, operand.kind, operand.size, operand.offset, temp});
      }
@@ -203,7 +203,7 @@ index d363456a9..e69113fcb 100644
  #else
      if (operand.kind == CallShape::Stack)
      {
-@@ -3786,7 +3754,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+@@ -3834,7 +3802,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
          }
          return slot + ((operand.size == 8) ? InterpCallShape::HalfUnit : 0);
      }
@@ -213,7 +213,7 @@ index d363456a9..e69113fcb 100644
      return RegisterOperand(operand.slot, operand.size == 4);
  }
 diff --git a/src/coreclr/vm/callstubgenerator.cpp b/src/coreclr/vm/callstubgenerator.cpp
-index 09625fe48..2647a043b 100644
+index 09625fe486f..2647a043b06 100644
 --- a/src/coreclr/vm/callstubgenerator.cpp
 +++ b/src/coreclr/vm/callstubgenerator.cpp
 @@ -2319,14 +2319,11 @@ void CallStubGenerator::ComputeCallStubWorker(bool hasUnmanagedCallConv, CorInfo
@@ -269,7 +269,7 @@ index 09625fe48..2647a043b 100644
              shape.result = InterpCallShape::Buffer0;
              break;
 diff --git a/src/coreclr/vm/interpcallshapes.inl b/src/coreclr/vm/interpcallshapes.inl
-index 29900384c..f4a88a5c2 100644
+index 29900384c74..f4a88a5c28d 100644
 --- a/src/coreclr/vm/interpcallshapes.inl
 +++ b/src/coreclr/vm/interpcallshapes.inl
 @@ -9,7 +9,7 @@

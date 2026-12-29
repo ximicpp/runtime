@@ -1936,10 +1936,10 @@ index 8f512ed2d6ab61f4b1d842d1ed0e69b2edae7409..3d3b81b0b03b36fa06a38b5e374e7cce
  INTERP_COMBINATION(4, LDIND_I8, F1, J_ADDTO_I4_IMM)
 diff --git a/src/coreclr/interpreter/inc/interpfusions.def b/src/coreclr/interpreter/inc/interpfusions.def
 new file mode 100644
-index 0000000000000000000000000000000000000000..6bc8c337bfa408e031eeaed905b63db413d7ee6f
+index 0000000000000000000000000000000000000000..7921c303b1bac105c25208f71ca4392867ac9f70
 --- /dev/null
 +++ b/src/coreclr/interpreter/inc/interpfusions.def
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,71 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -1969,11 +1969,21 @@ index 0000000000000000000000000000000000000000..6bc8c337bfa408e031eeaed905b63db4
 +INTERP_FUSION(3, J_ENTRY, J_CALL_4)
 +INTERP_FUSION(3, J_ENTRY, J_CALL_8)
 +INTERP_FUSION(3, J_ENTRY, X_MOV_8_CALL)
-+INTERP_FUSION(4, J_HELPER_1, RET)
-+INTERP_FUSION(4, J_HELPER_1, RET_U1)
-+INTERP_FUSION(5, J_HELPER_2, RET)
-+INTERP_FUSION(5, J_HELPER_2, RET_U1)
-+INTERP_FUSION(6, J_HELPER_3, RET)
++INTERP_FUSION(5, J_HELPER_1, RET)
++INTERP_FUSION(5, J_HELPER_1, RET_U1)
++INTERP_FUSION(5, J_HELPER_1, J_RET_4)
++INTERP_FUSION(6, J_HELPER_2, RET)
++INTERP_FUSION(6, J_HELPER_2, RET_U1)
++INTERP_FUSION(6, J_HELPER_2, J_RET_4)
++INTERP_FUSION(7, J_HELPER_3, RET)
++INTERP_FUSION(7, J_HELPER_3, RET_U1)
++INTERP_FUSION(7, J_HELPER_3, J_RET_4)
++INTERP_FUSION(8, J_HELPER_4, RET)
++INTERP_FUSION(8, J_HELPER_4, RET_U1)
++INTERP_FUSION(8, J_HELPER_4, J_RET_4)
++INTERP_FUSION(9, J_HELPER_5, RET)
++INTERP_FUSION(9, J_HELPER_5, RET_U1)
++INTERP_FUSION(9, J_HELPER_5, J_RET_4)
 +INTERP_FUSION(5, J_LDABS_VT, J_CALL_4)
 +INTERP_FUSION(5, J_LDABS_VT, X_J_CALL_4_RET_U1)
 +INTERP_FUSION(5, J_LDABS_VT, X_J_CALL_4_RET_VT)
@@ -1989,6 +1999,15 @@ index 0000000000000000000000000000000000000000..6bc8c337bfa408e031eeaed905b63db4
 +INTERP_FUSION(12, J_CALL_8, RET_VT)
 +INTERP_FUSION(7, J_VECTOR, RET_VT)
 +INTERP_FUSION(7, J_VECTOR, RET_U1)
++INTERP_FUSION(5, J_THIS_HELPER_1, RET)
++INTERP_FUSION(5, J_THIS_HELPER_1, RET_U1)
++INTERP_FUSION(5, J_THIS_HELPER_1, J_RET_4)
++INTERP_FUSION(6, J_THIS_HELPER_2, RET)
++INTERP_FUSION(6, J_THIS_HELPER_2, RET_U1)
++INTERP_FUSION(6, J_THIS_HELPER_2, J_RET_4)
++INTERP_FUSION(7, J_THIS_HELPER_3, RET)
++INTERP_FUSION(7, J_THIS_HELPER_3, RET_U1)
++INTERP_FUSION(7, J_THIS_HELPER_3, J_RET_4)
 +INTERP_FUSION(7, J_VECTOR_MEM, RET_VT)
 +INTERP_FUSION(7, J_VECTOR_MEM, RET_U1)
 +#endif // INTERP_USE_HANDLER_FUNCTIONS
@@ -2924,10 +2943,10 @@ index acbd2a28a453271393800cb128134a3ae8f8a7cf..ded4693550337e916fb42d24aa235385
  #endif
 diff --git a/src/coreclr/interpreter/inc/interpvectorops.h b/src/coreclr/interpreter/inc/interpvectorops.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b06c772c70eb4d5462f38b0bcd1f9db973c39073
+index 0000000000000000000000000000000000000000..1676143376283baf5e6e06d3f6013ae854cff4f3
 --- /dev/null
 +++ b/src/coreclr/interpreter/inc/interpvectorops.h
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,178 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -3096,16 +3115,18 @@ index 0000000000000000000000000000000000000000..b06c772c70eb4d5462f38b0bcd1f9db9
 +}
 +
 +// The operands are the addresses of the values. Operations have up to three of them and ignore the rest. The size is the
-+// one of the first operand: 8, 12 (only float), or a multiple of 16. Vectors of up to 16 bytes are read before the result
++// one of the first operand: 8, 12 (only float), or a multiple of 16. Vectors of up to 32 bytes are read before the result
 +// is written. A larger result may be at the address of an operand of the same size, but it must not overlap with an operand
 +// in any other way.
++constexpr uint32_t InterpVectorMaxSizeReadFirst = 32;
++
 +typedef void (*InterpVectorFunction)(void* result, const void* a, const void* b, const void* c, uint32_t size);
 +
 +extern const InterpVectorFunction g_interpVectorFunctions[(int)InterpVectorOp::Count * (int)InterpVectorType::Count];
 +
 +#endif // _INTERPVECTOROPS_H_
 diff --git a/src/coreclr/interpreter/inc/intops.def b/src/coreclr/interpreter/inc/intops.def
-index bfa40878bbc45fe45773697b58e4e200d2ff1eb4..571ad90fbd40d20dda5ca1cb627ba1bf2f147be3 100644
+index bfa40878bbc45fe45773697b58e4e200d2ff1eb4..0e6a281b8f4076eab0af9248cf28311109015d72 100644
 --- a/src/coreclr/interpreter/inc/intops.def
 +++ b/src/coreclr/interpreter/inc/intops.def
 @@ -21,6 +21,8 @@ OPDEF(INTOP_RET_VT_LOCALLOC, "ret.vt.localloc", 3, 0, 1, InterpOpInt)
@@ -3148,10 +3169,22 @@ index bfa40878bbc45fe45773697b58e4e200d2ff1eb4..571ad90fbd40d20dda5ca1cb627ba1bf
  OPDEF(INTOP_J_MULADD_R4, "j.muladd.r4", 5, 1, 3, InterpOpNoArgs)
  OPDEF(INTOP_J_MULSUB_R4, "j.mulsub.r4", 5, 1, 3, InterpOpNoArgs)
  OPDEF(INTOP_J_MULRSUB_R4, "j.mulrsub.r4", 5, 1, 3, InterpOpNoArgs)
-@@ -666,7 +678,74 @@ OPDEF(INTOP_J_HELPER_2, "j.helper.2", 5, 0, 0, InterpOpInt)
- OPDEF(INTOP_J_HELPER_3, "j.helper.3", 6, 0, 0, InterpOpInt)
- OPDEF(INTOP_J_HELPER_4, "j.helper.4", 7, 0, 0, InterpOpInt)
- OPDEF(INTOP_J_HELPER_5, "j.helper.5", 8, 0, 0, InterpOpInt)
+@@ -660,13 +672,87 @@ OPDEF(INTOP_J_STLOC_2, "j.stloc.2", 3, 1, 1, InterpOpNoArgs)
+ OPDEF(INTOP_J_CPOBJ, "j.cpobj", 6, 0, 0, InterpOpTwoInts)
+ OPDEF(INTOP_J_CPBLK_IMM, "j.cpblk.imm", 6, 0, 0, InterpOpTwoInts)
+ OPDEF(INTOP_J_NULLCHECK, "j.nullcheck", 2, 0, 1, InterpOpNoArgs)
+-OPDEF(INTOP_J_HELPER_0, "j.helper.0", 3, 0, 0, InterpOpInt)
+-OPDEF(INTOP_J_HELPER_1, "j.helper.1", 4, 0, 0, InterpOpInt)
+-OPDEF(INTOP_J_HELPER_2, "j.helper.2", 5, 0, 0, InterpOpInt)
+-OPDEF(INTOP_J_HELPER_3, "j.helper.3", 6, 0, 0, InterpOpInt)
+-OPDEF(INTOP_J_HELPER_4, "j.helper.4", 7, 0, 0, InterpOpInt)
+-OPDEF(INTOP_J_HELPER_5, "j.helper.5", 8, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_0, "j.helper.0", 4, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_1, "j.helper.1", 5, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_2, "j.helper.2", 6, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_3, "j.helper.3", 7, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_4, "j.helper.4", 8, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_5, "j.helper.5", 9, 0, 0, InterpOpInt)
 +OPDEF(INTOP_J_LDABS_VT, "j.ldabs.vt", 5, 1, 0, InterpOpTwoInts)
 +OPDEF(INTOP_J_CALL_4, "j.call.4", 8, 0, 0, InterpOpInt)
 +OPDEF(INTOP_J_CALL_8, "j.call.8", 12, 0, 0, InterpOpInt)
@@ -3196,11 +3229,18 @@ index bfa40878bbc45fe45773697b58e4e200d2ff1eb4..571ad90fbd40d20dda5ca1cb627ba1bf
 +// Shift of a zero-extended integer, such as a length that becomes a number of bytes
 +OPDEF(INTOP_J_SHL_I8_U4_IMM, "j.shl.i8.u4.imm", 4, 1, 1, InterpOpInt)
 +// J_HELPER with a null check of the first operand
-+OPDEF(INTOP_J_THIS_HELPER_1, "j.this.helper.1", 4, 0, 0, InterpOpInt)
-+OPDEF(INTOP_J_THIS_HELPER_2, "j.this.helper.2", 5, 0, 0, InterpOpInt)
-+OPDEF(INTOP_J_THIS_HELPER_3, "j.this.helper.3", 6, 0, 0, InterpOpInt)
-+OPDEF(INTOP_J_THIS_HELPER_4, "j.this.helper.4", 7, 0, 0, InterpOpInt)
-+OPDEF(INTOP_J_THIS_HELPER_5, "j.this.helper.5", 8, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_THIS_HELPER_1, "j.this.helper.1", 5, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_THIS_HELPER_2, "j.this.helper.2", 6, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_THIS_HELPER_3, "j.this.helper.3", 7, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_THIS_HELPER_4, "j.this.helper.4", 8, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_THIS_HELPER_5, "j.this.helper.5", 9, 0, 0, InterpOpInt)
++// The same with an address that is loaded for each call, see InterpHelperData
++OPDEF(INTOP_J_HELPER_IND_0, "j.helper.ind.0", 3, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_IND_1, "j.helper.ind.1", 4, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_IND_2, "j.helper.ind.2", 5, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_IND_3, "j.helper.ind.3", 6, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_IND_4, "j.helper.ind.4", 7, 0, 0, InterpOpInt)
++OPDEF(INTOP_J_HELPER_IND_5, "j.helper.ind.5", 8, 0, 0, InterpOpInt)
 +// Compare the first 8 bytes of an object, its type, with a 64-bit constant or with a slot
 +OPDEF(INTOP_J_BEQ_TYPE_IMM, "j.beq.type.imm", 5, 0, 1, InterpOpBranch)
 +OPDEF(INTOP_J_BNE_TYPE_IMM, "j.bne.type.imm", 5, 0, 1, InterpOpBranch)
@@ -3213,9 +3253,9 @@ index bfa40878bbc45fe45773697b58e4e200d2ff1eb4..571ad90fbd40d20dda5ca1cb627ba1bf
 +OPDEF(INTOP_J_DIV_I8_POW2, "j.div.i8.pow2", 4, 1, 1, InterpOpInt)
 +OPDEF(INTOP_J_REM_I4_POW2, "j.rem.i4.pow2", 4, 1, 1, InterpOpInt)
 +OPDEF(INTOP_J_REM_I8_POW2, "j.rem.i8.pow2", 4, 1, 1, InterpOpInt)
-+// J_VECTOR with operands that can be in memory, see InterpVectorAddress. So can the result if it's a vector of up to 16 bytes.
++// J_VECTOR with operands that can be in memory, see InterpVectorAddress. So can the result if it's a vector of up to 32 bytes.
 +OPDEF(INTOP_J_VECTOR_MEM, "j.vector.mem", 7, 0, 0, InterpOpThreeInts)
-+// The same for a vector of up to 16 bytes that the method returns. The result operand isn't used.
++// The same for a vector of up to 32 bytes that the method returns. The result operand isn't used.
 +OPDEF(INTOP_J_VECTOR_RET, "j.vector.ret", 7, 0, 0, InterpOpThreeInts)
 +// Two values of 4 bytes in one slot. Result, lower half, upper half; result, upper half, constant for the lower half
 +OPDEF(INTOP_J_MOV_4_X2, "j.mov.4.x2", 4, 1, 2, InterpOpNoArgs)
@@ -3223,7 +3263,7 @@ index bfa40878bbc45fe45773697b58e4e200d2ff1eb4..571ad90fbd40d20dda5ca1cb627ba1bf
  
  // IROPS, instructions that are not emitted/executed. An exception is INTOP_NOP, which the optimizing compiler emits.
  OPDEF(INTOP_NOP, "nop", 1, 0, 0, InterpOpNoArgs)
-@@ -674,9 +753,22 @@ OPDEF(INTOP_DEF, "def", 2, 1, 0, InterpOpNoArgs)
+@@ -674,9 +760,22 @@ OPDEF(INTOP_DEF, "def", 2, 1, 0, InterpOpNoArgs)
  OPDEF(INTOP_MOV_SRC_OFF, "mov.src.off", 6, 1, 1, InterpOpThreeInts)
  OPDEF(INTOP_LDIND_THIS_OFFSET, "ldind.this.off", 4, 1, 1, InterpOpNoArgs)
  
@@ -4476,7 +4516,7 @@ index 0000000000000000000000000000000000000000..c9d8ce2bc7f73dd13bf80345524855c3
 +
 +#endif // TARGET_INTERP
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae044b7da3 100644
+index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..cf2bfbe0f1489d6f669778305c5ab8fddbf806c3 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -8,11 +8,14 @@
@@ -4494,7 +4534,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
  struct InterpHelperDataBits
  {
-@@ -46,13 +49,24 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)
+@@ -46,13 +49,25 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)
      , m_structTemps(compiler->getAllocator(CMK_Codegen))
      , m_consts(compiler->getAllocator(CMK_Codegen))
      , m_zeroedSlots(compiler->getAllocator(CMK_Codegen))
@@ -4508,6 +4548,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +#endif
      , m_code(compiler->getAllocator(CMK_Codegen))
      , m_dataItems(compiler->getAllocator(CMK_Codegen))
++    , m_constantItems(compiler->getAllocator(CMK_Codegen))
 +    , m_callTargets(compiler->getAllocator(CMK_Codegen))
      , m_nodes(compiler->getAllocator(CMK_Codegen))
      , m_relocs(compiler->getAllocator(CMK_Codegen))
@@ -4519,7 +4560,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  {
      for (int i = 0; i < TK_Count; i++)
      {
-@@ -61,14 +75,24 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)
+@@ -61,14 +76,24 @@ InterpCodeGen::InterpCodeGen(Compiler* compiler)
  }
  
  //------------------------------------------------------------------------
@@ -4547,7 +4588,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  //------------------------------------------------------------------------
  // Bytecode buffer
  //
-@@ -145,6 +169,41 @@ int32_t InterpCodeGen::NewDataItem(void* value)
+@@ -145,6 +170,41 @@ int32_t InterpCodeGen::NewDataItem(void* value)
      return (int32_t)m_dataItems.size() - 1;
  }
  
@@ -4589,11 +4630,25 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  int32_t InterpCodeGen::DataItem(void* value)
  {
      for (size_t i = 0; i < m_dataItems.size(); i++)
-@@ -157,10 +216,8 @@ int32_t InterpCodeGen::DataItem(void* value)
+@@ -157,10 +217,22 @@ int32_t InterpCodeGen::DataItem(void* value)
      return NewDataItem(value);
  }
  
 -int32_t InterpCodeGen::HelperData(CorInfoHelpFunc helper)
++// ConstantItem: Get a data item for a number. Unlike DataItem, it never finds one that the runtime changes later.
++int32_t InterpCodeGen::ConstantItem(void* value)
++{
++    for (int32_t item : m_constantItems)
++    {
++        if (m_dataItems[item] == value)
++        {
++            return item;
++        }
++    }
++    m_constantItems.push_back(NewDataItem(value));
++    return m_constantItems.back();
++}
++
 +int32_t InterpCodeGen::HelperData(const CORINFO_CONST_LOOKUP& lookup)
  {
 -    CORINFO_CONST_LOOKUP lookup;
@@ -4601,7 +4656,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      InterpHelperDataBits bits;
      bits.accessType           = lookup.accessType;
      bits.addressDataItemIndex = (uint32_t)DataItem(lookup.addr);
-@@ -183,6 +240,10 @@ int32_t InterpCodeGen::AllocTemp(TempKind kind)
+@@ -183,6 +255,10 @@ int32_t InterpCodeGen::AllocTemp(TempKind kind)
      {
          int32_t offset = m_freeTemps[kind].back();
          m_freeTemps[kind].pop_back();
@@ -4612,7 +4667,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          return offset;
      }
      if (m_final && (m_tempCur[kind] == m_tempMax[kind]))
-@@ -192,6 +253,10 @@ int32_t InterpCodeGen::AllocTemp(TempKind kind)
+@@ -192,6 +268,10 @@ int32_t InterpCodeGen::AllocTemp(TempKind kind)
      int32_t offset = m_tempBase[kind] + m_tempCur[kind] * (int32_t)INTERP_STACK_SLOT_SIZE;
      m_tempCur[kind]++;
      m_tempMax[kind] = max(m_tempMax[kind], m_tempCur[kind]);
@@ -4623,7 +4678,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      return offset;
  }
  
-@@ -218,12 +283,6 @@ int32_t InterpCodeGen::AllocStructTemp(ClassLayout* layout)
+@@ -218,12 +298,6 @@ int32_t InterpCodeGen::AllocStructTemp(ClassLayout* layout)
      return (int32_t)m_structTemps.size() - 1;
  }
  
@@ -4636,7 +4691,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  void InterpCodeGen::ReleaseConsumed(size_t mark)
  {
      while (m_toRelease.size() > mark)
-@@ -239,6 +298,11 @@ void InterpCodeGen::ReleaseConsumed(size_t mark)
+@@ -239,6 +313,11 @@ void InterpCodeGen::ReleaseConsumed(size_t mark)
          else
          {
              m_freeTemps[kind].push_back(value);
@@ -4648,7 +4703,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          }
      }
  }
-@@ -268,6 +332,11 @@ void InterpCodeGen::RemoveLastInstr()
+@@ -268,6 +347,11 @@ void InterpCodeGen::RemoveLastInstr()
      }
      m_lastInstr = m_prevInstr;
      m_prevInstr = -1;
@@ -4660,7 +4715,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  }
  
  //------------------------------------------------------------------------
-@@ -288,6 +357,7 @@ void InterpCodeGen::JoinLastInstrs()
+@@ -288,6 +372,7 @@ void InterpCodeGen::JoinLastInstrs()
      const bool         isLoad = (op == INTOP_LDIND_I4);
      if (!isLoad && (op != INTOP_STIND_I4))
      {
@@ -4668,7 +4723,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          return;
      }
      const InterpOpcode ops[] = {op, isLoad ? INTOP_J_LDIND_I4_X2 : INTOP_J_STIND_I4_X2,
-@@ -322,6 +392,70 @@ void InterpCodeGen::JoinLastInstrs()
+@@ -322,6 +407,70 @@ void InterpCodeGen::JoinLastInstrs()
      m_code[first] = ops[count];
  }
  
@@ -4739,7 +4794,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  // If the address of the base of the last store has been taken, the store before it can have changed the base.
  void InterpCodeGen::KeepStoreApart(const AddrMode& am)
  {
-@@ -398,7 +532,7 @@ InterpCodeGen::NodeInfo& InterpCodeGen::Info(GenTree* node)
+@@ -398,7 +547,7 @@ InterpCodeGen::NodeInfo& InterpCodeGen::Info(GenTree* node)
      return m_nodes[index];
  }
  
@@ -4748,7 +4803,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  {
      int32_t offset = m_lclOffset[node->GetLclNum()];
      if (offset < 0)
-@@ -408,10 +542,38 @@ int32_t InterpCodeGen::LocalOffset(GenTreeLclVarCommon* node)
+@@ -408,10 +557,38 @@ int32_t InterpCodeGen::LocalOffset(GenTreeLclVarCommon* node)
      return offset + (int32_t)node->GetLclOffs();
  }
  
@@ -4788,7 +4843,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  }
  
  // Does the local live inside of the struct that it is a field of, instead of in slots of its own?
-@@ -422,6 +584,73 @@ bool InterpCodeGen::IsInParent(LclVarDsc* varDsc)
+@@ -422,6 +599,73 @@ bool InterpCodeGen::IsInParent(LclVarDsc* varDsc)
              (m_compiler->lvaGetPromotionType(varDsc->lvParentLcl) == Compiler::PROMOTION_TYPE_DEPENDENT));
  }
  
@@ -4862,7 +4917,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  // Calls write their result in full slots. May a result of this size be written to a local address without touching
  // anything behind it?
  bool InterpCodeGen::FillsSlots(GenTree* addr, unsigned size)
-@@ -479,6 +708,32 @@ int32_t InterpCodeGen::Constant(int64_t value, bool is8)
+@@ -479,6 +723,32 @@ int32_t InterpCodeGen::Constant(int64_t value, bool is8)
      return temp;
  }
  
@@ -4895,7 +4950,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  void InterpCodeGen::EmitConstant(int32_t dst, int64_t value, bool is8)
  {
      if (is8)
-@@ -502,7 +757,7 @@ void InterpCodeGen::EmitConstant(int32_t dst, int64_t value, bool is8)
+@@ -502,7 +772,7 @@ void InterpCodeGen::EmitConstant(int32_t dst, int64_t value, bool is8)
      }
  }
  
@@ -4904,7 +4959,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  {
      if (node->OperIs(GT_CNS_INT))
      {
-@@ -521,6 +776,18 @@ static bool IsWidened(var_types type, GenTree* node)
+@@ -521,6 +791,18 @@ static bool IsWidened(var_types type, GenTree* node)
      return (genTypeSize(type) == 8) && (genActualType(node) == TYP_INT);
  }
  
@@ -4923,7 +4978,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  static bool IsTruncatingCast(GenTree* node)
  {
      return node->OperIs(GT_CAST) && !node->gtOverflow() && node->TypeIs(TYP_INT) &&
-@@ -691,6 +958,12 @@ void InterpCodeGen::EmitFilterEntry(BasicBlock* block)
+@@ -691,6 +973,12 @@ void InterpCodeGen::EmitFilterEntry(BasicBlock* block)
      }
  }
  
@@ -4936,7 +4991,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  //------------------------------------------------------------------------
  // Address modes: base + index * scale + offset
  //
-@@ -716,8 +989,7 @@ bool InterpCodeGen::TryDecomposeScaled(GenTree* node, AddrMode* am)
+@@ -716,8 +1004,7 @@ bool InterpCodeGen::TryDecomposeScaled(GenTree* node, AddrMode* am)
          am->scale = c;
          node      = node->gtGetOp1();
      }
@@ -4946,7 +5001,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      {
          am->index   = node->AsCast()->CastOp();
          am->index64 = false;
-@@ -881,6 +1153,8 @@ static bool HasMemoryEffect(GenTree* node)
+@@ -881,6 +1168,8 @@ static bool HasMemoryEffect(GenTree* node)
      switch (node->OperGet())
      {
          case GT_CALL:
@@ -4955,7 +5010,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          case GT_STOREIND:
          case GT_STORE_BLK:
          case GT_XADD:
-@@ -1006,7 +1280,7 @@ bool InterpCodeGen::CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarComm
+@@ -1006,7 +1295,7 @@ bool InterpCodeGen::CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarComm
          return true;
      }
      LclVarDsc* varDsc  = m_compiler->lvaGetDesc(lcl);
@@ -4964,7 +5019,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      int32_t    hi      = lo + (varTypeIsStruct(lcl) ? (int32_t)lcl->GetLayout(m_compiler)->GetSize()
                                                      : (int32_t)genTypeSize(genActualType(lcl)));
      bool       exposed = IsExposed(varDsc);
-@@ -1017,7 +1291,7 @@ bool InterpCodeGen::CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarComm
+@@ -1017,7 +1306,7 @@ bool InterpCodeGen::CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarComm
          if (node->OperIsLocalStore())
          {
              GenTreeLclVarCommon* store = node->AsLclVarCommon();
@@ -4973,7 +5028,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              int32_t              size  = varTypeIsStruct(store) ? (int32_t)store->GetLayout(m_compiler)->GetSize()
                                                                  : max((int32_t)genTypeSize(genActualType(store)), 4);
              if ((start < hi) && (lo < start + size))
-@@ -1050,7 +1324,7 @@ bool InterpCodeGen::CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarComm
+@@ -1050,7 +1339,7 @@ bool InterpCodeGen::CanMoveLocalRead(int32_t from, int32_t to, GenTreeLclVarComm
                  if ((retBuf != nullptr) && retBuf->GetNode()->OperIs(GT_LCL_ADDR))
                  {
                      GenTreeLclVarCommon* def   = retBuf->GetNode()->AsLclVarCommon();
@@ -4982,7 +5037,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
                      int32_t size = (int32_t)m_compiler->typGetObjLayout(node->AsCall()->gtRetClsHnd)->GetSize();
                      if ((start < hi) && (lo < start + size))
                      {
-@@ -1117,8 +1391,7 @@ void InterpCodeGen::AnalyzeBlock(BasicBlock* block)
+@@ -1117,8 +1406,7 @@ void InterpCodeGen::AnalyzeBlock(BasicBlock* block)
                  case GT_LCL_FLD:
                  {
                      LclVarDsc* varDsc  = m_compiler->lvaGetDesc(node->AsLclVarCommon());
@@ -4992,7 +5047,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
                      if (!isSmall && CanMoveLocalRead(i, root, node->AsLclVarCommon()))
                      {
                          Contain(info, root);
-@@ -1178,6 +1451,10 @@ void InterpCodeGen::AnalyzeBlock(BasicBlock* block)
+@@ -1178,6 +1466,10 @@ void InterpCodeGen::AnalyzeBlock(BasicBlock* block)
                      }
                      break;
  
@@ -5003,7 +5058,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
                  case GT_BLK:
                  case GT_IND:
                      if (varTypeIsStruct(node) && !IsVolatileAccess(node) && !IsVolatileAccess(m_nodes[root].node) &&
-@@ -1221,6 +1498,28 @@ void InterpCodeGen::AnalyzeBlock(BasicBlock* block)
+@@ -1221,6 +1513,28 @@ void InterpCodeGen::AnalyzeBlock(BasicBlock* block)
              {
                  Contain(Info(retBuf->GetNode()), root);
              }
@@ -5032,7 +5087,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              if (node->AsCall()->IsHelperCall(CORINFO_HELP_ARRADDR_ST))
              {
                  GenTree* index = node->AsCall()->gtArgs.GetArgByIndex(1)->GetNode();
-@@ -1244,12 +1543,43 @@ void InterpCodeGen::EmitMove(var_types type, int32_t dst, int32_t src)
+@@ -1244,12 +1558,43 @@ void InterpCodeGen::EmitMove(var_types type, int32_t dst, int32_t src)
      }
  }
  
@@ -5077,7 +5132,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      switch (size)
      {
          case 1:
-@@ -1268,7 +1598,7 @@ void InterpCodeGen::EmitStructMove(int32_t dst, int32_t src, unsigned size)
+@@ -1268,7 +1613,7 @@ void InterpCodeGen::EmitStructMove(int32_t dst, int32_t src, unsigned size)
              Emit(INTOP_J_MOV_12, dst, src);
              break;
          case 16:
@@ -5086,7 +5141,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              break;
          case 24:
              Emit(INTOP_J_MOV_24, dst, src);
-@@ -1283,7 +1613,7 @@ void InterpCodeGen::EmitStructMove(int32_t dst, int32_t src, unsigned size)
+@@ -1283,7 +1628,7 @@ void InterpCodeGen::EmitStructMove(int32_t dst, int32_t src, unsigned size)
  }
  
  // Load a value of the given type from the frame. Small types are extended.
@@ -5095,7 +5150,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  {
      switch (type)
      {
-@@ -1394,12 +1724,6 @@ void InterpCodeGen::EmitIndexAddr(GenTreeIndexAddr* node, int32_t dst)
+@@ -1394,12 +1739,6 @@ void InterpCodeGen::EmitIndexAddr(GenTreeIndexAddr* node, int32_t dst)
           (int32_t)node->gtElemOffset);
  }
  
@@ -5108,7 +5163,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  // EmitLoad: singleUse means that this is the only instruction that uses the address.
  void InterpCodeGen::EmitLoad(var_types type, int32_t dst, const AddrMode& am, bool singleUse)
  {
-@@ -1558,38 +1882,138 @@ bool InterpCodeGen::IsScaledIndex(const AddrMode& am, var_types type)
+@@ -1558,86 +1897,156 @@ bool InterpCodeGen::IsScaledIndex(const AddrMode& am, var_types type)
      return (am.index != nullptr) && !am.index64 && (am.scale == (ssize_t)genTypeSize(type));
  }
  
@@ -5131,40 +5186,84 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +    if (am.isLocal)
      {
 -        if (data->OperIs(GT_INIT_VAL) || (data->AsIntCon()->IconValue() != 0))
+-        {
+-            Bailout("struct init with a value");
+-        }
+-        if (size == 4)
 +        if (layout == nullptr)
          {
--            Bailout("struct init with a value");
-+            EmitVectorMove(dst, am.localOffset, size);
-         }
--        if (size == 4)
-+        else
-         {
 -            Emit(INTOP_LDC_I4_0, dst);
-+            EmitStructMove(dst, am.localOffset, layout);
-         }
+-        }
 -        else if (size == 8)
-+        return;
-+    }
-+    if ((size == 8) && IsScaledIndex(am, TYP_LONG))
-+    {
-+        EmitLoad(TYP_LONG, dst, am);
-+        return;
-+    }
-+    if (am.isAbs && !IsNullPage(am.offset))
-+    {
-+        if ((size == 4) || (size == 8))
-         {
+-        {
 -            Emit(INTOP_LDC_I8_0, dst);
-+            EmitLoad((size == 4) ? TYP_INT : TYP_LONG, dst, am);
++            EmitVectorMove(dst, am.localOffset, size);
          }
          else
          {
 -            Emit(INTOP_INITLOCALS, dst, (int32_t)size);
+-        }
+-        return;
+-    }
+-    if (data->OperIs(GT_FIELD_LIST))
+-    {
+-        for (GenTreeFieldList::Use& use : data->AsFieldList()->Uses())
+-        {
+-            size_t mark = m_toRelease.size();
+-            EmitLocalStore(use.GetType(), dst + (int32_t)use.GetOffset(), Use(use.GetNode()));
+-            ReleaseConsumed(mark);
++            EmitStructMove(dst, am.localOffset, layout);
+         }
+         return;
+     }
+-    if (m_inFilter && data->OperIs(GT_LCL_VAR, GT_LCL_FLD) && Info(data).contained)
++    if ((size == 8) && IsScaledIndex(am, TYP_LONG))
+     {
+-        EmitParentLoad(TYP_STRUCT, dst, data->AsLclVarCommon(), size);
++        EmitLoad(TYP_LONG, dst, am);
+         return;
+     }
+-    if (data->OperIsIndir() && Info(data).contained)
++    if (am.isAbs && !IsNullPage(am.offset))
+     {
+-        AddrMode am = GetAddr(data->AsIndir()->Addr());
+-        if (am.isLocal)
+-        {
+-            EmitStructMove(dst, am.localOffset, size);
+-            return;
+-        }
+-        if ((size == 8) && IsScaledIndex(am, TYP_LONG))
++        if ((size == 4) || (size == 8))
+         {
+-            EmitLoad(TYP_LONG, dst, am);
+-            return;
++            EmitLoad((size == 4) ? TYP_INT : TYP_LONG, dst, am);
+         }
+-        int32_t offset;
+-        int32_t base = EmitBase(am, &offset);
+-        switch (size)
++        else
+         {
+-            case 4:
+-                Emit(INTOP_LDIND_I4, dst, base, offset);
+-                break;
+-            case 8:
+-                Emit(INTOP_LDIND_I8, dst, base, offset);
+-                break;
+-            case 12:
+-                Emit(INTOP_J_LDIND_12, dst, base, offset);
+-                break;
+-            case 16:
+-                Emit(INTOP_J_LDIND_16, dst, base, offset);
+-                break;
+-            default:
+-                Emit(INTOP_LDIND_VT, dst, base, offset, (int32_t)size);
+-                break;
 +            Emit(INTOP_J_LDABS_VT, dst, (int32_t)am.offset, (int32_t)((int64_t)am.offset >> 32), (int32_t)size);
          }
          return;
      }
--    if (data->OperIs(GT_FIELD_LIST))
+-    EmitStructMove(dst, Use(data), size);
 +    int32_t offset;
 +    int32_t base = EmitBase(am, &offset);
 +    switch (size)
@@ -5192,8 +5291,9 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +            Emit(INTOP_LDIND_VT, dst, base, offset, (int32_t)size);
 +            break;
 +    }
-+}
-+
+ }
+ 
+-void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
 +//------------------------------------------------------------------------
 +// EmitStructTo: Copy a struct value into the frame at offset dst.
 +//
@@ -5201,12 +5301,9 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +{
 +    unsigned size = layout->GetSize();
 +    if (data->OperIs(GT_CNS_INT, GT_INIT_VAL))
-     {
--        for (GenTreeFieldList::Use& use : data->AsFieldList()->Uses())
++    {
 +        if (data->OperIs(GT_INIT_VAL) || (data->AsIntCon()->IconValue() != 0))
-         {
--            size_t mark = m_toRelease.size();
--            EmitLocalStore(use.GetType(), dst + (int32_t)use.GetOffset(), Use(use.GetNode()));
++        {
 +            int32_t addr = AllocTemp(TK_Byref);
 +            m_toRelease.push_back(EncodeRelease(TK_Byref, addr));
 +            Emit(INTOP_LDLOCA, addr, dst);
@@ -5261,53 +5358,28 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +            {
 +                EmitLocalStore(use.GetType(), dst + (int32_t)offset, Use(use.GetNode()));
 +            }
-             ReleaseConsumed(mark);
-         }
-         return;
-@@ -1601,40 +2025,10 @@ void InterpCodeGen::EmitStructTo(int32_t dst, GenTree* data, ClassLayout* layout
-     }
-     if (data->OperIsIndir() && Info(data).contained)
-     {
--        AddrMode am = GetAddr(data->AsIndir()->Addr());
--        if (am.isLocal)
--        {
--            EmitStructMove(dst, am.localOffset, size);
--            return;
--        }
--        if ((size == 8) && IsScaledIndex(am, TYP_LONG))
--        {
--            EmitLoad(TYP_LONG, dst, am);
--            return;
--        }
--        int32_t offset;
--        int32_t base = EmitBase(am, &offset);
--        switch (size)
--        {
--            case 4:
--                Emit(INTOP_LDIND_I4, dst, base, offset);
--                break;
--            case 8:
--                Emit(INTOP_LDIND_I8, dst, base, offset);
--                break;
--            case 12:
--                Emit(INTOP_J_LDIND_12, dst, base, offset);
--                break;
--            case 16:
--                Emit(INTOP_J_LDIND_16, dst, base, offset);
--                break;
--            default:
--                Emit(INTOP_LDIND_VT, dst, base, offset, (int32_t)size);
--                break;
--        }
++            ReleaseConsumed(mark);
++        }
++        return;
++    }
++    if (m_inFilter && data->OperIs(GT_LCL_VAR, GT_LCL_FLD) && Info(data).contained)
++    {
++        EmitParentLoad(TYP_STRUCT, dst, data->AsLclVarCommon(), size);
++        return;
++    }
++    if (data->OperIsIndir() && Info(data).contained)
++    {
 +        EmitStructLoad(dst, GetAddr(data->AsIndir()->Addr()), size, layout);
-         return;
-     }
--    EmitStructMove(dst, Use(data), size);
++        return;
++    }
 +    EmitStructMove(dst, Use(data), layout);
- }
- 
- void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
-@@ -1650,6 +2044,13 @@ void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
++}
++
++void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
+ {
+     ClassLayout* layout = store->GetLayout();
+     unsigned     size   = layout->GetSize();
+@@ -1650,6 +2059,13 @@ void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
          return;
      }
  
@@ -5321,7 +5393,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      int32_t base;
      int32_t offset = (int32_t)am.offset;
      if ((am.index != nullptr) || am.isAbs || data->OperIs(GT_CNS_INT, GT_INIT_VAL))
-@@ -1669,7 +2070,8 @@ void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
+@@ -1669,7 +2085,8 @@ void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
      {
          if (data->OperIs(GT_INIT_VAL) || (data->AsIntCon()->IconValue() != 0))
          {
@@ -5331,7 +5403,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          }
          Emit(INTOP_ZEROBLK_IMM, base, (int32_t)size);
          return;
-@@ -1725,7 +2127,14 @@ void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
+@@ -1725,7 +2142,14 @@ void InterpCodeGen::EmitBlockStore(GenTreeBlk* store)
              Emit(INTOP_J_STIND_12, base, src, offset);
              break;
          case 16:
@@ -5347,7 +5419,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              break;
          default:
              Emit(INTOP_STIND_VT_NOREF, base, src, offset, (int32_t)size);
-@@ -1873,12 +2282,45 @@ void InterpCodeGen::EmitBinary(GenTree* node, int32_t dst)
+@@ -1873,12 +2297,45 @@ void InterpCodeGen::EmitBinary(GenTree* node, int32_t dst)
              case GT_RSZ:
                  op = is8 ? INTOP_J_SHR_UN_I8_IMM : INTOP_J_SHR_UN_I4_IMM;
                  break;
@@ -5394,7 +5466,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              return;
          }
      }
-@@ -2057,6 +2499,9 @@ void InterpCodeGen::EmitCompareValue(GenTree* node, int32_t dst)
+@@ -2057,6 +2514,9 @@ void InterpCodeGen::EmitCompareValue(GenTree* node, int32_t dst)
           {INTOP_CEQ_R8, INTOP_INVALID, INTOP_CLT_R8, INTOP_INVALID, INTOP_CGT_R8, INTOP_INVALID, INTOP_CLT_UN_R8,
            INTOP_INVALID, INTOP_CGT_UN_R8, INTOP_INVALID}};
  
@@ -5404,7 +5476,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      GenTree*  op1 = node->gtGetOp1();
      GenTree*  op2 = node->gtGetOp2();
      int       t   = TypeIndex(op1->TypeGet());
-@@ -2066,8 +2511,24 @@ void InterpCodeGen::EmitCompareValue(GenTree* node, int32_t dst)
+@@ -2066,8 +2526,24 @@ void InterpCodeGen::EmitCompareValue(GenTree* node, int32_t dst)
      {
          Bailout("floating-point comparison");
      }
@@ -5429,7 +5501,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      if (ops[t][cond] != INTOP_INVALID)
      {
          Emit(ops[t][cond], dst, a, b);
-@@ -2147,7 +2608,31 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
+@@ -2147,7 +2623,31 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
      bool    hasImm = ((t == 0) || ((t == 1) && (cond <= RC_NE))) && IsImm(op2, &imm);
      int32_t last   = m_lastInstr;
      int32_t a      = Use(op1);
@@ -5462,7 +5534,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
      // i += step; if (i < limit) goto loop
      if (loop && (t == 0) && (last >= 0) && (last == m_lastInstr) && (m_code[last] == INTOP_ADD_I4_IMM) &&
-@@ -2177,7 +2662,15 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
+@@ -2177,7 +2677,15 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
          {
              Op(INTOP_SAFEPOINT);
          }
@@ -5479,7 +5551,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      }
      EmitTarget(m_lastInstr, target);
      EmitJump(other);
-@@ -2356,12 +2849,53 @@ void InterpCodeGen::EmitCast(GenTreeCast* cast, int32_t dst)
+@@ -2356,12 +2864,53 @@ void InterpCodeGen::EmitCast(GenTreeCast* cast, int32_t dst)
      Emit(opcode, dst, src);
  }
  
@@ -5533,7 +5605,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          case NI_System_Math_Sqrt:
              op = r4 ? INTOP_SQRT_R4 : INTOP_SQRT_R8;
              break;
-@@ -2386,6 +2920,15 @@ void InterpCodeGen::EmitIntrinsic(GenTreeIntrinsic* node, int32_t dst)
+@@ -2386,6 +2935,15 @@ void InterpCodeGen::EmitIntrinsic(GenTreeIntrinsic* node, int32_t dst)
          case NI_System_Math_MinNative:
              op = r4 ? INTOP_J_MIN_R4 : INTOP_J_MIN_R8;
              break;
@@ -5549,7 +5621,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          default:
              Bailout("intrinsic");
      }
-@@ -2401,7 +2944,9 @@ void InterpCodeGen::EmitIntrinsic(GenTreeIntrinsic* node, int32_t dst)
+@@ -2401,7 +2959,9 @@ void InterpCodeGen::EmitIntrinsic(GenTreeIntrinsic* node, int32_t dst)
  //------------------------------------------------------------------------
  // Calls
  //
@@ -5560,7 +5632,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  {
      GenTree*  node = arg.GetNode();
      var_types type = arg.GetSignatureType();
-@@ -2415,10 +2960,7 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
+@@ -2415,10 +2975,7 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
          else if (node->IsIntegralConst(0))
          {
              // A zeroed struct is an int constant here, whatever the size of the struct
@@ -5572,7 +5644,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          }
          else
          {
-@@ -2428,7 +2970,40 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
+@@ -2428,7 +2985,40 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
      else if (varTypeIsSmall(type))
      {
          // The callee expects small integers to be extended.
@@ -5614,7 +5686,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      }
      else if (node->OperIs(GT_CNS_INT, GT_CNS_DBL) && !m_inLoop && !IsWidened(type, node))
      {
-@@ -2449,6 +3024,26 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
+@@ -2449,6 +3039,26 @@ void InterpCodeGen::EmitArg(int32_t dst, CallArg& arg)
      ReleaseConsumed(mark);
  }
  
@@ -5641,7 +5713,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  //------------------------------------------------------------------------
  // CheckFrameSize: Give up on a method that needs too large a frame. The limit is far below the size of the interpreter
  // stack, and keeps all offsets in the range that EncodeRelease can store.
-@@ -2474,6 +3069,10 @@ void InterpCodeGen::CheckFrameGrowth()
+@@ -2474,6 +3084,10 @@ void InterpCodeGen::CheckFrameGrowth()
      const size_t AnySize   = 2048; // Small frames don't matter
  
      size_t size = m_compiler->info.compMaxStack * (size_t)8;
@@ -5652,7 +5724,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      for (unsigned lclNum = 0; lclNum < m_compiler->info.compLocalsCount; lclNum++)
      {
          LclVarDsc* varDsc = m_compiler->lvaGetDesc(lclNum);
-@@ -2501,7 +3100,8 @@ int32_t InterpCodeGen::ArgumentSlot(int32_t index)
+@@ -2501,7 +3115,8 @@ int32_t InterpCodeGen::ArgumentSlot(int32_t index)
  {
      NodeInfo& info = m_nodes[index];
      GenTree*  user = m_nodes[info.user].node;
@@ -5662,7 +5734,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      {
          return -1;
      }
-@@ -2524,7 +3124,8 @@ int32_t InterpCodeGen::ArgumentSlot(int32_t index)
+@@ -2524,7 +3139,8 @@ int32_t InterpCodeGen::ArgumentSlot(int32_t index)
          if (arg.GetNode() == info.node)
          {
              bool direct =
@@ -5672,7 +5744,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              return direct ? slot : -1;
          }
      }
-@@ -2546,6 +3147,13 @@ bool InterpCodeGen::TryEmitHelper(GenTreeCall* call, int32_t dst)
+@@ -2546,6 +3162,13 @@ bool InterpCodeGen::TryEmitHelper(GenTreeCall* call, int32_t dst)
          Op(INTOP_RETHROW);
          return true;
      }
@@ -5686,7 +5758,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
      if (helper == CORINFO_HELP_ARRADDR_ST)
      {
-@@ -2561,124 +3169,1296 @@ bool InterpCodeGen::TryEmitHelper(GenTreeCall* call, int32_t dst)
+@@ -2561,139 +3184,1415 @@ bool InterpCodeGen::TryEmitHelper(GenTreeCall* call, int32_t dst)
          }
      }
  
@@ -5717,144 +5789,225 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 -            Bailout("helper signature");
 -        }
 -        int32_t src = Use(node);
-+        int32_t  src  = Use(node);
-         if ((genTypeSize(genActualType(node)) == 4) && !node->OperIs(GT_CNS_INT))
+-        if ((genTypeSize(genActualType(node)) == 4) && !node->OperIs(GT_CNS_INT))
++        int32_t  src  = UseAsOperand(TYP_UNDEF, node);
++        bool     isFourBytes = genTypeSize(genActualType(node)) == 4;
++        if (isFourBytes && (src >= 0) && varTypeIsUnsigned(arg.GetSignatureType()))
          {
 -            // The handler passes whole 64-bit slots. Extend the value, native helpers may rely on it.
--            int32_t temp = AllocTemp(TK_Other);
--            m_toRelease.push_back(EncodeRelease(TK_Other, temp));
++            // Extend the value to 64 bits, native helpers may rely on it. The handler does it for signed values.
+             int32_t temp = AllocTemp(TK_Other);
+             m_toRelease.push_back(EncodeRelease(TK_Other, temp));
 -            Emit(varTypeIsUnsigned(arg.GetSignatureType()) ? INTOP_CONV_I8_U4 : INTOP_CONV_I8_I4, temp, src);
 -            src = temp;
-+            // Extend the value to 64 bits, native helpers may rely on it. The handler does it for signed values.
-+            if (varTypeIsUnsigned(arg.GetSignatureType()))
-+            {
-+                int32_t temp = AllocTemp(TK_Other);
-+                m_toRelease.push_back(EncodeRelease(TK_Other, temp));
-+                Emit(INTOP_CONV_I8_U4, temp, src);
-+                src = temp;
-+            }
-+            else
-+            {
-+                src = RegisterOperand(src, true);
-+            }
++            Emit(INTOP_CONV_I8_U4, temp, src);
++            src         = temp;
++            isFourBytes = false;
          }
-         args[count++] = src;
-     }
+-        args[count++] = src;
+-    }
 -    // Some helpers return a struct that holds just a reference, for example a RuntimeFieldHandle.
 -    if (varTypeIsFloating(call) ||
 -        (varTypeIsStruct(call) && (m_compiler->typGetObjLayout(call->gtRetClsHnd)->GetSize() != 8)))
+-    {
+-        Bailout("helper return type");
+-    }
+-    static const InterpOpcode ops[] = {INTOP_J_HELPER_0, INTOP_J_HELPER_1, INTOP_J_HELPER_2,
+-                                       INTOP_J_HELPER_3, INTOP_J_HELPER_4, INTOP_J_HELPER_5};
+-    Emit(ops[count], dst, HelperData(helper));
+-    for (int i = 0; i < count; i++)
+-    {
+-        Emit(args[i]);
++        args[count++] = RegisterOperand(src, isFourBytes);
+     }
 +    CORINFO_CONST_LOOKUP lookup;
 +    m_compiler->info.compCompHnd->getHelperFtn(helper, &lookup, nullptr);
 +    EmitHelperCall(dst, lookup, args, count);
-+    return true;
-+}
-+
-+// RegisterOperand: Get the operand for a value that a call loads into a register, see LoadInterpOperand. The lowest bit
-+// is only free if the offset is even. The fields of a struct without padding can be anywhere.
-+int32_t InterpCodeGen::RegisterOperand(int32_t slot, bool isFourBytes)
-+{
-+    if ((slot & FourBytes) != 0)
-     {
--        Bailout("helper return type");
-+        int32_t temp = AllocTemp(TK_Other);
-+        m_toRelease.push_back(EncodeRelease(TK_Other, temp));
-+        Emit(isFourBytes ? INTOP_MOV_4 : INTOP_MOV_8, temp, slot);
-+        slot = temp;
-     }
-+    return slot + (isFourBytes ? FourBytes : 0);
-+}
-+
-+// EmitHelperCall: Call machine code with integer arguments. The handler loads them from their slots into registers.
-+void InterpCodeGen::EmitHelperCall(int32_t dst, const CORINFO_CONST_LOOKUP& target, const int32_t* args, int count)
-+{
-     static const InterpOpcode ops[] = {INTOP_J_HELPER_0, INTOP_J_HELPER_1, INTOP_J_HELPER_2,
-                                        INTOP_J_HELPER_3, INTOP_J_HELPER_4, INTOP_J_HELPER_5};
--    Emit(ops[count], dst, HelperData(helper));
-+    static const InterpOpcode checkedOps[] = {INTOP_INVALID,          INTOP_J_THIS_HELPER_1, INTOP_J_THIS_HELPER_2,
-+                                              INTOP_J_THIS_HELPER_3, INTOP_J_THIS_HELPER_4, INTOP_J_THIS_HELPER_5};
-+    static_assert((ArrLen(ops) == MaxHelperArgs + 1) && (ArrLen(checkedOps) == ArrLen(ops)));
-+    InterpOpcode op = ops[count];
-+    if (m_final && (count > 0) && IsLastInstr(INTOP_J_NULLCHECK, 2) && (m_code[m_lastInstr + 1] == args[0]))
-+    {
-+        RemoveLastInstr();
-+        op = checkedOps[count];
-+    }
-+#if defined(HOST_AMD64) || defined(HOST_ARM64)
-+    // The handler extends operands of 4 bytes with zeros. A length often needs that for the parameter.
-+    int     extended = -1;
-+    int32_t source   = 0;
-+    if (m_final && IsLastInstr(INTOP_CONV_I8_U4, 3) && (m_code[m_lastInstr + 1] >= m_tempBase[0]))
-+    {
-+        // The result is in a temp or in the slot of an outgoing argument, so nothing else needs it
-+        for (int i = 0; i < count; i++)
-+        {
-+            if (args[i] == m_code[m_lastInstr + 1])
-+            {
-+                extended = i;
-+                source   = m_code[m_lastInstr + 2] + FourBytes;
-+            }
-+        }
-+        if ((extended >= 0) && ((source & FourBytes) != 0))
-+        {
-+            RemoveLastInstr();
-+        }
-+        else
-+        {
-+            extended = -1;
-+        }
-+    }
-+    Emit(op, dst, HelperData(target));
-     for (int i = 0; i < count; i++)
-     {
--        Emit(args[i]);
-+        Emit((i == extended) ? source : args[i]);
-     }
--    return true;
--}
--
+     return true;
+ }
+ 
 -//------------------------------------------------------------------------
 -// IsMarshaledPInvoke: Whether a P/Invoke method is called through its IL stub. Otherwise, INTOP_CALL_PINVOKE calls
 -// the native function directly.
 -//
 -bool InterpCodeGen::IsMarshaledPInvoke(CORINFO_METHOD_HANDLE method)
--{
++// RegisterOperand: Get the operand for a value that a call loads into a register, see LoadInterpOperand and
++// LoadHelperOperand. The lowest bits are only free if the offset is a multiple of four. The fields of a struct without
++// padding can be anywhere.
++int32_t InterpCodeGen::RegisterOperand(int32_t slot, bool isFourBytes)
+ {
 -    Compiler* comp = m_compiler;
 -    if (comp->opts.compNoPInvokeInlineCB && ((comp->info.compFlags & CORINFO_FLG_PINVOKE) == 0))
-+#else
-+    Emit(op, dst, HelperData(target));
-+    for (int i = 0; i < count; i++)
++    if (slot < 0)
      {
 -        return true; // a profiler wants to see the transitions
-+        Emit(args[i]);
++        return ~slot * (OperandFlags + 1) + ConstantOperand; // see UseAsOperand
      }
 -    CORINFO_SIG_INFO sig;
 -    comp->info.compCompHnd->getMethodSig(method, &sig);
 -    return comp->info.compCompHnd->pInvokeMarshalingRequired(method, &sig);
-+#endif
++    if ((slot & OperandFlags) != 0)
++    {
++        int32_t temp = AllocTemp(TK_Other);
++        m_toRelease.push_back(EncodeRelease(TK_Other, temp));
++        Emit(isFourBytes ? INTOP_MOV_4 : INTOP_MOV_8, temp, slot);
++        slot = temp;
++    }
++    return slot + (isFourBytes ? FourBytes : 0);
  }
  
- //------------------------------------------------------------------------
+-//------------------------------------------------------------------------
 -// IsNativeStructCall: Whether this calls a native function that returns a struct. The native ABIs can pass a buffer for
 -// the result, which must not overlap anything that the function can access, such as `x` in `x = Native(&x)`.
+-//
+-bool InterpCodeGen::IsNativeStructCall(GenTreeCall* call)
++// UseAsOperand: Get the slot of an argument of INTOP_J_HELPER_<n>, or ~i for a constant in data item i, which needs no
++// instruction. RegisterOperand has to turn it into an operand. In a loop, constants are in slots already.
++int32_t InterpCodeGen::UseAsOperand(var_types type, GenTree* node)
+ {
+-    if (call->IsHelperCall() || (call->gtRetClsHnd == NO_CLASS_HANDLE))
++#ifdef HOST_64BIT
++    if (node->OperIs(GT_CNS_INT) && !m_inLoop)
+     {
+-        return false;
++        const ssize_t value = node->AsIntCon()->IconValue();
++        return ~ConstantItem((void*)((genTypeSize(node) == 8) ? value : (ssize_t)(int32_t)value));
+     }
+-    return call->IsUnmanaged() || (call->IsPInvoke() && !IsMarshaledPInvoke(call->gtCallMethHnd));
++#endif
++    return UseAs(type, node);
+ }
+ 
+-void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
++// EmitHelperCall: Call machine code with integer arguments. The handler loads them from their slots into registers.
++void InterpCodeGen::EmitHelperCall(int32_t dst, const CORINFO_CONST_LOOKUP& target, const int32_t* args, int count)
+ {
+-    if (call->IsTailCall())
+-    {
+-        Bailout("tail call");
+-    }
+-    if (call->IsAsync())
+-    {
+-        Bailout("async call");
+-    }
+-    if (call->IsVarargs() || (call->IsUnmanaged() && (call->gtCallType != CT_INDIRECT)))
++    static const InterpOpcode ops[] = {INTOP_J_HELPER_0, INTOP_J_HELPER_1, INTOP_J_HELPER_2,
++                                       INTOP_J_HELPER_3, INTOP_J_HELPER_4, INTOP_J_HELPER_5};
++    static const InterpOpcode checkedOps[] = {INTOP_INVALID,          INTOP_J_THIS_HELPER_1, INTOP_J_THIS_HELPER_2,
++                                              INTOP_J_THIS_HELPER_3, INTOP_J_THIS_HELPER_4, INTOP_J_THIS_HELPER_5};
++    static const InterpOpcode indirectOps[] = {INTOP_J_HELPER_IND_0, INTOP_J_HELPER_IND_1, INTOP_J_HELPER_IND_2,
++                                               INTOP_J_HELPER_IND_3, INTOP_J_HELPER_IND_4, INTOP_J_HELPER_IND_5};
++    static_assert((ArrLen(ops) == MaxHelperArgs + 1) && (ArrLen(checkedOps) == ArrLen(ops)) &&
++                  (ArrLen(indirectOps) == ArrLen(ops)));
++    const bool   isDirect = target.accessType == IAT_VALUE;
++    InterpOpcode op       = isDirect ? ops[count] : indirectOps[count];
++    if (m_final && isDirect && (count > 0) && IsLastInstr(INTOP_J_NULLCHECK, 2) && (m_code[m_lastInstr + 1] == args[0]))
+     {
+-        Bailout("call kind");
++        RemoveLastInstr();
++        op = checkedOps[count];
+     }
+-
+-    m_hasCall = true;
+-
+-    // A struct returned through a hidden buffer is written straight into the frame.
+-    CallArg*     retBuf       = call->gtArgs.GetRetBufferArg();
+-    int32_t      retTemp      = -1;
+-    ClassLayout* retBufLayout = nullptr;
+-    AddrMode     retAddr;
+-    if (retBuf != nullptr)
+-    {
+-        retBufLayout = m_compiler->typGetObjLayout(call->gtRetClsHnd);
+-        retAddr      = GetAddr(retBuf->GetNode());
+-        if (retAddr.isLocal && FillsSlots(retBuf->GetNode(), retBufLayout->GetSize()) && !IsNativeStructCall(call))
+-        {
+-            dst = retAddr.localOffset;
+-        }
+-        else if (retBuf->GetNode()->OperIs(GT_LCL_VAR) &&
+-                 (retBuf->GetNode()->AsLclVar()->GetLclNum() == m_compiler->info.compRetBuffArg) && !m_inFilter)
++    auto emitCall = [&]() {
++        if (isDirect)
+         {
+-            dst = m_retHome;
++            const uint64_t address = (uint64_t)(size_t)target.addr;
++            Emit(op, dst, (int32_t)address, (int32_t)(address >> 32));
+         }
+         else
+         {
+-            int32_t index = AllocStructTemp(retBufLayout);
+-            m_toRelease.push_back(EncodeRelease(TK_Count, index));
+-            retTemp = dst = m_structTemps[index].offset;
++            Emit(op, dst, HelperData(target));
+         }
+-    }
+-
+-    if (call->IsHelperCall())
++    };
++#if defined(HOST_AMD64) || defined(HOST_ARM64)
++    // The handler extends operands of 4 bytes with zeros. A length often needs that for the parameter.
++    int     extended = -1;
++    int32_t source   = 0;
++    if (m_final && IsLastInstr(INTOP_CONV_I8_U4, 3) && (m_code[m_lastInstr + 1] >= m_tempBase[0]))
+     {
+-        if (retBuf != nullptr)
++        // The result is in a temp or in the slot of an outgoing argument, so nothing else needs it
++        for (int i = 0; i < count; i++)
++        {
++            if ((args[i] == m_code[m_lastInstr + 1]) && ((m_code[m_lastInstr + 2] & OperandFlags) == 0))
++            {
++                extended = i;
++                source   = m_code[m_lastInstr + 2] + FourBytes;
++            }
++        }
++        if (extended >= 0)
+         {
+-            Bailout("helper with return buffer");
++            RemoveLastInstr();
+         }
+-        TryEmitHelper(call, dst);
+-        return;
+     }
+-
+-    // The target of an indirect call must be computed before the arguments are moved.
+-    int32_t target = -1;
+-    if (call->gtControlExpr != nullptr)
++    emitCall();
++    for (int i = 0; i < count; i++)
+     {
+-        target = Use(call->gtControlExpr);
++        Emit((i == extended) ? source : args[i]);
+     }
+-    else if (call->gtCallType == CT_INDIRECT)
++#else
++    emitCall();
++    for (int i = 0; i < count; i++)
+     {
+-        Bailout("indirect call without target");
++        Emit(args[i]);
+     }
++#endif
++}
+ 
+-    int32_t next = m_callArgs;
+-    // For delegates: the size of the arguments after the first one, up to the first argument that is aligned to
+-    // INTERP_STACK_ALIGNMENT
+-    int32_t sizeBeforeAlignment = 0;
++//------------------------------------------------------------------------
 +// TryEmitDirectCall: Call a method that has machine code without a call stub. This also saves the copy of the
 +// arguments, about half of the instructions of such a call.
- //
--bool InterpCodeGen::IsNativeStructCall(GenTreeCall* call)
++//
 +// If all arguments and the result are integers or references, INTOP_J_HELPER_<n> calls the method in the same way as a
 +// helper. INTOP_J_CALL_<n> passes floating-point numbers and structs, see InterpCallShape. Other calls use INTOP_CALL.
 +// So do calls in blocks that rarely run: to get the entry point prepares a method that nothing has called yet.
 +//
 +bool InterpCodeGen::TryEmitDirectCall(GenTreeCall* call, int32_t dst)
- {
--    if (call->IsHelperCall() || (call->gtRetClsHnd == NO_CLASS_HANDLE))
++{
 +    if (INDEBUG((JitConfig.JitInterpDirectCalls() == 0) ||)(call->gtCallType != CT_USER_FUNC) ||
 +        (call->gtControlExpr != nullptr) || call->IsVirtual() || call->IsDelegateInvoke() || call->IsPInvoke() ||
 +        call->IsAsync() || call->IsTailCall() || m_block->isRunRarely())
-     {
-         return false;
-     }
--    return call->IsUnmanaged() || (call->IsPInvoke() && !IsMarshaledPInvoke(call->gtCallMethHnd));
--}
++    {
++        return false;
++    }
 +    int  count   = 0;
 +    bool allInts = (call->gtRetClsHnd == NO_CLASS_HANDLE) && !varTypeIsFloating(call);
 +    for (CallArg& arg : call->gtArgs.Args())
@@ -5875,72 +6028,50 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +        count++;
 +    }
 +    allInts &= (count <= MaxHelperArgs);
- 
--void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
--{
--    if (call->IsTailCall())
++
 +    CallShape shape;
 +    if (!allInts && !GetCallShape(call, &shape))
-     {
--        Bailout("tail call");
++    {
 +        return false;
-     }
--    if (call->IsAsync())
++    }
 +
 +    // Both passes have to do the same, but another thread can call the method for the first time in between.
 +    if (!m_final)
-     {
--        Bailout("async call");
++    {
 +        CORINFO_CONST_LOOKUP lookup;
 +        m_compiler->info.compCompHnd->getFunctionEntryPoint(call->gtCallMethHnd, &lookup);
 +        m_directTargets.push_back(lookup);
-     }
--    if (call->IsVarargs() || (call->IsUnmanaged() && (call->gtCallType != CT_INDIRECT)))
++    }
 +    assert(m_directTargetCount < m_directTargets.size());
 +    const CORINFO_CONST_LOOKUP target = m_directTargets[m_directTargetCount++];
 +    if (target.addr == nullptr)
-     {
--        Bailout("call kind");
++    {
 +        return false;
-     }
- 
--    m_hasCall = true;
--
--    // A struct returned through a hidden buffer is written straight into the frame.
--    CallArg*     retBuf       = call->gtArgs.GetRetBufferArg();
--    int32_t      retTemp      = -1;
--    ClassLayout* retBufLayout = nullptr;
--    AddrMode     retAddr;
--    if (retBuf != nullptr)
++    }
++
 +    int32_t args[MaxHelperArgs];
 +    int32_t next     = m_callArgs;
 +    int32_t thisSlot = 0;
 +    count            = 0;
 +    const size_t numRanges = m_argRanges.size();
 +    for (CallArg& arg : call->gtArgs.Args())
-     {
--        retBufLayout = m_compiler->typGetObjLayout(call->gtRetClsHnd);
--        retAddr      = GetAddr(retBuf->GetNode());
--        if (retAddr.isLocal && FillsSlots(retBuf->GetNode(), retBufLayout->GetSize()) && !IsNativeStructCall(call))
++    {
 +        if (arg.GetWellKnownArg() == WellKnownArg::RetBuffer)
-         {
--            dst = retAddr.localOffset;
++        {
 +            continue;
-         }
--        else if (retBuf->GetNode()->OperIs(GT_LCL_VAR) &&
--                 (retBuf->GetNode()->AsLclVar()->GetLclNum() == m_compiler->info.compRetBuffArg) && !m_inFilter)
++        }
 +        GenTree*  node = arg.GetNode();
 +        var_types type = arg.GetSignatureType();
 +        int32_t   src;
 +        if (varTypeIsStruct(type))
-         {
--            dst = m_retHome;
++        {
 +            int32_t slot = PlaceArg(&next, arg.GetSignatureLayout());
 +            EmitStructOperands(&shape, count, slot, arg);
 +            count++;
 +            continue;
 +        }
-+        src = UseAs(type, node);
++        const bool isChecked = (count == 0) && call->NeedsNullCheck();
++        src = ((allInts || shape.onlyInts) && !isChecked) ? UseAsOperand(type, node) : UseAs(type, node);
 +        if (varTypeIsSmall(type) && !node->IsCnsIntOrI() && !IsExtendedFrom(type, node))
 +        {
 +            // The callee expects small integers to be extended to 32 bits. The upper half of the register is undefined
@@ -5957,32 +6088,21 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +        if (allInts)
 +        {
 +            args[count] = RegisterOperand(src, genTypeSize(type) <= 4);
-         }
-         else
-         {
--            int32_t index = AllocStructTemp(retBufLayout);
--            m_toRelease.push_back(EncodeRelease(TK_Count, index));
--            retTemp = dst = m_structTemps[index].offset;
++        }
++        else
++        {
 +            shape.SetOperands(count, src);
-         }
++        }
 +        count++;
 +        PlaceArg(&next, nullptr);
-     }
++    }
 +    // The values of the arguments can be in the slots of the outgoing arguments, see ArgumentSlot.
 +    m_maxCallArgs = max(m_maxCallArgs, next - m_callArgs);
- 
--    if (call->IsHelperCall())
++
 +    if (call->NeedsNullCheck())
-     {
--        if (retBuf != nullptr)
--        {
--            Bailout("helper with return buffer");
--        }
--        TryEmitHelper(call, dst);
--        return;
++    {
 +        Emit(INTOP_J_NULLCHECK, thisSlot);
-     }
--
++    }
 +    // Managed methods return small integers extended to 32 bits. FCalls return 32 bits (FC_BOOL_RET and similar types).
 +    if (allInts)
 +    {
@@ -6227,6 +6347,12 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +        }
 +        index++;
 +    }
++    // INTOP_J_HELPER_<n> does the same with fewer instructions, if there are only integers
++    result->onlyInts = (shape.result == InterpCallShape::Int) && (shape.floats == 0) && (result->count <= MaxHelperArgs);
++    for (int i = 0; i < result->count; i++)
++    {
++        result->onlyInts &= result->operands[i].kind == CallShape::Int;
++    }
 +    result->number = shape.Encode();
 +#if defined(HOST_AMD64) && defined(HOST_UNIX)
 +    if (shape.inPairs && !HasAvx())
@@ -6311,7 +6437,8 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +        for (GenTreeFieldList::Use& use : node->AsFieldList()->Uses())
 +        {
 +            // Load what was stored: reading 8 bytes just after a store of 4 bytes waits for the store
-+            shape->SetField(index, use.GetOffset(), Use(use.GetNode()), genTypeSize(use.GetType()));
++            const int32_t src = shape->onlyInts ? UseAsOperand(TYP_UNDEF, use.GetNode()) : Use(use.GetNode());
++            shape->SetField(index, use.GetOffset(), src, genTypeSize(use.GetType()));
 +        }
 +        return;
 +    }
@@ -6389,6 +6516,16 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +void InterpCodeGen::EmitShapeCall(int32_t dst, const CORINFO_CONST_LOOKUP& target, const CallShape& shape)
 +{
 +#ifdef INTERP_CALL_SHAPES
++    if (shape.onlyInts)
++    {
++        int32_t args[MaxHelperArgs];
++        for (int i = 0; i < shape.count; i++)
++        {
++            args[i] = RegisterOperand(shape.operands[i].slot, shape.operands[i].size == 4);
++        }
++        EmitHelperCall(dst, target, args, shape.count);
++        return;
++    }
 +    const int    numOperands = shape.shape.NumOperands();
 +    InterpOpcode op          = INTOP_J_CALL_16;
 +    int          size        = 16;
@@ -6487,6 +6624,11 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +    const unsigned attribs = m_compiler->info.compCompHnd->getMethodAttribs(method->hMethod);
 +    if (opcode == CEE_CALLVIRT)
 +    {
++        if ((m_branchCost == 0) && IsSharedInterface(*method))
++        {
++            // Behind a branch, it's often the rare case, as in ValueTask<T>.IsCompleted
++            m_needsLookup = true;
++        }
 +        if (MayCallBytecode(method))
 +        {
 +            m_mayCallBytecode = true;
@@ -6589,6 +6731,10 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +        const unsigned start  = (info.ILCode[0] == CEE_LDC_I4_S) ? 2 : ((info.ILCode[0] == CEE_LDC_I4_0) ? 1 : 0);
 +        m_isLastCallNewObject = info.ILCode[start] == CEE_NEWOBJ;
 +    }
++    else if (!isForceInline && ContainsCall(info.ILCode, size))
++    {
++        m_numLargeCalls++;
++    }
 +
 +    const unsigned maxSize = (isForwarded && isForceInline) ? (2 * MaxSmallILSize) : MaxSmallILSize;
 +    if (((attribs & CORINFO_FLG_COMPILED) == 0) && (size > maxSize) &&
@@ -6596,6 +6742,35 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +    {
 +        m_containsCopy = true;
 +    }
++}
++
++//------------------------------------------------------------------------
++// ContainsCall: Whether a method has a call or callvirt instruction
++//
++bool CompiledCalleeCost::ContainsCall(const BYTE* code, unsigned size)
++{
++    for (const BYTE* const end = code + size; code < end;)
++    {
++        OPCODE opcode = (OPCODE)*code++;
++        if (opcode == CEE_PREFIX1)
++        {
++            if (code == end)
++            {
++                break;
++            }
++            opcode = (OPCODE)(*code++ + 256);
++        }
++        if ((opcode == CEE_CALL) || (opcode == CEE_CALLVIRT))
++        {
++            return true;
++        }
++        if ((opcode == CEE_SWITCH) || (opcode >= CEE_COUNT))
++        {
++            break;
++        }
++        code += opcodeSizes[opcode];
++    }
++    return false;
 +}
 +
 +//------------------------------------------------------------------------
@@ -6697,6 +6872,10 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +//
 +bool CompiledCalleeCost::IsTooHigh()
 +{
++    if (m_needsLookup)
++    {
++        return true;
++    }
 +    if (m_mayCallBytecode)
 +    {
 +        return false;
@@ -6725,8 +6904,8 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +// Notes:
 +//   Its fields are used in each iteration. As long as one call needs the address of the struct, all of them stay in
 +//   memory. Enumerators often contain other enumerators, for example in ImmutableDictionary<K, V>.
-+//   foreach works by pattern, not by interface: ref structs such as the one of Span<T> have only the name. A wrong
-+//   guess costs only code size.
++//   foreach works by pattern, not by interface: ref structs such as the one of Span<T> have only the name. Longer
++//   names don't count: the methods of JsonElement.ArrayEnumerator are large, and slower when they are inlined.
 +//
 +bool CompiledCalleeCost::IsEnumeratorMethod()
 +{
@@ -6818,6 +6997,20 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +    }
 +    return false;
 +#endif // INTERP_CALL_SHAPES
++}
++
++//------------------------------------------------------------------------
++// IsSharedInterface: Check for a method of an interface whose type arguments are only known at run time
++//
++// Notes:
++//   In shared generic code, the interpreter looks up the interface and then the method for each call, unless a profile
++//   tells the likely target. Machine code has a cell with the last target. An example is Collection<T>.Add, which calls
++//   IList<T>.IsReadOnly and IList<T>.Count.
++//
++bool CompiledCalleeCost::IsSharedInterface(const CORINFO_RESOLVED_TOKEN& method)
++{
++    const unsigned mask = CORINFO_FLG_INTERFACE | CORINFO_FLG_SHAREDINST;
++    return (m_compiler->info.compCompHnd->getClassAttribs(method.hClass) & mask) == mask;
 +}
 +
 +//------------------------------------------------------------------------
@@ -7053,22 +7246,30 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +    }
 +
 +
-     // The target of an indirect call must be computed before the arguments are moved.
-     int32_t target = -1;
-     if (call->gtControlExpr != nullptr)
-@@ -2690,6 +4470,11 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
-         Bailout("indirect call without target");
-     }
- 
++    // The target of an indirect call must be computed before the arguments are moved.
++    int32_t target = -1;
++    if (call->gtControlExpr != nullptr)
++    {
++        target = Use(call->gtControlExpr);
++    }
++    else if (call->gtCallType == CT_INDIRECT)
++    {
++        Bailout("indirect call without target");
++    }
++
 +    // The target of a virtual call isn't known here. It often has machine code.
 +    bool toMachineCode = call->IsHelperCall() || call->IsVirtual() || call->IsUnmanaged() || call->IsPInvoke() ||
 +                         ((call->gtCallType == CT_USER_FUNC) && (call->gtControlExpr == nullptr) &&
 +                          ((m_compiler->info.compCompHnd->getMethodAttribs(method) & CORINFO_FLG_COMPILED) != 0));
 +
-     int32_t next = m_callArgs;
-     // For delegates: the size of the arguments after the first one, up to the first argument that is aligned to
-     // INTERP_STACK_ALIGNMENT
-@@ -2704,13 +4489,14 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
++    int32_t next = m_callArgs;
++    // For delegates: the size of the arguments after the first one, up to the first argument that is aligned to
++    // INTERP_STACK_ALIGNMENT
++    int32_t sizeBeforeAlignment = 0;
+     bool    foundAligned        = false;
+     for (CallArg& arg : call->gtArgs.Args())
+     {
+@@ -2704,13 +4603,14 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
              case WellKnownArg::None:
              case WellKnownArg::ThisPointer:
              case WellKnownArg::InstParam:
@@ -7084,7 +7285,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          if (!first && !foundAligned)
          {
              foundAligned = (InterpClassifier::ArgAlignment(m_compiler, layout) == INTERP_STACK_ALIGNMENT);
-@@ -2741,42 +4527,46 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+@@ -2741,42 +4641,46 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
              // CalliFlags in interpretershared.h: PInvoke, SuppressGCTransition
              flags = (1 << 2) | (call->IsSuppressGCTransition() ? (1 << 1) : 0);
          }
@@ -7149,7 +7350,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
      // The callee may have to be compiled first, so the arguments are live during the call.
      if (m_final)
-@@ -2819,30 +4609,180 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+@@ -2819,30 +4723,180 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
          }
      }
  
@@ -7199,11 +7400,10 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          {
 -            EmitStructMove(retAddr.localOffset, retTemp, size);
 -            return;
--        }
++            continue;
+         }
 -        int32_t addr = Use(retBuf->GetNode());
 -        if (retBufLayout->HasGCPtr())
-+            continue;
-+        }
 +        LclVarDsc*   varDsc = comp->lvaGetDesc(lclNum);
 +        ClassLayout* layout = varTypeIsStruct(varDsc) ? varDsc->GetLayout() : nullptr;
 +        int32_t      offset = PlaceArg(&next, layout);
@@ -7276,13 +7476,11 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +        m_asyncResumeInfos.push_back(info);
 +    }
 +    return m_asyncResumeInfos[state].dataItem;
- }
- 
--void InterpCodeGen::EmitReturnStruct(int32_t src, unsigned size)
++}
++
 +// AllocReturnHome: Find a place for the result of a call that this method returns
 +int32_t InterpCodeGen::AllocReturnHome()
- {
--    Emit(m_compiler->compLocallocUsed ? INTOP_RET_VT_LOCALLOC : INTOP_RET_VT, src, (int32_t)size);
++{
 +    if (m_retLayout != nullptr)
 +    {
 +        return m_retHome;
@@ -7315,10 +7513,12 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +    // The first version of an OSR method has allocated memory also if the size is small and constant, which makes it a
 +    // local here
 +    return m_compiler->compLocallocUsed || (m_compiler->opts.IsOSR() && m_compiler->compLocallocSeen);
-+}
-+
+ }
+ 
+-void InterpCodeGen::EmitReturnStruct(int32_t src, unsigned size)
 +void InterpCodeGen::EmitReturnStruct(int32_t src, ClassLayout* layout)
-+{
+ {
+-    Emit(m_compiler->compLocallocUsed ? INTOP_RET_VT_LOCALLOC : INTOP_RET_VT, src, (int32_t)size);
 +    const unsigned size = layout->GetSize();
 +    if (TryReturnVectorResult(src, size))
 +    {
@@ -7343,7 +7543,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  }
  
  void InterpCodeGen::EmitReturn(GenTree* node)
-@@ -2850,13 +4790,13 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+@@ -2850,13 +4904,13 @@ void InterpCodeGen::EmitReturn(GenTree* node)
      Compiler* comp = m_compiler;
      if (m_retLayout != nullptr)
      {
@@ -7359,7 +7559,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          return;
      }
      if (varTypeIsStruct(value) || value->OperIs(GT_FIELD_LIST))
-@@ -2875,7 +4815,7 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+@@ -2875,7 +4929,7 @@ void InterpCodeGen::EmitReturn(GenTree* node)
          {
              src = Use(value);
          }
@@ -7368,7 +7568,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          return;
      }
      if (value->IsIntegralConst(0) && (comp->info.compMethodInfo->args.retTypeClass != NO_CLASS_HANDLE) &&
-@@ -2886,16 +4826,28 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+@@ -2886,16 +4940,28 @@ void InterpCodeGen::EmitReturn(GenTree* node)
          int32_t      temp   = AllocStructTemp(layout);
          int32_t      src    = m_structTemps[temp].offset;
          m_toRelease.push_back(EncodeRelease(TK_Count, temp));
@@ -7403,7 +7603,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          case TYP_BYTE:
              Emit(INTOP_RET_I1, src);
              break;
-@@ -2909,10 +4861,10 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+@@ -2909,10 +4975,10 @@ void InterpCodeGen::EmitReturn(GenTree* node)
              Emit(INTOP_RET_U2, src);
              break;
          case TYP_STRUCT:
@@ -7416,7 +7616,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              {
                  Emit(INTOP_RET_LOCALLOC, src);
              }
-@@ -2935,7 +4887,7 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
+@@ -2935,7 +5001,7 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
          {
              LclVarDsc* varDsc = m_compiler->lvaGetDesc(node->AsLclVar());
              var_types  type   = node->TypeGet();
@@ -7425,7 +7625,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              {
                  type = TYP_INT;
              }
-@@ -2961,6 +4913,18 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
+@@ -2961,6 +5027,18 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
              Emit(INTOP_LOAD_EXCEPTION, dst);
              break;
  
@@ -7444,7 +7644,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          case GT_LCLHEAP:
          {
              GenTree* size = node->gtGetOp1();
-@@ -3040,6 +5004,14 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
+@@ -3040,6 +5118,14 @@ void InterpCodeGen::EmitValue(GenTree* node, int32_t dst)
              Emit((genTypeSize(node) == 8) ? INTOP_NOT_I8 : INTOP_NOT_I4, dst, Use(node->gtGetOp1()));
              break;
  
@@ -7459,7 +7659,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          case GT_EQ:
          case GT_NE:
          case GT_LT:
-@@ -3197,19 +5169,25 @@ int32_t InterpCodeGen::DestFor(int32_t index)
+@@ -3197,19 +5283,25 @@ int32_t InterpCodeGen::DestFor(int32_t index)
  
      if (varTypeIsStruct(node))
      {
@@ -7490,7 +7690,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      if (info.user < 0)
      {
          // Unused value
-@@ -3226,7 +5204,7 @@ void InterpCodeGen::EmitNode(int32_t index)
+@@ -3226,7 +5318,7 @@ void InterpCodeGen::EmitNode(int32_t index)
  
      if (IsVolatileAccess(node) && node->OperIsStore())
      {
@@ -7499,7 +7699,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      }
      if (m_inFilter && node->OperIsLocalStore())
      {
-@@ -3260,7 +5238,9 @@ void InterpCodeGen::EmitNode(int32_t index)
+@@ -3260,7 +5352,9 @@ void InterpCodeGen::EmitNode(int32_t index)
              break;
  
          case GT_MEMORYBARRIER:
@@ -7510,7 +7710,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              break;
  
          case GT_STORE_LCL_VAR:
-@@ -3279,8 +5259,15 @@ void InterpCodeGen::EmitNode(int32_t index)
+@@ -3279,8 +5373,15 @@ void InterpCodeGen::EmitNode(int32_t index)
              }
              else
              {
@@ -7528,7 +7728,26 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              }
              break;
          }
-@@ -3371,16 +5358,17 @@ void InterpCodeGen::EmitNode(int32_t index)
+@@ -3352,7 +5453,17 @@ void InterpCodeGen::EmitNode(int32_t index)
+         case GT_STOREIND:
+         {
+             GenTreeStoreInd* store = node->AsStoreInd();
+-            int32_t          src   = UseAs(store->TypeGet(), store->Data());
++            if (store->Data()->OperIs(GT_CNS_INT, GT_CNS_DBL) &&
++                (genTypeSize(store) == genTypeSize(genActualType(store->Data()))))
++            {
++                AddrMode am = GetAddr(store->Addr());
++                if (am.isLocal)
++                {
++                    EmitValue(store->Data(), am.localOffset); // for example a field of the result
++                    break;
++                }
++            }
++            int32_t src = UseAs(store->TypeGet(), store->Data());
+             if (store->Addr()->OperIs(GT_INDEX_ADDR) && Info(store->Addr()).contained)
+             {
+                 GenTreeIndexAddr* addr  = store->Addr()->AsIndexAddr();
+@@ -3371,16 +5482,17 @@ void InterpCodeGen::EmitNode(int32_t index)
              EmitBlockStore(node->AsBlk());
              break;
  
@@ -7551,7 +7770,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              }
              break;
          }
-@@ -3418,12 +5406,32 @@ void InterpCodeGen::EmitNode(int32_t index)
+@@ -3418,12 +5530,32 @@ void InterpCodeGen::EmitNode(int32_t index)
              break;
  
          case GT_RETURN:
@@ -7585,7 +7804,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
          case GT_LCL_VAR:
          case GT_LCL_FLD:
-@@ -3454,7 +5462,7 @@ void InterpCodeGen::EmitNode(int32_t index)
+@@ -3454,7 +5586,7 @@ void InterpCodeGen::EmitNode(int32_t index)
                          EmitParentLoad(TYP_STRUCT, dst, node->AsLclVarCommon(), layout->GetSize());
                          break;
                      }
@@ -7594,16 +7813,16 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
                  }
                  else
                  {
-@@ -3469,9 +5477,345 @@ void InterpCodeGen::EmitNode(int32_t index)
+@@ -3469,11 +5601,347 @@ void InterpCodeGen::EmitNode(int32_t index)
      }
      if (IsVolatileAccess(node) && !node->OperIsStore())
      {
 -        Op(INTOP_MEMBAR);
 +        Op(INTOP_MEMBAR_ACQUIRE);
-+    }
-+    ReleaseConsumed();
-+}
-+
+     }
+     ReleaseConsumed();
+ }
+ 
 +//------------------------------------------------------------------------
 +// StartRefTemp: Record during which calls a temp was free, now that it is used again.
 +//
@@ -7935,14 +8154,15 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +            encode((uint32_t)count);
 +        }
 +        start = entry.start;
-     }
--    ReleaseConsumed();
++    }
 +    encode(0);
 +    JITDUMP("Dead references: %u table entries, %u bytes\n", (unsigned)entries.size(), (unsigned)m_deadRefTable.size());
- }
- 
++}
++
  void InterpCodeGen::EmitBlock(BasicBlock* block)
-@@ -3490,6 +5834,22 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
+ {
+     JoinLastInstrs();
+@@ -3490,6 +5958,22 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
          AddILMapping(IPmappingDscKind::NoMapping, DebugInfo());
      }
  
@@ -7965,7 +8185,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      AnalyzeBlock(block);
      if (m_inFilter)
      {
-@@ -3497,9 +5857,31 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
+@@ -3497,9 +5981,31 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
      }
      for (int32_t i = 0; i < (int32_t)m_nodes.size(); i++)
      {
@@ -7999,7 +8219,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          }
      }
  
-@@ -3531,6 +5913,12 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
+@@ -3531,6 +6037,12 @@ void InterpCodeGen::EmitBlock(BasicBlock* block)
              }
              break;
          case BBJ_CALLFINALLYRET:
@@ -8012,7 +8232,15 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              EmitJump(block->GetFinallyContinuation());
              break;
          case BBJ_EHFINALLYRET:
-@@ -4384,9 +6772,11 @@ bool LocalCoalescer::Merge()
+@@ -3727,6 +6239,7 @@ private:
+     bool     Merge();
+     bool     Conflict(unsigned a, unsigned b);
+     void     Rewrite();
++    void     MarkLastUses(const BlockNodes& nodes, VARSET_VALARG_TP locals);
+ 
+     unsigned Find(unsigned varIndex)
+     {
+@@ -4384,9 +6897,11 @@ bool LocalCoalescer::Merge()
          {
              continue;
          }
@@ -8026,7 +8254,78 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              std::swap(a, b);
          }
          JITDUMP("V%02u becomes V%02u\n", comp->lvaTrackedIndexToLclNum(a), comp->lvaTrackedIndexToLclNum(b));
-@@ -4521,11 +6911,17 @@ void InterpCodeGen::RecordAccess(const NodeInfo& info, int32_t index)
+@@ -4404,11 +6919,21 @@ bool LocalCoalescer::Merge()
+ void LocalCoalescer::Rewrite()
+ {
+     Compiler* comp = m_compiler;
++    VARSET_TP shared(VarSetOps::MakeEmpty(comp)); // The locals whose slots others use now
+     for (unsigned i = 0; i < comp->lvaTrackedCount; i++)
+     {
+         if ((m_merged[i] == i) && (m_home[i] < 0))
+         {
+             VarSetOps::RemoveElemD(comp, m_candidates, i);
++            continue;
++        }
++        const unsigned   varIndex = Find(i);
++        const int        home     = m_home[varIndex];
++        LclVarDsc* const varDsc   = (home < 0) ? comp->lvaGetDescByTrackedIndex(varIndex)
++                                               : comp->lvaGetDesc(m_fields[home].lclNum);
++        if (varDsc->lvTracked)
++        {
++            VarSetOps::AddElemD(comp, shared, varDsc->lvVarIndex);
+         }
+     }
+ 
+@@ -4502,6 +7027,48 @@ void LocalCoalescer::Rewrite()
+                 }
+             }
+         }
++        MarkLastUses(nodes, shared);
++    }
++}
++
++//------------------------------------------------------------------------
++// MarkLastUses: Set GTF_VAR_DEATH again on the reads of locals that share their slots with others now. The read that
++// was the last one of a local can be followed by reads of its copy.
++//
++void LocalCoalescer::MarkLastUses(const BlockNodes& nodes, VARSET_VALARG_TP locals)
++{
++    Compiler* const comp = m_compiler;
++    VarSetOps::Assign(comp, m_live, nodes.block->bbLiveOut);
++    if (nodes.block->HasPotentialEHSuccs(comp))
++    {
++        VarSetOps::UnionD(comp, m_live, locals); // A handler can read them
++    }
++    for (size_t i = nodes.end; i > nodes.begin; i--)
++    {
++        GenTree* const node = m_nodes[i - 1];
++        if ((node == nullptr) ||
++            !node->OperIs(GT_LCL_VAR, GT_LCL_FLD, GT_STORE_LCL_VAR, GT_STORE_LCL_FLD)) // no other node ends a life here
++        {
++            continue;
++        }
++        const LclVarDsc* const varDsc = comp->lvaGetDesc(node->AsLclVarCommon());
++        if (!varDsc->lvTracked || !VarSetOps::IsMember(comp, locals, varDsc->lvVarIndex))
++        {
++            continue;
++        }
++        node->gtFlags &= ~GTF_VAR_DEATH;
++        if (!node->OperIs(GT_STORE_LCL_VAR))
++        {
++            if (node->OperIsLocalRead() && !VarSetOps::IsMember(comp, m_live, varDsc->lvVarIndex))
++            {
++                node->gtFlags |= GTF_VAR_DEATH;
++            }
++            VarSetOps::AddElemD(comp, m_live, varDsc->lvVarIndex); // a store to a field keeps the rest
++        }
++        else if (!nodes.block->HasPotentialEHSuccs(comp))
++        {
++            VarSetOps::RemoveElemD(comp, m_live, varDsc->lvVarIndex);
++        }
+     }
+ }
+ 
+@@ -4521,11 +7088,17 @@ void InterpCodeGen::RecordAccess(const NodeInfo& info, int32_t index)
  {
      // The position of the block itself comes before the ones of its nodes. A store can start one node earlier, because
      // its operand is written straight to the local.
@@ -8047,7 +8346,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          // The filter runs in the middle of other code of the method.
          range.exclusive |= m_inFilter;
      };
-@@ -4534,12 +6930,12 @@ void InterpCodeGen::RecordAccess(const NodeInfo& info, int32_t index)
+@@ -4534,12 +7107,12 @@ void InterpCodeGen::RecordAccess(const NodeInfo& info, int32_t index)
          GenTreeStoreLclVars* store = info.node->AsStoreLclVars();
          for (unsigned i = 0; i < store->gtCount; i++)
          {
@@ -8062,7 +8361,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      }
  }
  
-@@ -4716,6 +7112,11 @@ void InterpCodeGen::Layout()
+@@ -4716,6 +7289,11 @@ void InterpCodeGen::Layout()
          m_lclOffset[lclNum] = PlaceArg(&next, varTypeIsStruct(varDsc) ? varDsc->GetLayout() : nullptr);
      }
      m_argsSize = next;
@@ -8074,7 +8373,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
      if (comp->info.compRetBuffArg != BAD_VAR_NUM)
      {
-@@ -4731,6 +7132,11 @@ void InterpCodeGen::Layout()
+@@ -4731,6 +7309,11 @@ void InterpCodeGen::Layout()
      {
          LclVarDsc* varDsc   = comp->lvaGetDesc(lclNum);
          bool       isRetBuf = (lclNum == comp->info.compRetBuffArg);
@@ -8086,7 +8385,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          if (!m_lclUsed[lclNum] || (varDsc->lvIsParam && !isRetBuf))
          {
              continue;
-@@ -4799,6 +7205,52 @@ void InterpCodeGen::Layout()
+@@ -4799,6 +7382,52 @@ void InterpCodeGen::Layout()
          m_lclOffset[local.lclNum] = (int32_t)slot * 8;
      }
  
@@ -8139,7 +8438,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      // The structs that are not locals have slots of their own.
      auto placeOthers = [&](bool gc) {
          if ((m_retLayout != nullptr) && (m_retLayout->HasGCPtr() == gc))
-@@ -4872,6 +7324,94 @@ void InterpCodeGen::Layout()
+@@ -4872,6 +7501,94 @@ void InterpCodeGen::Layout()
      m_callArgs  = (int32_t)roundUp((unsigned)next, INTERP_STACK_ALIGNMENT);
  }
  
@@ -8234,16 +8533,17 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  void InterpCodeGen::EmitAll()
  {
      Compiler* comp = m_compiler;
-@@ -4880,6 +7420,8 @@ void InterpCodeGen::EmitAll()
+@@ -4880,6 +7597,9 @@ void InterpCodeGen::EmitAll()
      m_lastInstr = -1;
      m_prevInstr = -1;
      m_dataItems.clear();
++    m_constantItems.clear();
 +    m_callTargets.clear();
 +    m_asyncResumeInfos.clear();
      m_relocs.clear();
      m_argRanges.clear();
      m_ilMappings.clear();
-@@ -4892,17 +7434,31 @@ void InterpCodeGen::EmitAll()
+@@ -4892,17 +7612,31 @@ void InterpCodeGen::EmitAll()
      {
          m_structTemps[i].inUse = false;
      }
@@ -8278,13 +8578,15 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      for (size_t i = 0; i < m_consts.size(); i++)
      {
          int32_t offset = m_constBase + (int32_t)i * 8;
-@@ -4912,41 +7468,395 @@ void InterpCodeGen::EmitAll()
-         }
-         else
+@@ -4914,39 +7648,412 @@ void InterpCodeGen::EmitAll()
          {
--            Emit(INTOP_LDC_I4, offset, (int32_t)m_consts[i].value);
-+            Emit(INTOP_LDC_I4, offset, (int32_t)m_consts[i].value);
-+        }
+             Emit(INTOP_LDC_I4, offset, (int32_t)m_consts[i].value);
+         }
+-    }
+-    if ((comp->info.compRetBuffArg != BAD_VAR_NUM) && (m_lclOffset[comp->info.compRetBuffArg] >= 0))
+-    {
+-        Emit(INTOP_LDLOCA, m_lclOffset[comp->info.compRetBuffArg], m_retHome);
+-    }
 +    }
 +    if (m_usesRetBufAddr || (!m_final && (comp->info.compRetBuffArg != BAD_VAR_NUM) &&
 +                             (m_lclOffset[comp->info.compRetBuffArg] >= 0)))
@@ -8390,6 +8692,13 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +            }
 +        };
 +
++        auto visitHelperOperand = [&](int32_t operand) {
++            if ((operand & OperandFlags) != ConstantOperand)
++            {
++                visit(operand & ~FourBytes, 8, read);
++            }
++        };
++
 +        int32_t length      = info.length;
 +        int32_t resultSize  = 8;
 +        int32_t operandSize = 8; // of the last operand
@@ -8443,7 +8752,19 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +            case INTOP_J_HELPER_5:
 +                for (int32_t i = 0; i < opcode - INTOP_J_HELPER_0; i++)
 +                {
-+                    visit(code[start + 3 + i] & ~FourBytes, 8, read);
++                    visitHelperOperand(code[start + 4 + i]);
++                }
++                visit(code[start + 1], 8, write);
++                break;
++            case INTOP_J_HELPER_IND_0:
++            case INTOP_J_HELPER_IND_1:
++            case INTOP_J_HELPER_IND_2:
++            case INTOP_J_HELPER_IND_3:
++            case INTOP_J_HELPER_IND_4:
++            case INTOP_J_HELPER_IND_5:
++                for (int32_t i = 0; i < opcode - INTOP_J_HELPER_IND_0; i++)
++                {
++                    visitHelperOperand(code[start + 3 + i]);
 +                }
 +                visit(code[start + 1], 8, write);
 +                break;
@@ -8454,7 +8775,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +            case INTOP_J_THIS_HELPER_5:
 +                for (int32_t i = 0; i <= opcode - INTOP_J_THIS_HELPER_1; i++)
 +                {
-+                    visit(code[start + 3 + i] & ~FourBytes, 8, read);
++                    visitHelperOperand(code[start + 4 + i]);
 +                }
 +                visit(code[start + 1], 8, write);
 +                break;
@@ -8614,12 +8935,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +                BitVecOps::UnionD(&traits, info.liveIn, live);
 +                changed = true;
 +            }
-         }
--    }
--    if ((comp->info.compRetBuffArg != BAD_VAR_NUM) && (m_lclOffset[comp->info.compRetBuffArg] >= 0))
--    {
--        Emit(INTOP_LDLOCA, m_lclOffset[comp->info.compRetBuffArg], m_retHome);
--    }
++        }
 +    } while (changed);
  
 +    // With the reduced phases for large methods, loops can remain that nothing enters. Their code never runs, and the
@@ -8701,7 +9017,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
  // An opcode that does the work of two instructions
  struct InterpCombination
-@@ -4963,29 +7873,79 @@ static constexpr InterpCombination s_combinations[] = {
+@@ -4963,29 +8070,86 @@ static constexpr InterpCombination s_combinations[] = {
  #include "interpcombinations.def"
  #undef INTERP_COMBINATION
  };
@@ -8788,10 +9104,17 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +    }
 +};
 +static constexpr InterpResultTypes s_resultTypes;
++
++// IsHelperCall: Whether an instruction calls machine code that has only integer arguments and an integer result
++static bool IsHelperCall(int32_t opcode)
++{
++    return ((opcode >= INTOP_J_HELPER_0) && (opcode <= INTOP_J_HELPER_5)) ||
++           ((opcode >= INTOP_J_THIS_HELPER_1) && (opcode <= INTOP_J_THIS_HELPER_5));
++}
  
  //------------------------------------------------------------------------
  // CombineInstructions: Replace opcodes with ones that also do the work of the next instruction.
-@@ -4997,6 +7957,8 @@ static constexpr InterpCombinationIndex s_combinationIndex;
+@@ -4997,6 +8161,8 @@ static constexpr InterpCombinationIndex s_combinationIndex;
  //    A combination that does not store the result of an instruction needs a temp that only the next instruction reads.
  //    Temps are not used across blocks.
  //
@@ -8800,7 +9123,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  void InterpCodeGen::CombineInstructions()
  {
      assert(m_final);
-@@ -5036,6 +7998,14 @@ void InterpCodeGen::CombineInstructions()
+@@ -5036,6 +8202,14 @@ void InterpCodeGen::CombineInstructions()
      auto tempIndex = [=](int32_t operand) {
          return ((operand >= m_tempBase[0]) && (operand < m_localsEnd)) ? (operand - m_tempBase[0]) / 8 : -1;
      };
@@ -8815,7 +9138,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      auto resultTemp = [=](const Instr& instr) {
          return s_instrInfo[code[instr.start]].hasResult ? tempIndex(code[instr.start + 1]) : -1;
      };
-@@ -5049,6 +8019,10 @@ void InterpCodeGen::CombineInstructions()
+@@ -5049,6 +8223,10 @@ void InterpCodeGen::CombineInstructions()
              case INTOP_J_STIND_16:
              case INTOP_J_MOV_12:
              case INTOP_J_MOV_16:
@@ -8826,7 +9149,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
                  return 2;
              case INTOP_J_STIND_I4_X3:
              case INTOP_J_MOV_24:
-@@ -5063,6 +8037,10 @@ void InterpCodeGen::CombineInstructions()
+@@ -5063,6 +8241,10 @@ void InterpCodeGen::CombineInstructions()
              case INTOP_STELEM_VT_NOREF:
              case INTOP_RET_VT:
              case INTOP_RET_VT_LOCALLOC:
@@ -8837,7 +9160,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
                  return tempCount;
              default:
                  return 1;
-@@ -5090,7 +8068,7 @@ void InterpCodeGen::CombineInstructions()
+@@ -5090,7 +8272,7 @@ void InterpCodeGen::CombineInstructions()
                  int uses = 0;
                  for (int32_t operand = firstOperand; operand < end; operand++)
                  {
@@ -8846,7 +9169,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
                  }
                  instrs[i - 1].onlyNextUsesResult = (uses == 1);
              }
-@@ -5101,7 +8079,7 @@ void InterpCodeGen::CombineInstructions()
+@@ -5101,7 +8283,7 @@ void InterpCodeGen::CombineInstructions()
          }
          for (int32_t operand = firstOperand; operand < end; operand++)
          {
@@ -8855,7 +9178,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
              if (temp >= 0)
              {
                  const int32_t liveEnd = min(temp + readSlotCount(opcode), tempCount);
-@@ -5116,7 +8094,7 @@ void InterpCodeGen::CombineInstructions()
+@@ -5116,7 +8298,7 @@ void InterpCodeGen::CombineInstructions()
              return (index < (int32_t)instrs.size()) ? instrs[index].gain : 0;
          };
          instr.gain = gainFrom(i + 1);
@@ -8864,7 +9187,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          {
              continue;
          }
-@@ -5148,6 +8126,51 @@ void InterpCodeGen::CombineInstructions()
+@@ -5148,6 +8330,56 @@ void InterpCodeGen::CombineInstructions()
                  instr.opcode = (InterpOpcode)combination.opcode;
              }
          }
@@ -8873,6 +9196,11 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
 +            const int32_t second = s_fusions[n].second;
 +            if ((second != (int32_t)instrs[i + 1].opcode) && (second != code[next]))
 +            {
++                continue;
++            }
++            if (IsHelperCall(opcode) && ((code[next + 1] != code[instr.start + 1]) || HasLocallocMemory()))
++            {
++                // The combination returns the result of the call and doesn't free memory
 +                continue;
 +            }
 +            const int32_t gain = DispatchGain + gainFrom((second == (int32_t)instrs[i + 1].opcode) ? (i + 1) : (i + 2));
@@ -8916,7 +9244,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      }
  
      for (size_t i = 0; i < instrs.size(); i++)
-@@ -5156,6 +8179,39 @@ void InterpCodeGen::CombineInstructions()
+@@ -5156,6 +8388,39 @@ void InterpCodeGen::CombineInstructions()
          m_code[instrs[i].start] = (int32_t)instrs[i].opcode;
      }
  }
@@ -8956,7 +9284,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  #endif // INTERP_USE_HANDLER_FUNCTIONS
  
  //------------------------------------------------------------------------
-@@ -5167,11 +8223,14 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -5167,11 +8432,14 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
      Compiler* comp = m_compiler;
  
      uint32_t codeSizeBytes      = (uint32_t)m_code.size() * sizeof(int32_t);
@@ -8974,7 +9302,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
      AllocMemChunk codeChunk = {};
      codeChunk.alignment     = sizeof(void*);
-@@ -5195,12 +8254,24 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -5195,12 +8463,24 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
  
      InterpMethod* const method = new (base + interpMethodOffset)
          InterpMethod(comp->info.compMethodHnd, m_argsSize, allocaSize, (void**)(exec + dataItemsOffset),
@@ -9002,7 +9330,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      *methodCodePtr  = codeChunk.block;
      *methodCodeSize = totalSize;
  
-@@ -5212,6 +8283,85 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -5212,6 +8492,85 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
              allocaSize, m_argsSize, totalSize);
  }
  
@@ -9088,7 +9416,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  //------------------------------------------------------------------------
  // BuildEHInfo: Report the exception clauses. Lengths hold end offsets, as in the native JIT.
  //
-@@ -5224,7 +8374,7 @@ void InterpCodeGen::BuildEHInfo()
+@@ -5224,7 +8583,7 @@ void InterpCodeGen::BuildEHInfo()
      }
      auto offsetOf = [this](BasicBlock* block) -> uint32_t {
          int32_t slot = (block == nullptr) ? (int32_t)m_code.size() : m_blockOffset[block->bbNum];
@@ -9097,7 +9425,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      };
      comp->eeSetEHcount(comp->compHndBBtabCount);
      EHblkDsc* previous = nullptr;
-@@ -5320,7 +8470,8 @@ void InterpCodeGen::BuildILMappings()
+@@ -5320,7 +8679,8 @@ void InterpCodeGen::BuildILMappings()
      for (unsigned i = 0; i < (unsigned)m_ilMappings.size(); i++)
      {
          const ILMapping& mapping = m_ilMappings[i];
@@ -9107,7 +9435,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          comp->eeSetLIinfo(i, offset, mapping.kind, mapping.location);
      }
      comp->eeSetLIdone();
-@@ -5332,7 +8483,7 @@ void InterpCodeGen::BuildILMappings()
+@@ -5332,7 +8692,7 @@ void InterpCodeGen::BuildILMappings()
  void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
  {
      Compiler* comp       = m_compiler;
@@ -9116,7 +9444,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  
      IAllocator*    allocator = new (comp, CMK_GC) CompIAllocator(comp->getAllocatorGC());
      GcInfoEncoder* encoder =
-@@ -5343,6 +8494,12 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5343,6 +8703,12 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
      encoder->DefineInterruptibleRange(0, codeLength);
      encoder->SetSizeOfStackOutgoingAndScratchArea(0);
  
@@ -9129,7 +9457,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      if (comp->info.compTypeCtxtArg != BAD_VAR_NUM)
      {
          unsigned ctxt = comp->info.compMethodInfo->options & CORINFO_GENERICS_CTXT_MASK;
-@@ -5386,6 +8543,26 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5386,6 +8752,26 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
              untracked(m_lclOffset[lclNum], varDsc->TypeIs(TYP_BYREF), varDsc->lvPinned);
          }
      }
@@ -9156,7 +9484,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
      for (size_t i = 0; i < m_zeroedSlots.size(); i++)
      {
          SlotKind kind = m_zeroedSlots[i].kind;
-@@ -5431,8 +8608,8 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5431,8 +8817,8 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
      for (size_t i = 0; i < m_argRanges.size(); i++)
      {
          unsigned slot  = (unsigned)(m_argRanges[i].offset - m_callArgs) / 8;
@@ -9167,7 +9495,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          // The ranges of one slot are in order. They meet if the result of a call is an argument of the next one.
          if (start > liveEnd[slot])
          {
-@@ -5456,6 +8633,184 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5456,6 +8842,184 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
      comp->compInfoBlkAddr = encoder->Emit();
  }
  
@@ -9352,7 +9680,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
  //------------------------------------------------------------------------
  // CompileMethod: Translate the method's LIR into interpreter bytecode and publish it.
  //
-@@ -5465,16 +8820,30 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -5465,16 +9029,30 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
      JITDUMP("*************** In InterpCodeGen::CompileMethod()\n");
  
      // Everything that can bail out must run before BuildOutput allocates the method's memory.
@@ -9387,7 +9715,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          m_lclRanges = new (comp, CMK_Codegen) LiveRange[comp->lvaCount + 1];
          m_blockPos  = new (comp, CMK_Codegen) int32_t[comp->fgBBNumMax + 1];
      }
-@@ -5490,10 +8859,12 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -5490,10 +9068,12 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
      }
      Layout();
      EmitAll();
@@ -9402,7 +9730,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..d363456a9873f08f77730475251ff1ae
          CombineInstructions();
      }
 diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
-index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169fa7d22fa 100644
+index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..bd1d68fdb9b0bda00722cee17fc5ee4913cb2413 100644
 --- a/src/coreclr/jit/codegeninterp.h
 +++ b/src/coreclr/jit/codegeninterp.h
 @@ -5,6 +5,11 @@
@@ -9500,7 +9828,7 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
      int32_t      m_argsSize  = 0;
      int32_t      m_zeroStart = 0;
      int32_t      m_zeroEnd   = 0;
-@@ -169,23 +225,55 @@ class InterpCodeGen
+@@ -169,23 +225,56 @@ class InterpCodeGen
      int32_t      m_retHome     = -1; // struct that is returned
      ClassLayout* m_retLayout   = nullptr;
  
@@ -9533,6 +9861,7 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
 +#endif
      jitstd::vector<int32_t>     m_code;
      jitstd::vector<void*>       m_dataItems;
++    jitstd::vector<int32_t>     m_constantItems; // the numbers in m_dataItems
 +    jitstd::vector<int32_t>     m_callTargets; // the InterpCallTargets in m_dataItems
      jitstd::vector<NodeInfo>    m_nodes;
      jitstd::vector<BranchReloc> m_relocs;
@@ -9561,9 +9890,11 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
      bool        m_inLoop               = false;
      bool        m_inFilter             = false; // the current block is part of an exception filter
      bool        m_blockHasLabelMapping = false;
-@@ -205,13 +293,17 @@ class InterpCodeGen
+@@ -204,14 +293,19 @@ class InterpCodeGen
+     void    EmitJump(BasicBlock* target);
      bool    IsBackEdge(BasicBlock* target);
      int32_t DataItem(void* value);
++    int32_t ConstantItem(void* value);
      int32_t NewDataItem(void* value);
 -    int32_t HelperData(CorInfoHelpFunc helper);
 +    int32_t NewDataItems(void* first, size_t size);
@@ -9580,7 +9911,7 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
      void KeepStoreApart(const AddrMode& am);
      bool IsTempSlot(int32_t offset);
      bool TryFoldLoad(InterpOpcode load, int32_t operand, int32_t* base, int32_t* offset);
-@@ -222,6 +314,8 @@ class InterpCodeGen
+@@ -222,6 +316,8 @@ class InterpCodeGen
  
      // Temps
      int32_t  AllocTemp(TempKind kind);
@@ -9589,7 +9920,7 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
      TempKind KindOf(var_types type);
      int32_t  AllocStructTemp(ClassLayout* layout);
      void     ReleaseConsumed(size_t mark = 0);
-@@ -234,8 +328,73 @@ class InterpCodeGen
+@@ -234,8 +330,74 @@ class InterpCodeGen
      int32_t   Constant(int64_t value, bool is8);
      void      EmitConstant(int32_t dst, int64_t value, bool is8);
      int32_t   LocalOffset(GenTreeLclVarCommon* node);
@@ -9625,7 +9956,8 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
 +        };
 +        Operand operands[MaxOperands];
 +        int     count;
-+        int     number; // of the shape
++        int     number;   // of the shape
++        bool    onlyInts; // INTOP_J_HELPER_<n> can call the method
 +#ifdef INTERP_CALL_SHAPES
 +        InterpCallShape shape;
 +#endif
@@ -9663,7 +9995,7 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
      bool      IsImm(GenTree* node, int32_t* value);
      AddrMode  GetAddr(GenTree* addr);
      bool      MatchAddr(GenTree* addr, AddrMode* am, bool mark, int32_t root);
-@@ -251,31 +410,62 @@ class InterpCodeGen
+@@ -251,31 +413,62 @@ class InterpCodeGen
      void ContainAddr(GenTree* addr, GenTree* user, int32_t root);
  
      // Nodes
@@ -9728,7 +10060,7 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
      int32_t ParentFrame();
      void    EmitParentLoad(var_types type, int32_t dst, GenTreeLclVarCommon* lcl, unsigned size);
      void    EmitParentStore(GenTreeLclVarCommon* store);
-@@ -285,28 +475,73 @@ class InterpCodeGen
+@@ -285,28 +478,78 @@ class InterpCodeGen
      bool    IsNativeStructCall(GenTreeCall* call);
      void    EmitCall(GenTreeCall* call, int32_t dst);
      bool    TryEmitHelper(GenTreeCall* call, int32_t dst);
@@ -9740,6 +10072,7 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
 +    int32_t ShapeOperand(const CallShape::Operand& operand);
 +    void    EmitShapeCall(int32_t dst, const CORINFO_CONST_LOOKUP& target, const CallShape& shape);
 +    int32_t RegisterOperand(int32_t slot, bool isFourBytes);
++    int32_t UseAsOperand(var_types type, GenTree* node);
 +    void    EmitHelperCall(int32_t dst, const CORINFO_CONST_LOOKUP& target, const int32_t* args, int count);
 +    void    EmitArg(int32_t dst, CallArg& arg, bool toMachineCode = false);
 +    void    EmitToSlot(int32_t dst, GenTree* node);
@@ -9808,15 +10141,19 @@ index 30145aafdcddfa3efe32e3962cfbeadc4b5a2468..1017c243247b21d1e2af0813169b9169
 +    static const int MaxHelperArgs = 5; // see INTOP_J_HELPER_5
 +    static const int FourBytes     = 1; // set in the offset of an operand for a register, see LoadInterpOperand
 +
++    // The operand of an INTOP_J_HELPER_<n> is not a slot but this plus 4 times the number of a data item
++    static const int ConstantOperand = 2;
++    static const int OperandFlags    = FourBytes | ConstantOperand;
++
      InterpCodeGen(Compiler* compiler);
      void CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize);
  };
 diff --git a/src/coreclr/jit/codegeninterpvector.cpp b/src/coreclr/jit/codegeninterpvector.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d05955c4974c5b8ff2e4d658dccf9a5f062ae8f
+index 0000000000000000000000000000000000000000..b17d0c8a1225a63d746fad9c07205ed6b9b04d95
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterpvector.cpp
-@@ -0,0 +1,1155 @@
+@@ -0,0 +1,1180 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -10442,9 +10779,31 @@ index 0000000000000000000000000000000000000000..6d05955c4974c5b8ff2e4d658dccf9a5
 +    {
 +        return false;
 +    }
-+    const LclVarDsc* const varDsc = m_compiler->lvaGetDesc(node->AsLclVar());
-+    return varDsc->lvTracked && !varDsc->IsAddressExposed() && !varDsc->lvPromoted && !varDsc->lvIsStructField &&
-+           ((node->gtFlags & GTF_VAR_DEATH) != 0);
++    const unsigned         lclNum = node->AsLclVar()->GetLclNum();
++    const LclVarDsc* const varDsc = m_compiler->lvaGetDesc(lclNum);
++    if (!varDsc->lvTracked || varDsc->IsAddressExposed() || varDsc->lvPromoted || varDsc->lvIsStructField ||
++        ((node->gtFlags & GTF_VAR_DEATH) == 0))
++    {
++        return false;
++    }
++    // An earlier node can be an operand of a later instruction: the first x in `x | (x | y)`
++    for (int32_t i = (int32_t)(&Info(node) - m_nodes.data()) - 1; i >= 0; i--)
++    {
++        const NodeInfo& other = m_nodes[i];
++        if (!other.node->OperIsAnyLocal() || (other.node->AsLclVarCommon()->GetLclNum() != lclNum))
++        {
++            continue;
++        }
++        if (other.node->OperIs(GT_STORE_LCL_VAR))
++        {
++            break;
++        }
++        if (other.contained && (other.root > Info(node).root))
++        {
++            return false;
++        }
++    }
++    return true;
 +}
 +
 +// IsInExposedLocal: Can other code have an address in this part of the frame?
@@ -10462,10 +10821,12 @@ index 0000000000000000000000000000000000000000..6d05955c4974c5b8ff2e4d658dccf9a5
 +    return false;
 +}
 +
-+// IsVectorResult: Has the last instruction computed a vector of up to 16 bytes and stored it in this slot?
++// IsVectorResult: Has the last instruction computed a vector and stored it in this slot? The operands can overlap with
++// the memory that the vector is stored to, so it must be one that is written after they have been read.
 +bool InterpCodeGen::IsVectorResult(int32_t slot, unsigned size)
 +{
-+    if (!m_final || (size > 16) || (!IsLastInstr(INTOP_J_VECTOR, 7) && !IsLastInstr(INTOP_J_VECTOR_MEM, 7)))
++    if (!m_final || (size > InterpVectorMaxSizeReadFirst) ||
++        (!IsLastInstr(INTOP_J_VECTOR, 7) && !IsLastInstr(INTOP_J_VECTOR_MEM, 7)))
 +    {
 +        return false;
 +    }
@@ -10924,7 +11285,8 @@ index 0000000000000000000000000000000000000000..6d05955c4974c5b8ff2e4d658dccf9a5
 +            }
 +            // A larger result is written in several pieces, which must not change an operand that has not been read
 +            const bool canReadMemory =
-+                (resultSize <= 16) || (vector.op >= InterpVectorOp::Sum) || !IsInExposedLocal(dst, resultSize);
++                (resultSize <= InterpVectorMaxSizeReadFirst) || (vector.op >= InterpVectorOp::Sum) ||
++                !IsInExposedLocal(dst, resultSize);
 +            for (unsigned i = 0; i < count; i++)
 +            {
 +                if (isCreate || (isShift && (i == 1)))
@@ -11092,7 +11454,7 @@ index f07957750c82a144351f642976c75371e537edc7..991bb6f12fd257b16a1329e637d1fe52
          info.compCallConv = CorInfoCallConvExtension::Managed;
          info.compArgOrder = Target::g_tgtArgOrder;
 diff --git a/src/coreclr/jit/compiler.h b/src/coreclr/jit/compiler.h
-index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6d3abb326 100644
+index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..7f91f7a44481c39f79c288aa1fa3333606f3ff7c 100644
 --- a/src/coreclr/jit/compiler.h
 +++ b/src/coreclr/jit/compiler.h
 @@ -65,6 +65,9 @@ inline var_types genActualType(T value);
@@ -11105,7 +11467,7 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
  
  #include "jitmetadata.h"
  
-@@ -2892,6 +2895,54 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+@@ -2892,6 +2895,57 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
  
  struct HWIntrinsicInfo;
  
@@ -11124,8 +11486,10 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
 +
 +private:
 +    void     AddCall(CORINFO_METHOD_HANDLE method, unsigned attribs);
++    bool     ContainsCall(const BYTE* code, unsigned size);
 +    bool     IsArrayToSpan(const CORINFO_RESOLVED_TOKEN& method);
 +    bool     MayCallBytecode(CORINFO_RESOLVED_TOKEN* method);
++    bool     IsSharedInterface(const CORINFO_RESOLVED_TOKEN& method);
 +    bool     NeedsCallStub();
 +    bool     IsStructMethod();
 +    bool     IsEnumeratorMethod();
@@ -11143,10 +11507,11 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
 +    unsigned  m_maxCost         = 0;     // instructions on the way to a return, at most
 +    unsigned  m_discount        = 0;     // how much less the call counts if it's the only one, see AddCall
 +    unsigned  m_numCalls        = 0;
-+    unsigned  m_numLargeCalls   = 0; // calls that inlining can't remove
++    unsigned  m_numLargeCalls   = 0; // calls that most likely remain if the callee is inlined
 +    unsigned  m_numReturns      = 0;
 +    bool      m_mayCallBytecode = false;
 +    bool      m_containsCopy    = false; // the machine code of the callee can contain another method
++    bool      m_needsLookup     = false; // see IsSharedInterface
 +
 +    // The last call was RuntimeHelpers.IsReferenceOrContainsReferences<T>, whose result is a constant
 +    bool m_isLastCallConstant = false;
@@ -11160,7 +11525,7 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
  class Compiler
  {
  #ifdef DEBUG
-@@ -2916,6 +2967,9 @@ class Compiler
+@@ -2916,6 +2970,9 @@ class Compiler
      friend class CSE_Heuristic;
      friend class CodeGenInterface;
      friend class CodeGen;
@@ -11170,7 +11535,7 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
      friend class LclVarDsc;
      friend class TempDsc;
      friend class LIR;
-@@ -5667,6 +5721,9 @@ public:
+@@ -5667,6 +5724,9 @@ public:
      NamedIntrinsic resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, NamedIntrinsic intrinsic);
  #ifdef TARGET_INTERP
      static bool    impDependsOnHardware(NamedIntrinsic ni);
@@ -11180,7 +11545,7 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
  #endif
      void impBeginTreeList();
      void impEndTreeList(BasicBlock* block, Statement* firstStmt, Statement* lastStmt);
-@@ -5998,6 +6055,10 @@ private:
+@@ -5998,6 +6058,10 @@ private:
                          bool                  forceInline,
                          InlineResult*         inlineResult);
  
@@ -11191,7 +11556,7 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
      void impCheckCanInline(GenTreeCall*           call,
                             uint8_t                candidateIndex,
                             CORINFO_METHOD_HANDLE  fncHandle,
-@@ -7906,6 +7967,10 @@ public:
+@@ -7906,6 +7970,10 @@ public:
  
      PhaseStatus optCloneLoops();
      PhaseStatus optRangeCheckCloning();
@@ -11202,7 +11567,7 @@ index 8694583c0e13ccb6bcdbc9cb28b63343988a1e59..c6fe98d68c5bc9c9abb1d472d8453fa6
      PhaseStatus optBoundsCheckCoalesce();
      void optCloneLoop(FlowGraphNaturalLoop* loop, LoopCloneContext* context);
      PhaseStatus optUnrollLoops(); // Unrolls loops (needs to have cost info)
-@@ -11587,7 +11652,7 @@ public:
+@@ -11587,7 +11655,7 @@ public:
  #endif
          }
  
@@ -11824,7 +12189,7 @@ index eb994901da277284ea3fdd5f55ddb908bbdf3862..11b709b7e7dca14903613a84529aa821
  
  // Print the trailing immediates of an instruction. Branches encode their target as a
 diff --git a/src/coreclr/jit/jitconfigvalues.h b/src/coreclr/jit/jitconfigvalues.h
-index cf80172a2ae444c56c97fda1a13fcebf6ac956bb..34198e24ce2f7a4200a0a2c9183895839f2a947f 100644
+index cf80172a2ae444c56c97fda1a13fcebf6ac956bb..5a29bcfb6d969797e5d61c8eb8bcb00abb1aaed1 100644
 --- a/src/coreclr/jit/jitconfigvalues.h
 +++ b/src/coreclr/jit/jitconfigvalues.h
 @@ -939,6 +939,28 @@ CONFIG_STRING(JitWasmNewRegAllocRange, "JitWasmNewRegAllocRange")
@@ -11847,7 +12212,7 @@ index cf80172a2ae444c56c97fda1a13fcebf6ac956bb..34198e24ce2f7a4200a0a2c918389583
 +CONFIG_INTEGER(JitInterpSmallFields, "JitInterpSmallFields", 1)
 +// Inline a method that has machine code only if the interpreter executes up to this number of instructions for it, see
 +// CompiledCalleeCost. The other limits are for methods whose calls need a call stub, for instance methods of structs, for
-+// the methods of enumerators, and for methods that call no other large method.
++// the methods of enumerators, and for methods that only call small methods without calls.
 +RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMax, "JitInterpInlineCompiledMax", 6)
 +RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMaxStub, "JitInterpInlineCompiledMaxStub", 12)
 +RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMaxStruct, "JitInterpInlineCompiledMaxStruct", 16)
@@ -12657,10 +13022,69 @@ index 361b31c8fba6e73fdc1ea49fcd813111d191f95f..5b326f4e164587ed563d1af68a6747c5
  ASMCONSTANTS_C_ASSERT(OFFSETOF__MethodTable__m_uBaseSize == offsetof(MethodTable, m_BaseSize));
  
 diff --git a/src/coreclr/vm/arm64/asmhelpers.S b/src/coreclr/vm/arm64/asmhelpers.S
-index 64a0dd8e6a5a576cba619aa4865412ad35b349dd..b8770dab30473db254754fc5994b4cec887220e4 100644
+index 64a0dd8e6a5a576cba619aa4865412ad35b349dd..583dd6e8a480be29a3a53acaf0dbfe220988ad4f 100644
 --- a/src/coreclr/vm/arm64/asmhelpers.S
 +++ b/src/coreclr/vm/arm64/asmhelpers.S
-@@ -3384,6 +3384,55 @@ NESTED_ENTRY CallInterpreterFunclet, _TEXT, NoHandler
+@@ -602,7 +602,9 @@ LOCAL_LABEL(HaveInterpThreadContext):
+     ldr x9, [x19] // InterpMethod*
+     ldr x9, [x9, #OFFSETOF__InterpMethod__pCallStub]
+     cbz x9, LOCAL_LABEL(NoManagedThreadOrCallStub)
+-    mov x23, x9 // Save CallStubHeader* for later use
++#ifdef TARGET_APPLE
++    str x9, [sp, #16] // Save CallStubHeader* for later use
++#endif
+     add x10, x9, #OFFSETOF__CallStubHeader__Routines
+     mov x20, x11 // Keep the InterpThreadContext for ExecuteInterpretedMethod
+     ldr x9, [x11, #OFFSETOF__InterpThreadContext__pStackPointer]
+@@ -616,6 +618,13 @@ LOCAL_LABEL(HaveInterpThreadContext):
+     ldr x11, [x10], #8
+     blr x11
+ 
++    // ExecuteInterpretedMethod doesn't always preserve the callee-saved registers. The epilog restores the others.
++    ldp d8, d9, [sp, #__PWTB_FloatCalleeSavedRegisters]
++    ldp d10, d11, [sp, #(__PWTB_FloatCalleeSavedRegisters + 16)]
++    ldp d12, d13, [sp, #(__PWTB_FloatCalleeSavedRegisters + 32)]
++    ldp d14, d15, [sp, #(__PWTB_FloatCalleeSavedRegisters + 48)]
++
++#ifdef TARGET_APPLE
+     // Swift-specific epilog handling. There are three cases to consider:
+     //
+     // - Swift return lowering:
+@@ -627,27 +636,23 @@ LOCAL_LABEL(HaveInterpThreadContext):
+     //    If [sp, #0] is non-zero, a Swift error was set.
+     //    Restore x21 and return via the Swift-error epilog.
+     //
+-    // - Swift error set in direct P/Invoke:
+-    //    If HasSwiftError is set, use the Swift-error epilog.
+-    //    Otherwise, use the normal epilog.
++    // - No Swift error:
++    //    The normal epilog restores x21 of the caller. For a Swift caller, that is zero, which means "no error".
+ 
+-    ldrb w11, [x23, #OFFSETOF__CallStubHeader__HasSwiftReturnLowering]
++    ldr x12, [sp, #16] // CallStubHeader*
++    ldrb w11, [x12, #OFFSETOF__CallStubHeader__HasSwiftReturnLowering]
+     cbnz x11, LOCAL_LABEL(InterpreterStub_SkipSwiftReturnLowering)
++#endif // TARGET_APPLE
+     // Fill in the ContinuationContext register
+     ldr x2, [sp, #(__PWTB_ArgumentRegister_FirstArg + 16)]
++#ifdef TARGET_APPLE
+ LOCAL_LABEL(InterpreterStub_SkipSwiftReturnLowering):
+ 
+-#ifdef TARGET_APPLE
+     ldr x11, [sp, #0]
+     cbz x11, LOCAL_LABEL(InterpreterStub_SkipStoreSwiftError)
+     mov x21, x11
+     EPILOG_WITH_TRANSITION_BLOCK_RETURN_SKIP_SWIFT_ERROR
+ LOCAL_LABEL(InterpreterStub_SkipStoreSwiftError):
+-
+-    ldrb w11, [x23, #OFFSETOF__CallStubHeader__HasSwiftError]
+-    cbz x11, LOCAL_LABEL(InterpreterStub_Epilog)
+-    EPILOG_WITH_TRANSITION_BLOCK_RETURN_SKIP_SWIFT_ERROR
+-LOCAL_LABEL(InterpreterStub_Epilog):
+ #endif // TARGET_APPLE
+     EPILOG_WITH_TRANSITION_BLOCK_RETURN
+ 
+@@ -3384,6 +3389,72 @@ NESTED_ENTRY CallInterpreterFunclet, _TEXT, NoHandler
  
  NESTED_END CallInterpreterFunclet, _TEXT
  
@@ -12712,6 +13136,23 @@ index 64a0dd8e6a5a576cba619aa4865412ad35b349dd..b8770dab30473db254754fc5994b4cec
 +    mov     sp, x6
 +    b       C_FUNC(CallInterpExecLoopAgain)
 +LEAF_END ResumeInterpExecLoop, _TEXT
++
++// ------------------------------------------------------------------
++// Return from the ExecuteInterpretedMethod with the frame pointer in x5 after a catch. The function in x4 does the rest and
++// returns the result. x0-x3 are its arguments, x6 is the stack pointer: the lowest address in use. InterpreterStub restores the
++// callee-saved registers.
++NESTED_ENTRY ReturnFromExecuteInterpretedMethod, _TEXT, NoHandler
++    mov     fp, x5
++    mov     sp, x6
++    .cfi_def_cfa fp, 16
++    .cfi_rel_offset fp, 0
++    .cfi_rel_offset lr, 8
++    blr     x4
++
++    mov     sp, fp
++    EPILOG_RESTORE_REG_PAIR_INDEXED fp, lr, 16
++    EPILOG_RETURN
++NESTED_END ReturnFromExecuteInterpretedMethod, _TEXT
 +
  // ------------------------------------------------------------------
  // Resume an interpreter continuation after an async await.
@@ -14107,7 +14548,7 @@ index 0000000000000000000000000000000000000000..29900384c7406adad29f43c8ecaaaaed
 +
 +#endif // INTERP_CALL_SHAPES
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd858493a79 100644
+index 362ae35f9b7d702a925363b37950b1e19f653be7..2bc8d3f14e7cbf9eb038cf076f0c5c58e439d20a 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
 @@ -9,7 +9,9 @@
@@ -14355,7 +14796,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      }
  
  #ifdef FEATURE_PORTABLE_ENTRYPOINTS
-@@ -1319,6 +1414,216 @@ template <typename THelper> static THelper GetPossiblyIndirectHelper(const Inter
+@@ -1319,6 +1414,226 @@ template <typename THelper> static THelper GetPossiblyIndirectHelper(const Inter
      return (THelper)addr;
  }
  
@@ -14526,6 +14967,16 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
 +    return *(const int64_t*)(stack + operand);
 +}
 +
++// LoadHelperOperand: The same for INTOP_J_HELPER_<n>, whose operand can also be the number of a data item with a constant
++static FORCEINLINE int64_t LoadHelperOperand(const int8_t* stack, const InterpMethod* pMethod, int32_t operand)
++{
++    if (LIKELY((operand & 3) == 0))
++    {
++        return *(const int64_t*)(stack + operand);
++    }
++    return ((operand & 1) != 0) ? *(const uint32_t*)(stack + operand - 1) : (int64_t)pMethod->pDataItems[operand >> 2];
++}
++
 +#include "interpcallshapes.inl"
 +
 +// Counts bits like System.Numerics.BitOperations: a value of 0 has as many leading and trailing zeros as it has bits.
@@ -14572,7 +15023,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  // Floating-point to integer conversions saturate at the destination type's range. NaN maps to 0.
  template <typename TResult, typename TIntermediate> static FORCEINLINE TResult ConvertFloatingPoint(double src)
  {
-@@ -1582,17 +1887,23 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1582,17 +1897,23 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
  
      // This construct ensures that the InterpreterFrame is always stored at a higher address than the
      // InterpMethodContextFrame. This is important for the stack walking code.
@@ -14599,7 +15050,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  
      CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
      if (contRef == NULL)
-@@ -1606,6 +1917,7 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1606,6 +1927,7 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
      // All the incoming args and locals should be zeroed out, except for the continuation argument
      InterpMethod *pMethod = pSuspendData->methodStartIP->Method;
  
@@ -14607,7 +15058,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      frames.interpMethodContextFrame.startIp = pSuspendData->methodStartIP;
      frames.interpMethodContextFrame.pStack = sp;
  
-@@ -1636,10 +1948,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1636,10 +1958,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
  
      frames.interpMethodContextFrame.pRetVal = (int8_t*)returnValueLocation;
  
@@ -14618,7 +15069,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      InterpExecMethod(&frames.interpreterFrame, &frames.interpMethodContextFrame, threadContext);
  
      if (frames.interpreterFrame.GetContinuation() == NULL)
-@@ -1665,8 +1973,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1665,8 +1983,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
          }
      }
  
@@ -14627,7 +15078,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      contRef = (CONTINUATIONREF)frames.interpreterFrame.GetContinuation();
      frames.interpreterFrame.Pop();
  
-@@ -1772,10 +2078,11 @@ static void UpdateFrameForTailCall(InterpMethodContextFrame *pFrame, PTR_InterpB
+@@ -1772,10 +2088,11 @@ static void UpdateFrameForTailCall(InterpMethodContextFrame *pFrame, PTR_InterpB
      InterpMethod *pTargetMethod = targetIp->Method;
      // Move args from callArgsOffset to start of stack frame.
      _ASSERTE(pTargetMethod->CheckIntegrity());
@@ -14641,7 +15092,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      // Reuse current stack frame. We discard the call insn's returnOffset because it's not important and tail calls are
      //  required to be followed by a ret, so we know nothing is going to read from stack[returnOffset] after the call.
      pFrame->ReInit(pFrame->pParent, targetIp, pFrame->pRetVal, pFrame->pStack);
-@@ -1832,6 +2139,10 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+@@ -1832,6 +2149,10 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
      pInterpreterFrame->SetIsPreparingCall(false);
  
      InterpByteCodeStart* targetIp = targetMethod->GetInterpreterCode();
@@ -14652,7 +15103,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  
      if (targetIp == NULL)
      {
-@@ -1930,15 +2241,27 @@ static const char* s_firstHandler; // the one with the lowest address
+@@ -1930,15 +2251,27 @@ static const char* s_firstHandler; // the one with the lowest address
  static int32_t s_opcodeSlots[INTOP_LAST];
  
  static void InitializeOpcodeSlots();
@@ -14680,7 +15131,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  }
  
  int32_t InterpEncodeOpcode(InterpOpcode opcode)
-@@ -1959,6 +2282,10 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
+@@ -1959,6 +2292,10 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
  {
      LIMITED_METHOD_CONTRACT;
  
@@ -14691,7 +15142,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  #if USE_HANDLER_FUNCTIONS || defined(_DEBUG)
      // Otherwise, the optimizer comes from a build with other optimization settings, see INTERP_USE_HANDLER_FUNCTIONS
      _ASSERTE(USE_HANDLER_FUNCTIONS || !pCode->Method->hasCombinedInstructions);
-@@ -1976,6 +2303,179 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
+@@ -1976,6 +2313,179 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
  #endif // USE_HANDLER_FUNCTIONS || _DEBUG
  }
  
@@ -14871,7 +15322,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  #if USE_HANDLER_FUNCTIONS
  static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
  {
-@@ -1988,6 +2488,16 @@ static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
+@@ -1988,6 +2498,16 @@ static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
              return INTOP_ ## first;
  #include "interpcombinations.def"
  #undef INTERP_COMBINATION
@@ -14888,7 +15339,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
          default:
              return opcode;
      }
-@@ -2005,7 +2515,7 @@ void InterpSeparateInstructions(InterpByteCodeStart* pCode)
+@@ -2005,7 +2525,7 @@ void InterpSeparateInstructions(InterpByteCodeStart* pCode)
      }
  
      // Only the first opcode of a combination differs from the separate instructions, and both ways do the same. So it
@@ -14897,7 +15348,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      int32_t* ip = const_cast<int32_t*>(pCode->GetByteCodes());
      const int32_t* end = ip + pCode->Method->codeSize;
      while (ip < end)
-@@ -2102,8 +2612,10 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
+@@ -2102,8 +2622,10 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
      WRAPPER_NO_CONTRACT;
  
      pFrame->ip = ip;
@@ -14909,7 +15360,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      {
          return ip;
      }
-@@ -2128,6 +2640,34 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
+@@ -2128,6 +2650,34 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
      return ip;
  }
  
@@ -14944,7 +15395,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  static FORCEINLINE void ZeroSlots(int8_t* start, int32_t count)
  {
      LIMITED_METHOD_CONTRACT;
-@@ -2136,9 +2676,9 @@ static FORCEINLINE void ZeroSlots(int8_t* start, int32_t count)
+@@ -2136,9 +2686,9 @@ static FORCEINLINE void ZeroSlots(int8_t* start, int32_t count)
      for (; count > 0; count--)
      {
          *slot++ = 0;
@@ -14956,7 +15407,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      }
  }
  
-@@ -2192,6 +2732,13 @@ static const int32_t* StartFirstFrame(InterpreterFrame* pInterpreterFrame, Inter
+@@ -2192,6 +2742,13 @@ static const int32_t* StartFirstFrame(InterpreterFrame* pInterpreterFrame, Inter
          // so that GC doesn't pick garbage in variables that were not yet written to.
          memset(pFrame->pStack, 0, pMethod->allocaSize);
      }
@@ -14970,7 +15421,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      return ip;
  }
  
-@@ -2256,6 +2803,9 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
+@@ -2256,6 +2813,9 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
      bool frameNeedsTailcallUpdate;
      bool isGenericContinuation;
      MethodDesc* targetMethod;
@@ -14980,7 +15431,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      uint32_t opcode;
  
  MAIN_LOOP:
-@@ -2291,7 +2841,7 @@ SWITCH_OPCODE:
+@@ -2291,7 +2851,7 @@ SWITCH_OPCODE:
                  {
                      pFrame->ip = ip;
                      LOG((LF_CORDB, LL_INFO10000, "InterpExecMethod: Hit breakpoint at IP %p\n", (const int32_t*)ip));
@@ -14989,7 +15440,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  
                      int32_t bypassOpcode = 0;
  
-@@ -2331,7 +2881,7 @@ SWITCH_OPCODE:
+@@ -2331,7 +2891,7 @@ SWITCH_OPCODE:
                      INTOP_NEXT;
  #endif // DEBUGGING_SUPPORTED
                  INTOP_CASE(INTOP_INITLOCALS)
@@ -14998,7 +15449,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      ip += 3;
                      INTOP_NEXT;
                  INTOP_CASE(INTOP_NOP) // only the optimizing compiler leaves these in the bytecode
-@@ -2350,10 +2900,31 @@ SWITCH_OPCODE:
+@@ -2350,10 +2910,31 @@ SWITCH_OPCODE:
                      }
                      INTOP_NEXT;
                  }
@@ -15030,7 +15481,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  #ifndef FEATURE_PORTABLE_ENTRYPOINTS
                  INTOP_CASE(INTOP_STORESTUBCONTEXT)
                  {
-@@ -2386,25 +2957,43 @@ SWITCH_OPCODE:
+@@ -2386,25 +2967,43 @@ SWITCH_OPCODE:
                      INTOP_NEXT;
                  INTOP_CASE(INTOP_RET_I1)
                      // Return int8 value
@@ -15080,7 +15531,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      INTOP_EXIT_FRAME;
                  INTOP_CASE(INTOP_RET_VOID_LOCALLOC)
                      INTOP_EXIT_FRAME;
-@@ -2419,7 +3008,7 @@ SWITCH_OPCODE:
+@@ -2419,7 +3018,7 @@ SWITCH_OPCODE:
                      INTOP_NEXT;
  
                  INTOP_CASE(INTOP_MOV_VT)
@@ -15089,7 +15540,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      ip += 4;
                      INTOP_NEXT;
  
-@@ -3013,7 +3602,7 @@ SWITCH_OPCODE:
+@@ -3013,7 +3612,7 @@ SWITCH_OPCODE:
                  {
                      char *src = LOCAL_VAR(ip[2], char*);
                      NULL_CHECK_SMALL(src);
@@ -15098,7 +15549,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      ip += 5;
                      INTOP_NEXT;
                  }
-@@ -3022,7 +3611,7 @@ SWITCH_OPCODE:
+@@ -3022,7 +3621,7 @@ SWITCH_OPCODE:
                  {
                      char *dest = LOCAL_VAR(ip[1], char*);
                      NULL_CHECK_SMALL(dest);
@@ -15107,7 +15558,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      ip += 5;
                      INTOP_NEXT;
                  }
-@@ -3453,20 +4042,45 @@ SWITCH_OPCODE:
+@@ -3453,20 +4052,45 @@ SWITCH_OPCODE:
                      INTOP_GOTO(CALLVIRT_OR_TAIL);
                  INTOP_CASE(INTOP_CALLVIRT)
                  {
@@ -15162,7 +15613,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                          }
                      }
                      frameNeedsTailcallUpdate = false;
-@@ -3488,18 +4102,21 @@ INTOP_LABEL(CALLVIRT_OR_TAIL)
+@@ -3488,18 +4112,21 @@ INTOP_LABEL(CALLVIRT_OR_TAIL)
  
                      // Interpreter-FIXME: It would be nice to have these caches initialized at compile time instead
                      // Obtain the cached dispatch token or initialize it
@@ -15189,7 +15640,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      }
  
                      // Try cache lookup first
-@@ -3558,6 +4175,17 @@ INTOP_LABEL(CALLI_OR_TAIL)
+@@ -3558,6 +4185,17 @@ INTOP_LABEL(CALLI_OR_TAIL)
                      PCODE calliFunctionPointer = LOCAL_VAR(calliFunctionPointerVar, PCODE);
                      _ASSERTE(calliFunctionPointer);
  
@@ -15207,7 +15658,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      if (flags & (int32_t)CalliFlags::PInvoke)
                      {
                          if (flags & (int32_t)CalliFlags::SuppressGCTransition)
-@@ -3676,18 +4304,50 @@ INTOP_LABEL(CALLI_OR_TAIL)
+@@ -3676,18 +4314,50 @@ INTOP_LABEL(CALLI_OR_TAIL)
                  INTOP_CASE(INTOP_CALLDELEGATE)
                  {
  #ifndef FEATURE_PORTABLE_ENTRYPOINTS
@@ -15260,7 +15711,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                              LOCAL_VAR(callArgsOffset, Object*) = OBJECTREFToObject(pDelegate->GetTarget());
                              ip += 5;
                              INTOP_GOTO(CALL_INTERP_METHOD);
-@@ -3715,9 +4375,12 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3715,9 +4385,12 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                      NULL_CHECK(delegateObj);
                      PCODE targetAddress = delegateObj->GetMethodPtr();
                      DelegateEEClass *pDelClass = (DelegateEEClass*)delegateObj->GetMethodTable()->GetClass();
@@ -15275,7 +15726,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                          // This implies that we're using a delegate shuffle thunk to strip off the first parameter to the method
                          // and call the actual underlying method. We allow for tail-calls to work and for greater efficiency in the
                          // interpreter by skipping the shuffle thunk and calling the actual target method directly.
-@@ -3744,18 +4407,14 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3744,18 +4417,14 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                          }
                          else
                          {
@@ -15297,7 +15748,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                          {
                              targetIp = PrepareInterpreterCode(targetMethod, pFrame, pInterpreterFrame, ip);
                          }
-@@ -3779,12 +4438,24 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3779,12 +4448,24 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                      OBJECTREF targetMethodObj = LOCAL_VAR(callArgsOffset, DelegateObject*)->GetTarget();
                      SET_LOCAL_VAR_OBJREF(callArgsOffset, targetMethodObj);
  
@@ -15327,7 +15778,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                          INTOP_GOTO(CALL_OR_TAILCALL_INTERP_METHOD);
                      }
  
-@@ -3800,18 +4471,33 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3800,18 +4481,33 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                  }
  
                  INTOP_CASE(INTOP_CALL)
@@ -15362,7 +15813,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                          INTOP_ENTER_METHOD(pTargetIp, LOCAL_VAR_ADDR(callArgsOffset, int8_t), LOCAL_VAR_ADDR(returnOffset, int8_t));
                      }
                      INTOP_GOTO(PREPARE_AND_CALL_METHOD);
-@@ -3830,6 +4516,18 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3830,6 +4526,18 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                      callArgsOffset = ip[2];
                      methodSlot = ip[3];
                      ip += 4;
@@ -15381,7 +15832,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  #if !USE_HANDLER_FUNCTIONS
  CALL_INTERP_SLOT:
  #endif
-@@ -3860,6 +4558,14 @@ INTOP_LABEL(CALL_COMPILED_METHOD)
+@@ -3860,6 +4568,14 @@ INTOP_LABEL(CALL_COMPILED_METHOD)
                      InvokeCompiledMethod(targetMethod, LOCAL_VAR_ADDR(callArgsOffset, int8_t), LOCAL_VAR_ADDR(returnOffset, int8_t), pInterpreterFrame, pThreadContext);
                      INTOP_NEXT;
                  }
@@ -15396,7 +15847,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  #if !USE_HANDLER_FUNCTIONS
  PREPARE_AND_CALL_METHOD:
                      frameNeedsTailcallUpdate = false;
-@@ -3887,7 +4593,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3887,7 +4603,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
  #if defined(TARGET_BROWSER) && defined(PERFTRACING_DISABLE_THREADS)
                          BrowserProfiler_OnMethodLeave(pMethod->methodHnd);
  #endif
@@ -15405,7 +15856,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                          UpdateFrameForTailCall(pFrame, targetIp, callArgsAddress);
                      }
                      else
-@@ -3920,6 +4626,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3920,6 +4636,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                          UNREACHABLE();
                      }
                      pThreadContext->pStackPointer = stack + pMethod->allocaSize;
@@ -15413,7 +15864,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      INTOP_NEXT;
                  }
                  INTOP_CASE(INTOP_NEWOBJ_GENERIC)
-@@ -3996,7 +4703,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3996,7 +4713,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                  {
                      void* dst = LOCAL_VAR(ip[1], void*);
                      NULL_CHECK_SMALL(dst);
@@ -15422,7 +15873,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      ip += 3;
                      INTOP_NEXT;
                  }
-@@ -4773,7 +5480,7 @@ do                                                                      \
+@@ -4773,7 +5490,7 @@ do                                                                      \
                      INTOP_NEXT;
                  }
                  INTOP_CASE(INTOP_LEAVE_FILTER)
@@ -15431,7 +15882,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      INTOP_EXIT_FRAME_NO_LOCALLOC;
                  INTOP_CASE(INTOP_LEAVE_CATCH)
                      *(const int32_t**)pFrame->pRetVal = ip + ip[1];
-@@ -5028,17 +5735,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5028,17 +5745,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                              returnValueSize = sizeof(OBJECTREF);
                      }
  
@@ -15450,7 +15901,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  
                      continuation->SetState(pAsyncSuspendData->suspensionPointIndex);
                      _ASSERTE(pAsyncSuspendData->methodStartIP != 0);
-@@ -5137,11 +5834,12 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5137,11 +5844,12 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                  { \
                      typedef __VA_ARGS__ Instructions; \
                      static_assert(s_instructionLengths[opcode] == Instructions::First::Length, "The length of a combination is the one of its first instruction"); \
@@ -15464,7 +15915,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                      if (UNLIKELY(end.exception != kNoException)) \
                      { \
                          ip += end.next; \
-@@ -5164,7 +5862,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5164,7 +5872,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                          INTOP_EXIT_FRAME_NO_LOCALLOC; \
                      } \
                      ip += (Instructions::Last::Length != 0) ? Instructions::LastPosition + Instructions::Last::Length : end.next; \
@@ -15473,7 +15924,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
                  }
  #define INTERP_INSTRUCTION(name) RUN_INSTRUCTIONS(INTOP_ ## name, SingleInstruction<Instruction_ ## name>)
  #include "interpinstructions.def"
-@@ -5174,7 +5872,25 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5174,7 +5882,25 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                      CombinedInstructions<Instruction_ ## first, INTERP_LINK_ ## link, Instruction_ ## second>)
  #include "interpcombinations.def"
  #undef INTERP_COMBINATION
@@ -15499,7 +15950,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  #else // USE_INSTRUCTION_CLASSES
  #define INSTRUCTION_OF_KIND(kind, name, check, ...) \
                  INTOP_CASE(INTOP_ ## name) \
-@@ -5267,17 +5983,94 @@ static void InitializeOpcodeSlots()
+@@ -5267,17 +5993,94 @@ static void InitializeOpcodeSlots()
      for (int i = 0; i < INTOP_LAST; i++)
      {
          size_t position = (const char*)handlers[i] - first;
@@ -15598,7 +16049,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  {
      CONTRACTL
      {
-@@ -5286,63 +6079,171 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
+@@ -5286,62 +6089,184 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
      }
      CONTRACTL_END;
  
@@ -15695,7 +16146,11 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
 +    WRAPPER_NO_CONTRACT;
 +
 +    ArgumentRegisters* pArgumentRegisters = (ArgumentRegisters*)(pInterpreterFrame->GetTransitionBlock_Impl() + TransitionBlock::GetOffsetOfArgumentRegisters());
++#if defined(HOST_AMD64)
 +    pArgumentRegisters->RCX = (INT_PTR)*pInterpreterFrame->GetContinuationPtr();
++#else
++    pArgumentRegisters->x[2] = (INT64)*pInterpreterFrame->GetContinuationPtr();
++#endif
 +    pInterpreterFrame->PopFast(pThreadContext->pThread);
 +    return pFirstFrame->pRetVal;
 +}
@@ -15717,7 +16172,12 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
 +
 +// Parameters of a function without callee-saved registers (preserve_none) that are in the same registers as the ones of a normal
 +// function. This depends on the compiler, so CheckStubCallParameters checks it.
++#if defined(HOST_AMD64)
 +#define STUB_CALL_PARAMETERS(p1, p2, p3, p4) uint64_t /* r12 */, uint64_t /* r13 */, uint64_t /* r14 */, uint64_t /* r15 */, p1, p2, p3, p4
++#else
++#define STUB_CALL_PARAMETERS(p1, p2, p3, p4) uint64_t /* x20 */, uint64_t /* x21 */, uint64_t /* x22 */, uint64_t /* x23 */, uint64_t /* x24 */, \
++    uint64_t /* x25 */, uint64_t /* x26 */, uint64_t /* x27 */, uint64_t /* x28 */, p1, p2, p3, p4
++#endif
 +
 +static bool s_hasStubCallParameters;
 +
@@ -15735,12 +16195,9 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
      {
 -        ex.GetResumeContext(&resumeSP, &resumeIP);
 +        EEPOLICY_HANDLE_FATAL_ERROR_WITH_MESSAGE(COR_E_EXECUTIONENGINE, W("The interpreter doesn't know the calling convention preserve_none of this compiler\n"));
-     }
++    }
 +}
- 
--    // The handlers know which frame was the topmost one, but this function doesn't. Start with the last one of the list.
--    pFrame = pFirstFrame;
--    while (pFrame->pNext != NULL)
++
 +// Compiled code calls an interpreted method: the arguments are on the interpreter stack, and InterpreterStub has saved the
 +// callee-saved registers. This function does everything that such a call usually needs, so that nobody has to save them again.
 +// Returns the address of the result.
@@ -15755,12 +16212,19 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
 +    int8_t* stack = pThreadContext->pStackPointer;
 +    int8_t* pFrameEnd = stack + pCode->Method->allocaSize;
 +    if (UNLIKELY(pCode->Method->unmanagedCallersOnly || (pFrameEnd > pThreadContext->pStackEnd) || g_TrapReturningThreads))
-     {
--        pFrame = pFrame->pNext;
++    {
 +        return ExecuteInterpretedMethodSlow(pTransitionBlock, byteCodeAddr, retBuff, pThreadContext);
      }
  
+-    // The handlers know which frame was the topmost one, but this function doesn't. Start with the last one of the list.
+-    pFrame = pFirstFrame;
+-    while (pFrame->pNext != NULL)
 +    _ASSERTE(pThreadContext->pThread == GetThread());
++#if defined(HOST_ARM64)
++    // ReturnFromExecuteInterpretedMethod needs fp and lr at the top of this frame. In the frame above, InterpreterStubRet* has
++    // saved the frame pointer of InterpreterStub, which points to the TransitionBlock.
++    _ASSERTE(((TADDR*)__builtin_frame_address(0))[2] == (TADDR)pTransitionBlock);
++#endif // HOST_ARM64
 +
 +    // The stack walk needs the InterpreterFrame at a higher address than the frames of the methods, see PredictFrame for those
 +    InterpMethodContextFrame* pFirstFrame = (InterpMethodContextFrame*)alloca(sizeof(InterpMethodContextFrame));
@@ -15801,17 +16265,17 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
 +    __asan_handle_no_return();
 +#if INTERP_STUB_RUNS_HANDLERS
 +    if ((resumeFP & RESUME_IN_STUB_CALL) != 0)
-+    {
+     {
+-        pFrame = pFrame->pNext;
 +        ReturnFromExecuteInterpretedMethod(pInterpreterFrame, pResumeFrame, ip, pThreadContext, &ResumeStubCall, resumeFP - RESUME_IN_STUB_CALL, resumeSP);
-+    }
+     }
 +#endif // INTERP_STUB_RUNS_HANDLERS
 +    ResumeInterpExecLoop(pInterpreterFrame, pResumeFrame, ip, pThreadContext, &InterpExecLoop, resumeFP, resumeSP);
 +}
-+
+ 
  #else // USE_HANDLER_FUNCTIONS
  #if !USE_COMPUTED_GOTO
-             }
-@@ -5356,7 +6257,6 @@ MAIN_LOOP:
+@@ -5356,7 +6281,6 @@ MAIN_LOOP:
      {
          ex.GetResumeContext(&resumeSP, &resumeIP);
      }
@@ -15819,7 +16283,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  
  RESUME_AFTER_CATCH:
      {
-@@ -5369,10 +6269,8 @@ RESUME_AFTER_CATCH:
+@@ -5369,10 +6293,8 @@ RESUME_AFTER_CATCH:
  
          // Set the current interpreter context to the resume one and continue execution from there
          ip = (int32_t*)resumeIP;
@@ -15830,7 +16294,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
  
          // If the thread is being aborted, the abort has to be raised again now that the catch handler is done, like
          // EECodeManager::ResumeAfterCatch does for compiled code.
-@@ -5404,17 +6302,21 @@ RESUME_AFTER_CATCH:
+@@ -5404,17 +6326,21 @@ RESUME_AFTER_CATCH:
  
      UNREACHABLE();
  
@@ -15855,7 +16319,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..48a005fe3c3026d1a54e9fc40ae9acd8
 +
  #endif // FEATURE_INTERPRETER
 diff --git a/src/coreclr/vm/interpexec.h b/src/coreclr/vm/interpexec.h
-index baa812c9c1bf5f1e13b56ee67a7e0d376c86a646..1d48810e2001b0a15b991b6396d3de17a02de36d 100644
+index baa812c9c1bf5f1e13b56ee67a7e0d376c86a646..f03c15792259938f3e645f2ba4519e3503bae1ca 100644
 --- a/src/coreclr/vm/interpexec.h
 +++ b/src/coreclr/vm/interpexec.h
 @@ -69,6 +69,19 @@ struct InterpMethodContextFrame
@@ -15893,7 +16357,7 @@ index baa812c9c1bf5f1e13b56ee67a7e0d376c86a646..1d48810e2001b0a15b991b6396d3de17
 +
 +// Whether ExecuteInterpretedMethod is in interpexec.cpp and runs the handlers itself. Then it doesn't preserve the callee-saved
 +// registers, so that only assembly code that has saved them may call it.
-+#if defined(UNIX_AMD64_ABI) && INTERP_USE_HANDLER_FUNCTIONS
++#if (defined(UNIX_AMD64_ABI) || (defined(HOST_ARM64) && defined(HOST_UNIX))) && INTERP_USE_HANDLER_FUNCTIONS
 +#define INTERP_STUB_RUNS_HANDLERS 1
 +void* ExecuteInterpretedMethodSlow(TransitionBlock* pTransitionBlock, TADDR byteCodeAddr, void* retBuff, InterpThreadContext* threadContext);
 +#else
@@ -16582,7 +17046,7 @@ index ba54ffbf5a8a7cc3540b5bd7e2db66854bdc5a41..b1c7ffacc632f7c509b30257a74c5b4c
  
  #endif // _INTERPEXECINSTRUCTIONS_H_
 diff --git a/src/coreclr/vm/interpexecjops.inl b/src/coreclr/vm/interpexecjops.inl
-index 8760930e131e1bfd66a1fe8ff8f07babadb44632..866e5a47b8ed11dd6155ec21f820bb7fd2feb8c1 100644
+index 8760930e131e1bfd66a1fe8ff8f07babadb44632..5a0f2284e871d2a5c1871391b5b8a34b075e604c 100644
 --- a/src/coreclr/vm/interpexecjops.inl
 +++ b/src/coreclr/vm/interpexecjops.inl
 @@ -4,11 +4,47 @@
@@ -16637,7 +17101,7 @@ index 8760930e131e1bfd66a1fe8ff8f07babadb44632..866e5a47b8ed11dd6155ec21f820bb7f
                      INTOP_NEXT;
                  }
  
-@@ -32,25 +68,175 @@
+@@ -32,25 +68,241 @@
                      ip += 6;
                      INTOP_NEXT;
                  }
@@ -16711,33 +17175,74 @@ index 8760930e131e1bfd66a1fe8ff8f07babadb44632..866e5a47b8ed11dd6155ec21f820bb7f
                  // Calls of JIT helpers with integer arguments
 -#define J_HELPER(n, types, args) \
 -                INTOP_CASE(INTOP_J_HELPER_ ## n) \
-+#define J_HELPER_CASE(op, n, check, types, args, next) \
++#if USE_HANDLER_FUNCTIONS
++// Few registers keep their value across the call. The handler doesn't save loopStart, which only helps loops with few
++// instructions. The asm hides that the position of the next instruction could be computed before the call, for pFrame->ip.
++#define AFTER_HELPER(start) loopStart = NULL; __asm__("" : "+r"(start))
++#else
++#define AFTER_HELPER(start)
++#endif
++// The address of the callee is a part of the instruction
++#define J_HELPER_TARGET(type) (type)(size_t)((uint64_t)(uint32_t)ip[2] | ((uint64_t)(uint32_t)ip[3] << 32))
++#define J_ARG(n) LoadHelperOperand(stack, pMethod, operands[n])
++#define J_ARGS_0 ()
++#define J_ARGS_1 (J_ARG(0))
++#define J_ARGS_2 (J_ARG(0), J_ARG(1))
++#define J_ARGS_3 (J_ARG(0), J_ARG(1), J_ARG(2))
++#define J_ARGS_4 (J_ARG(0), J_ARG(1), J_ARG(2), J_ARG(3))
++#define J_ARGS_5 (J_ARG(0), J_ARG(1), J_ARG(2), J_ARG(3), J_ARG(4))
++#define J_TYPES_0 ()
++#define J_TYPES_1 (int64_t)
++#define J_TYPES_2 (int64_t, int64_t)
++#define J_TYPES_3 (int64_t, int64_t, int64_t)
++#define J_TYPES_4 (int64_t, int64_t, int64_t, int64_t)
++#define J_TYPES_5 (int64_t, int64_t, int64_t, int64_t, int64_t)
++#define J_CHECK_THIS NULL_CHECK_SMALL(LOCAL_VAR(ip[4], void*))
++#define J_HELPER_CASE(op, first, n, check, target) \
 +                INTOP_CASE(op) \
                  { \
-                     typedef int64_t (*HELPER) types; \
+-                    typedef int64_t (*HELPER) types; \
+-                    HELPER helper = GetPossiblyIndirectHelper<HELPER>(pMethod, ip[2]); \
+-                    const int32_t* operands = ip; \
+-                    ip += 3 + (n); \
+-                    pFrame->ip = ip; \
+-                    int64_t result = helper args; \
+-                    LOCAL_VAR(operands[1], int64_t) = result; \
++                    typedef int64_t (*HELPER) J_TYPES_ ## n; \
 +                    check; \
-                     HELPER helper = GetPossiblyIndirectHelper<HELPER>(pMethod, ip[2]); \
-                     const int32_t* operands = ip; \
-                     ip += 3 + (n); \
-                     pFrame->ip = ip; \
-                     int64_t result = helper args; \
-                     LOCAL_VAR(operands[1], int64_t) = result; \
--                    INTOP_NEXT; \
-+                    next; \
++                    HELPER helper = target; \
++                    const int32_t* start = ip; \
++                    const int32_t* operands = start + (first); \
++                    pFrame->ip = operands + (n); \
++                    int64_t result = helper J_ARGS_ ## n; \
++                    AFTER_HELPER(start); \
++                    LOCAL_VAR(start[1], int64_t) = result; \
++                    ip = start + (first) + (n); \
+                     INTOP_NEXT; \
                  }
 -#define J_ARG(n) LOCAL_VAR(operands[3 + (n)], int64_t)
 -                J_HELPER(0, (), ())
-+#define J_ARG(n) LoadInterpOperand(stack, operands[3 + (n)])
-+#define J_HELPER_THEN(op, n, types, args, next) J_HELPER_CASE(op, n, , types, args, next)
-+#define J_HELPER(n, types, args) \
-+                J_HELPER_THEN(INTOP_J_HELPER_ ## n, n, types, args, INTOP_NEXT) \
-+                J_HELPER_CASE(INTOP_J_THIS_HELPER_ ## n, n, NULL_CHECK_SMALL(LOCAL_VAR(ip[3], void*)), types, args, INTOP_NEXT)
-+                J_HELPER_THEN(INTOP_J_HELPER_0, 0, (), (), INTOP_NEXT)
-                 J_HELPER(1, (int64_t), (J_ARG(0)))
-                 J_HELPER(2, (int64_t, int64_t), (J_ARG(0), J_ARG(1)))
-                 J_HELPER(3, (int64_t, int64_t, int64_t), (J_ARG(0), J_ARG(1), J_ARG(2)))
-                 J_HELPER(4, (int64_t, int64_t, int64_t, int64_t), (J_ARG(0), J_ARG(1), J_ARG(2), J_ARG(3)))
-                 J_HELPER(5, (int64_t, int64_t, int64_t, int64_t, int64_t), (J_ARG(0), J_ARG(1), J_ARG(2), J_ARG(3), J_ARG(4)))
+-                J_HELPER(1, (int64_t), (J_ARG(0)))
+-                J_HELPER(2, (int64_t, int64_t), (J_ARG(0), J_ARG(1)))
+-                J_HELPER(3, (int64_t, int64_t, int64_t), (J_ARG(0), J_ARG(1), J_ARG(2)))
+-                J_HELPER(4, (int64_t, int64_t, int64_t, int64_t), (J_ARG(0), J_ARG(1), J_ARG(2), J_ARG(3)))
+-                J_HELPER(5, (int64_t, int64_t, int64_t, int64_t, int64_t), (J_ARG(0), J_ARG(1), J_ARG(2), J_ARG(3), J_ARG(4)))
++#define J_HELPER(n) \
++                J_HELPER_CASE(INTOP_J_HELPER_ ## n, 4, n, , J_HELPER_TARGET(HELPER)) \
++                J_HELPER_CASE(INTOP_J_HELPER_IND_ ## n, 3, n, , GetPossiblyIndirectHelper<HELPER>(pMethod, ip[2]))
++#define J_THIS_HELPER(n) \
++                J_HELPER_CASE(INTOP_J_THIS_HELPER_ ## n, 4, n, J_CHECK_THIS, J_HELPER_TARGET(HELPER))
++                J_HELPER(0)
++                J_HELPER(1)
++                J_HELPER(2)
++                J_HELPER(3)
++                J_HELPER(4)
++                J_HELPER(5)
++                J_THIS_HELPER(1)
++                J_THIS_HELPER(2)
++                J_THIS_HELPER(3)
++                J_THIS_HELPER(4)
++                J_THIS_HELPER(5)
 +#if USE_HANDLER_FUNCTIONS
 +                // The next instruction is a return
 +#define RETURN_NEXT(type) \
@@ -16758,11 +17263,32 @@ index 8760930e131e1bfd66a1fe8ff8f07babadb44632..866e5a47b8ed11dd6155ec21f820bb7f
 +                    CopyStruct(pFrame->pRetVal, LOCAL_VAR_ADDR(ip[1], void), ip[2]); \
 +                    INTOP_EXIT_FRAME_NO_LOCALLOC; \
 +                } while (0)
-+                J_HELPER_THEN(INTOP_X_J_HELPER_1_RET, 1, (int64_t), (J_ARG(0)), RETURN_NEXT(int64_t))
-+                J_HELPER_THEN(INTOP_X_J_HELPER_1_RET_U1, 1, (int64_t), (J_ARG(0)), RETURN_NEXT_U1())
-+                J_HELPER_THEN(INTOP_X_J_HELPER_2_RET, 2, (int64_t, int64_t), (J_ARG(0), J_ARG(1)), RETURN_NEXT(int64_t))
-+                J_HELPER_THEN(INTOP_X_J_HELPER_2_RET_U1, 2, (int64_t, int64_t), (J_ARG(0), J_ARG(1)), RETURN_NEXT_U1())
-+                J_HELPER_THEN(INTOP_X_J_HELPER_3_RET, 3, (int64_t, int64_t, int64_t), (J_ARG(0), J_ARG(1), J_ARG(2)), RETURN_NEXT(int64_t))
++                // Calls of integer functions whose result is returned. It doesn't need the slot of the call.
++#define J_HELPER_RET(op, n, check, type) \
++                INTOP_CASE(op) \
++                { \
++                    typedef int64_t (*HELPER) J_TYPES_ ## n; \
++                    check; \
++                    HELPER helper = J_HELPER_TARGET(HELPER); \
++                    const int32_t* operands = ip + 4; \
++                    pFrame->ip = operands + (n); \
++                    MEMORY(int64_t, pFrame->pRetVal) = (type)helper J_ARGS_ ## n; \
++                    INTOP_EXIT_FRAME_NO_LOCALLOC; \
++                }
++#define J_HELPER_RETS(name, n, check) \
++                J_HELPER_RET(INTOP_X_J_ ## name ## _ ## n ## _RET, n, check, int64_t) \
++                J_HELPER_RET(INTOP_X_J_ ## name ## _ ## n ## _RET_U1, n, check, uint8_t) \
++                J_HELPER_RET(INTOP_X_J_ ## name ## _ ## n ## _J_RET_4, n, check, uint32_t)
++                J_HELPER_RETS(HELPER, 1, )
++                J_HELPER_RETS(HELPER, 2, )
++                J_HELPER_RETS(HELPER, 3, )
++                J_HELPER_RETS(HELPER, 4, )
++                J_HELPER_RETS(HELPER, 5, )
++                J_HELPER_RETS(THIS_HELPER, 1, J_CHECK_THIS)
++                J_HELPER_RETS(THIS_HELPER, 2, J_CHECK_THIS)
++                J_HELPER_RETS(THIS_HELPER, 3, J_CHECK_THIS)
++#undef J_HELPER_RETS
++#undef J_HELPER_RET
 +                J_LDABS_VT(INTOP_X_J_LDABS_VT_J_CALL_4, INTOP_CONTINUE_WITH(INTOP_J_CALL_4))
 +                J_LDABS_VT(INTOP_X_J_LDABS_VT_X_J_CALL_4_RET_U1, INTOP_CONTINUE_WITH(INTOP_X_J_CALL_4_RET_U1))
 +                J_LDABS_VT(INTOP_X_J_LDABS_VT_X_J_CALL_4_RET_VT, INTOP_CONTINUE_WITH(INTOP_X_J_CALL_4_RET_VT))
@@ -16778,10 +17304,25 @@ index 8760930e131e1bfd66a1fe8ff8f07babadb44632..866e5a47b8ed11dd6155ec21f820bb7f
 +#undef J_VECTOR
 +#undef J_VECTOR_MEM
 +#undef J_LDABS_VT
-+#undef J_HELPER_THEN
-+#undef J_HELPER_CASE
++#undef J_TYPES_0
++#undef J_TYPES_1
++#undef J_TYPES_2
++#undef J_TYPES_3
++#undef J_TYPES_4
++#undef J_TYPES_5
++#undef J_ARGS_0
++#undef J_ARGS_1
++#undef J_ARGS_2
++#undef J_ARGS_3
++#undef J_ARGS_4
++#undef J_ARGS_5
++#undef J_THIS_HELPER
  #undef J_HELPER
++#undef J_CHECK_THIS
  #undef J_ARG
++#undef J_HELPER_CASE
++#undef J_HELPER_TARGET
++#undef AFTER_HELPER
 +                // Calls of managed methods that have machine code, see InterpCallShape
 +#ifdef INTERP_CALL_SHAPES
 +#define J_CALL(op, n, next) \
@@ -16837,7 +17378,7 @@ index 31dac1e9d64da1e246f1c25c328aed6c1a8ae4b2..1df623448456e1fb19d68caef6c1158a
              PopLastInfo(pFrame);
          }
 diff --git a/src/coreclr/vm/interpinstructionbodies.inl b/src/coreclr/vm/interpinstructionbodies.inl
-index a2eac79c378d56a7ae25baa65a2a48ab4bb49f8c..83cbb33b9825d4cf18f92e73db05751caef9aba2 100644
+index a2eac79c378d56a7ae25baa65a2a48ab4bb49f8c..b73c4575b65b88d4da3fcf6c791bb4e802a76381 100644
 --- a/src/coreclr/vm/interpinstructionbodies.inl
 +++ b/src/coreclr/vm/interpinstructionbodies.inl
 @@ -21,6 +21,14 @@ INSTRUCTION_VALUE(MOV_I4_I1, int32_t, VAR(2, int8_t))
@@ -16997,13 +17538,13 @@ index a2eac79c378d56a7ae25baa65a2a48ab4bb49f8c..83cbb33b9825d4cf18f92e73db05751c
 +    char* array = VAR(2, char*);
 +    SET_RESULT(int32_t, (array != NULL) ? *(int32_t*)(array + IMM(3)) : 0))
 +#define SET_SPAN(array, lengthOperand, offset) \
-+    int32_t length = 0; \
++    int32_t numComponents = 0; \
 +    if (array != NULL) \
 +    { \
-+        length = *(int32_t*)(array + ArrayBase::GetOffsetOfNumComponents()); \
++        numComponents = *(int32_t*)(array + ArrayBase::GetOffsetOfNumComponents()); \
 +        array += offset; \
 +    } \
-+    *(int32_t*)LOCAL_SLOT(lengthOperand) = length; \
++    *(int32_t*)LOCAL_SLOT(lengthOperand) = numComponents; \
 +    SET_RESULT(char*, array)
 +INSTRUCTION(J_ARRAY_SPAN,
 +    char* array = VAR(2, char*);
@@ -18727,10 +19268,10 @@ index fec22a0de947ccd60c9e728731f9163d031fe3ac..ba7cec306ffe3ef6e79febe5c1109755
      static CLREventStatic s_workAvailableEvent;
 diff --git a/src/coreclr/vm/interpvectorops.cpp b/src/coreclr/vm/interpvectorops.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0f2674befc035374dc233dbc1b492018faf7586
+index 0000000000000000000000000000000000000000..e849a6c8d625d915156df7e8d830bc84950fadbe
 --- /dev/null
 +++ b/src/coreclr/vm/interpvectorops.cpp
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,536 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -18881,7 +19422,12 @@ index 0000000000000000000000000000000000000000..f0f2674befc035374dc233dbc1b49201
 +#else
 +#define IN_ONE_REGISTER(value) __asm__("" : "+w"(value))
 +#endif
-+        if constexpr (Size == 16)
++        if constexpr (Size == 32)
++        {
++            StoreElements<16>(result, elements);
++            StoreElements<16>(result + 16, elements + 16 / sizeof(T));
++        }
++        else if constexpr (Size == 16)
 +        {
 +            typedef T Vector __attribute__((vector_size(16)));
 +            Vector vector;
@@ -18926,12 +19472,19 @@ index 0000000000000000000000000000000000000000..f0f2674befc035374dc233dbc1b49201
 +        StoreElements<Size>(result, r);
 +    }
 +
-+    // Calls action(offset, std::integral_constant<size_t, Size>()) for each part of a vector
-+    template <typename T, typename TAction> void ForEachPart(uint32_t size, TAction action)
++    // Calls action(offset, std::integral_constant<size_t, Size>()) for each part of a vector. A part of 32 bytes is a whole vector.
++    template <typename T, uint32_t MaxPartSize = 16, typename TAction> void ForEachPart(uint32_t size, TAction action)
 +    {
 +        if (size == 16)
 +        {
 +            action(0, std::integral_constant<size_t, 16>());
++        }
++        else if ((MaxPartSize == 32) && (size == 32))
++        {
++            if constexpr (MaxPartSize == 32)
++            {
++                action(0, std::integral_constant<size_t, 32>());
++            }
 +        }
 +        else if (size > 16)
 +        {
@@ -19080,13 +19633,35 @@ index 0000000000000000000000000000000000000000..f0f2674befc035374dc233dbc1b49201
 +            uint32_t words[Size / 4];
 +            memcpy(words, masks, Size);
 +            uint32_t different = 0;
-+            for (uint32_t word : words)
++            for (size_t i = 0; i < Size / 4; i++)
 +            {
-+                different |= word;
++                different |= words[i];
 +            }
 +            result = (different != 0) ? !IsAll : result;
 +        });
 +        return result;
++    }
++
++    // These two aren't lambdas because MSVC forgets the captured variables after a range-based for loop
++    template <size_t Size, typename T> void CreatePart(uint8_t* result, T value)
++    {
++        T values[Size / sizeof(T)];
++        for (T& element : values)
++        {
++            element = value;
++        }
++        StoreElements<Size>(result, values);
++    }
++
++    template <size_t Size, typename T> void DividePart(uint8_t* result, const uint8_t* x, T divisor)
++    {
++        T values[Size / sizeof(T)];
++        memcpy(values, x, Size);
++        for (T& element : values)
++        {
++            element /= divisor;
++        }
++        StoreElements<Size>(result, values);
 +    }
 +
 +    template <Op op, typename T>
@@ -19109,25 +19684,14 @@ index 0000000000000000000000000000000000000000..f0f2674befc035374dc233dbc1b49201
 +        {
 +            const T value = *(const T*)a;
 +            ForEachPart<T>(size, [&](uint32_t offset, auto partSize) {
-+                T values[decltype(partSize)::value / sizeof(T)];
-+                for (T& element : values)
-+                {
-+                    element = value;
-+                }
-+                StoreElements<sizeof(values)>(r + offset, values);
++                CreatePart<decltype(partSize)::value>(r + offset, value);
 +            });
 +        }
 +        else if constexpr (op == Op::Normalize)
 +        {
 +            const T length = SquareRoot(SumOf<T>(a, a, size, multiply));
 +            ForEachPart<T>(size, [&](uint32_t offset, auto partSize) {
-+                T values[decltype(partSize)::value / sizeof(T)];
-+                memcpy(values, a + offset, sizeof(values));
-+                for (T& element : values)
-+                {
-+                    element /= length;
-+                }
-+                StoreElements<sizeof(values)>(r + offset, values);
++                DividePart<decltype(partSize)::value>(r + offset, a + offset, length);
 +            });
 +        }
 +        else if constexpr (op == Op::Sum)
@@ -19208,7 +19772,7 @@ index 0000000000000000000000000000000000000000..f0f2674befc035374dc233dbc1b49201
 +            {
 +                shift = *(const int32_t*)b & (sizeof(T) * 8 - 1);
 +            }
-+            ForEachPart<T>(size, [&](uint32_t offset, auto partSize) {
++            ForEachPart<T, InterpVectorMaxSizeReadFirst>(size, [&](uint32_t offset, auto partSize) {
 +                Elements<op, T, decltype(partSize)::value>(r + offset, a + offset, b + offset, c + offset, shift);
 +            });
 +        }
@@ -22624,10 +23188,10 @@ index 0000000000000000000000000000000000000000..94e632a21ef56b34f040ebeda8e099b5
 +</Project>
 diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterDirectCalls.cs b/src/tests/JIT/interpreter/Optimizer/InterpreterDirectCalls.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ea263e557a9918acd6e81fe88d8d2f31d690477d
+index 0000000000000000000000000000000000000000..c4ef5be9013f8af5738c1ab87605c0fb9e11a75d
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/Optimizer/InterpreterDirectCalls.cs
-@@ -0,0 +1,712 @@
+@@ -0,0 +1,803 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -22733,6 +23297,73 @@ index 0000000000000000000000000000000000000000..ea263e557a9918acd6e81fe88d8d2f31
 +        Assert.Equal("-128 255 -1 65535 True", Compiled.Small(sbyte.MinValue, byte.MaxValue, -1, ushort.MaxValue, true));
 +        Assert.Equal($"{(int)(char)x} {(int)(byte)x} {(uint)x} {(ulong)x}", Compiled.SmallMore((char)x, (SmallEnum)x, (uint)x, (ulong)x));
 +    }
++
++    [Fact]
++    public static void ConstantArguments() => Repeat(CheckConstantArguments);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CheckConstantArguments(int i)
++    {
++        const long Large = 0x123456789ABCDEF0;
++        Assert.Equal(-1L + Large * 3 + -4 * 5 + uint.MaxValue * 7L, Compiled.Integers(-1, Large, -4, uint.MaxValue));
++        Assert.Equal(int.MinValue + long.MinValue / 4 * 3 + i * 5L + 0 * 7, Compiled.Integers(int.MinValue, long.MinValue / 4, i, 0));
++        Assert.Equal(i + -1L * 3 + int.MaxValue * 5L + 1 * 7, Compiled.Integers(i, -1, int.MaxValue, 1));
++        Assert.Equal(-2 + Large * 3 + i * 5L + -3 * 7, Compiled.Integers(new Longs2(-2, Large), i, -3));
++        Assert.Equal(i + -5 * 3 + -6 * 5 + Large * 7, Compiled.Integers(new Longs2(i, -5), -6, Large));
++        Assert.Null(Compiled.RetObject(null));
++        Assert.Same("text", Compiled.RetObject("text"));
++        Assert.Same(typeof(string), Compiled.RetObject(typeof(string)));
++        // Helpers of the JIT
++        Assert.Equal(i * 100, new byte[i, 100].Length);
++        Assert.Equal(100, new int[100].Length);
++        Assert.IsType<string>(Compiled.RetObject("text") as IComparable<string>);
++    }
++
++    // The offsets of the arguments in the frame are not multiples of four
++    [Fact]
++    public static void PackedArguments() => Repeat(i =>
++    {
++        CheckPackedArguments<byte>(1, i);
++        CheckPackedArguments<short>(2, i);
++        CheckPackedArguments(new Bytes3 { First = 3 }, i);
++        CheckPackedArguments(4, i);
++    });
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CheckPackedArguments<T>(T first, int i) where T : unmanaged
++    {
++        const long Large = 0x123456789ABCDEF0;
++        Packed<T> packed = new Packed<T> { First = first, Int = i, Long = Large + i, NInt = i * 77 };
++        Assert.Equal(i + (Large + i) * 3 + i * 77 * 5L + (uint)i * 7L,
++            Compiled.Integers(packed.Int, packed.Long, packed.NInt, (uint)packed.Int));
++
++        // Somebody else can change this one, so it stays in memory
++        Packed<T> shared = packed;
++        Compiled.Increment(ref shared.Int);
++        Assert.Equal(i + 1 + (Large + i) * 3 + i * 77 * 5L + (uint)(i + 1) * 7L,
++            Compiled.Integers(shared.Int, shared.Long, shared.NInt, (uint)shared.Int));
++        Assert.Equal(Large + i + (Large + i) * 3 + (i + 1) * 5L + i * 77 * 7L,
++            Compiled.Integers(new Longs2(shared.Long, shared.Long), shared.Int, shared.NInt));
++        // Helpers of the JIT
++        Assert.Equal(i * 77, new byte[shared.NInt].Length);
++        Assert.Equal(i + 1, new byte[shared.Int].Length);
++        CheckNegativeLengths(packed, i);
++    }
++
++    private static void CheckNegativeLengths<T>(Packed<T> packed, int i) where T : unmanaged
++    {
++        Assert.Equal(i + i * 77 + 1, NewArrays(packed, 1));
++        Assert.Throws<OverflowException>(() => NewArrays(packed, -1));
++        packed.Int = ~i;
++        Assert.Throws<OverflowException>(() => NewArrays(packed, 1));
++        packed.Int = i;
++        packed.NInt = ~i;
++        Assert.Throws<OverflowException>(() => NewArrays(packed, 1));
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int NewArrays<T>(Packed<T> packed, int x) where T : unmanaged =>
++        new byte[packed.Int].Length + new byte[packed.NInt].Length + new byte[x].Length;
 +
 +    [Fact]
 +    public static void Results() => Repeat(CheckResults);
@@ -23057,6 +23688,30 @@ index 0000000000000000000000000000000000000000..ea263e557a9918acd6e81fe88d8d2f31
 +        }
 +    }
 +
++    private sealed class DerivedCollection<T> : CompiledCollection<T>
++    {
++        protected override void Insert(int index, T item) => Items.Insert(index, item);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static string CallAdd<T>(DerivedCollection<T> collection, T item) => collection.Add(item);
++
++    // An exception to that are calls of interface methods that need a lookup at run time
++    [Fact]
++    public static void CalleesWithLookups()
++    {
++        var strings = new DerivedCollection<string>();
++        Repeat(i =>
++        {
++            string name = CallAdd(strings, "x");
++            Assert.Equal(i + 1, strings.Items.Count);
++            if (KnowsMachineCode)
++            {
++                Assert.Equal("Add", name);
++            }
++        });
++    }
++
 +    [MethodImpl(MethodImplOptions.NoInlining)]
 +    private static string CallCallsOverride(Derived derived, int i) => derived.CallsOverride(i, 5);
 +
@@ -23374,16 +24029,17 @@ index 0000000000000000000000000000000000000000..62a82eaffa039d6873c34cbd8063b52d
 +</Project>
 diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterDirectCallsLib.cs b/src/tests/JIT/interpreter/Optimizer/InterpreterDirectCallsLib.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..db877d51681ef3afafaa3fde4bfd89c8c02bca3f
+index 0000000000000000000000000000000000000000..a0ee590f7bdc3a9252e51fa4bc2e646952b616cc
 --- /dev/null
 +++ b/src/tests/JIT/interpreter/Optimizer/InterpreterDirectCallsLib.cs
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,489 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
 +// The callees of InterpreterDirectCalls. The JIT compiles this assembly.
 +
 +using System;
++using System.Collections.Generic;
 +using System.Diagnostics;
 +using System.Numerics;
 +using System.Runtime.CompilerServices;
@@ -23515,6 +24171,25 @@ index 0000000000000000000000000000000000000000..db877d51681ef3afafaa3fde4bfd89c8
 +    public Longs3 Struct;
 +}
 +
++public record struct Longs2(long A, long B);
++
++[StructLayout(LayoutKind.Sequential, Pack = 1)]
++public struct Bytes3
++{
++    public short First;
++    public byte Second;
++}
++
++// The size of T decides at which offsets the other fields are
++[StructLayout(LayoutKind.Sequential, Pack = 1)]
++public struct Packed<T> where T : unmanaged
++{
++    public T First;
++    public int Int;
++    public long Long;
++    public nint NInt;
++}
++
 +public struct CompiledStruct
 +{
 +    public int Field;
@@ -23550,6 +24225,24 @@ index 0000000000000000000000000000000000000000..db877d51681ef3afafaa3fde4bfd89c8
 +    }
 +}
 +
++public abstract class CompiledCollection<T>
++{
++    public readonly IList<T> Items = new List<T>();
++
++    // In shared code, each call of a method of IList<T> needs a lookup, but only machine code remembers the last target
++    public string Add(T item)
++    {
++        string name = Compiled.CallerName();
++        if (!Items.IsReadOnly)
++        {
++            Insert(Items.Count, item);
++        }
++        return name;
++    }
++
++    protected abstract void Insert(int index, T item);
++}
++
 +public static class Compiled
 +{
 +    [MethodImpl(MethodImplOptions.NoInlining)]
@@ -23563,6 +24256,13 @@ index 0000000000000000000000000000000000000000..db877d51681ef3afafaa3fde4bfd89c8
 +        d += b;
 +        return a * 31 + b * 7 + (int)c + d + (long)e;
 +    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static long Integers(int a, long b, nint c, uint d) => a + b * 3 + c * 5 + d * 7L;
++
++    // Integer registers pass the struct
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static long Integers(Longs2 a, int b, long c) => a.A + a.B * 3 + b * 5 + c * 7;
 +
 +    // One more than the instruction can pass
 +    [MethodImpl(MethodImplOptions.NoInlining)]
@@ -24829,7 +25529,7 @@ index 0000000000000000000000000000000000000000..4a1f6c02550eba692ae4d91472ece31d
 +  </ItemGroup>
 +</Project>
 diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer.cs b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer.cs
-index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d615e66df59 100644
+index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..b81fdb30d16d106665376a50dc7c90e51177510d 100644
 --- a/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer.cs
 +++ b/src/tests/JIT/interpreter/Optimizer/InterpreterOptimizer.cs
 @@ -2,6 +2,7 @@
@@ -24911,7 +25611,7 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
      [MethodImpl(NoInlining)]
      private static float Sum(Vector64<float> x) => Vector64.Sum(x);
  
-@@ -967,28 +1019,507 @@ public unsafe class InterpreterOptimizer
+@@ -967,28 +1019,556 @@ public unsafe class InterpreterOptimizer
      [MethodImpl(NoInlining | MethodImplOptions.NoOptimization)]
      private static float SumOfFourNotOptimized(float x) => Vector128.Sum(Vector128.Create(x));
  
@@ -25306,6 +26006,55 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
 +        }
 +    }
 +
++    // The copy gets the slot of the original, which is not dead after the store then
++    [MethodImpl(NoInlining)]
++    private static Vector4 ChangeCopyOfStored(Vector4 a, Vector4 b, Vector4* result)
++    {
++        Vector4 sum = a + b;
++        Vector4 copy = sum;
++        *result = sum;
++        copy.X = 5;
++        return copy;
++    }
++
++    private struct VectorAndNumber
++    {
++        public Vector4 Vector;
++        public long Number;
++    }
++
++    [MethodImpl(NoInlining)]
++    private static VectorAndNumber KeepStoredInStruct(Vector4 a, Vector4 b, Vector4* result, long number)
++    {
++        Vector4 sum = a + b;
++        VectorAndNumber copy;
++        copy.Vector = sum;
++        *result = sum;
++        copy.Number = number;
++        return copy;
++    }
++
++    [Fact]
++    public static void CopiesOfStoredVectors()
++    {
++        Vector4 stored = default;
++        for (int i = 0; i < WarmUp; i++)
++        {
++            if (i == WarmUp - 2)
++            {
++                Thread.Sleep(200); // the methods are being optimized
++            }
++            Vector4 sum = new(i + 1, 2, 3, 4);
++            Assert.Equal(new Vector4(5, 2, 3, 4), ChangeCopyOfStored(new Vector4(i), new Vector4(1, 2 - i, 3 - i, 4 - i), &stored));
++            Assert.Equal(sum, stored);
++            stored = default;
++            VectorAndNumber result = KeepStoredInStruct(new Vector4(i), new Vector4(1, 2 - i, 3 - i, 4 - i), &stored, 7);
++            Assert.Equal(sum, stored);
++            Assert.Equal(sum, result.Vector);
++            Assert.Equal(7, result.Number);
++        }
++    }
++
 +    [Fact]
 +    public static void VectorsInMemory()
 +    {
@@ -25419,7 +26168,7 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
      // ------------------------------------------------------------------------------------------------------------
      // Null references. The JIT folds field offsets into the addresses of loads and stores.
  
-@@ -1311,6 +1842,66 @@ public unsafe class InterpreterOptimizer
+@@ -1311,6 +1891,66 @@ public unsafe class InterpreterOptimizer
          }
      }
  
@@ -25486,7 +26235,7 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
      // ref start + baseOffset + (index * 8 + indexOffset) + offsets[0] + offsets[1] + ...
      // The many locals make the method too large for any optimization, so the constants are not folded.
      private delegate long ReadElement(ref long start, uint index);
-@@ -3935,25 +4526,94 @@ public unsafe class InterpreterOptimizer
+@@ -3935,9 +4575,78 @@ public unsafe class InterpreterOptimizer
      }
  
      // ------------------------------------------------------------------------------------------------------------
@@ -25496,21 +26245,15 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
 -    private sealed class FieldsNextToEachOther
 +    [MethodImpl(NoInlining)]
 +    private static long UseUpperHalfFirst(long a, long b)
-     {
--        public int A, B, C, D, E;
--        public float X, Y, Z;
++    {
 +        long value = a * b;
 +        int upper = Unsafe.Add(ref Unsafe.As<long, int>(ref value), 1);
 +        return upper ^ value;
-     }
- 
-     [MethodImpl(NoInlining)]
--    private static void RotateFields(FieldsNextToEachOther from, FieldsNextToEachOther to)
++    }
++
++    [MethodImpl(NoInlining)]
 +    private static int UseOneByteFirst(int a, int b)
-     {
--        int a = from.A, b = from.B, c = from.C, d = from.D, e = from.E;
--        float x = from.X, y = from.Y, z = from.Z;
--        for (int i = 0; i < 2; i++)
++    {
 +        int value = a * b;
 +        int part = Unsafe.Add(ref Unsafe.As<int, byte>(ref value), 1);
 +        return part + value;
@@ -25529,11 +26272,7 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
 +    {
 +        long sum = 0;
 +        for (int i = 0; i < count; i++)
-         {
--            int first = a;
--            a = b;
--            b = c;
--            c = d;
++        {
 +            int element = array[i];
 +            long wide = element;
 +            long product = wide * i;
@@ -25574,26 +26313,10 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
 +    // Neighbouring fields are loaded and stored together
 +
 +    private sealed class FieldsNextToEachOther
-+    {
-+        public int A, B, C, D, E;
-+        public float X, Y, Z;
-+    }
-+
-+    [MethodImpl(NoInlining)]
-+    private static void RotateFields(FieldsNextToEachOther from, FieldsNextToEachOther to)
-+    {
-+        int a = from.A, b = from.B, c = from.C, d = from.D, e = from.E;
-+        float x = from.X, y = from.Y, z = from.Z;
-+        for (int i = 0; i < 2; i++)
-+        {
-+            int first = a;
-+            a = b;
-+            b = c;
-+            c = d;
-             d = e;
-             e = first;
-             (x, y, z) = (y, z, x);
-@@ -4209,6 +4869,181 @@ public unsafe class InterpreterOptimizer
+     {
+         public int A, B, C, D, E;
+         public float X, Y, Z;
+@@ -4209,6 +4918,181 @@ public unsafe class InterpreterOptimizer
          }
      }
  
@@ -25775,7 +26498,7 @@ index 08e35d8c39db69d87d9fdd0f2ccfd7ba6e53799d..a7d9ae1eff6d1b3e531cacf3894e6d61
      // ------------------------------------------------------------------------------------------------------------
      // Calls with the prefix tail., which the C# compiler doesn't emit
  
-@@ -4289,4 +5124,580 @@ public unsafe class InterpreterOptimizer
+@@ -4289,4 +5173,580 @@ public unsafe class InterpreterOptimizer
          // The stack overflows if these are not tail calls
          Assert.False(even(3_000_001));
      }
