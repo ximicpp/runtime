@@ -8,7 +8,8 @@ os.environ["MSBUILDDISABLENODEREUSE"] = "1"
 
 
 def run(*command):
-    print(">", *command, flush=True)
+    command = command[0] if len(command) == 1 else command  # one string: with its own quotes
+    print(">", command, flush=True)
     lines, q = [], subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     for line in q.stdout:
         print(line, end="", flush=True)
@@ -20,7 +21,7 @@ interp = arch != "x86"
 code, lines = run("cmd", "/d", "/c", "build.cmd", "-s", "clr.runtime+clr.interpjit" if interp else "clr.runtime", "-rc", "Release", "-lc", "Release", "-arch", arch, *(["/p:FeatureInterpreter=true"] if interp else []))
 texts = [f"{arch}: build.cmd ended with {code}"]
 if interp and not code:
-    second, more = run("cmd", "/d", "/c", r"src\coreclr\build-runtime.cmd", f"-{arch}", "-release", "-component", "interpjit", "-cmakeargs", "-DFEATURE_INTERPRETER=1")
+    second, more = run(f'cmd /d /c src\\coreclr\\build-runtime.cmd -{arch} -release -component interpjit -cmakeargs "-DFEATURE_INTERPRETER=1"')
     texts.append(f"build-runtime.cmd -component interpjit ended with {second}")
     lines, code = lines + more, code or second
 warnings = list(dict.fromkeys(l[:300] for l in lines if re.search(r"warning (C|LNK|CMake|MSB)\d*|CMake Warning|error (C|LNK|MSB)\d+", l)))
