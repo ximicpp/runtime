@@ -101,6 +101,8 @@ if a.programs:
                 # hardware.cs prints what the existing interpreter sees too, only the exit code counts there
                 if result[mode][0] != code or mode != "old" and result[mode][1] != text:
                     bad.append(f"{name} {mode}")
+                    here_, there = (x.decode(errors="replace").splitlines() for x in (result[mode][1], text))
+                    print(f"--- {name} {mode}, {len(here_)} and {len(there)} lines, different ones:", *[f"  JIT {y[:200]}\n  now {x[:200]}" for x, y in zip(here_, there) if x != y][:40], sep="\n", flush=True)
                     print(f"=== {name} {mode}: exit code {result[mode][0]}, output {'equal' if result[mode][1] == text else 'different'}", result[mode][1][-3000:].decode(errors="replace"), "--- JIT", text[-600:].decode(errors="replace"), "=== END", sep="\n", flush=True)
     every = work / "all.stat"
     with open(every, "wb") as f:
@@ -142,6 +144,8 @@ if a.measure:
         kind, *names = line.split()
         text = subprocess.run([sys.executable, str(here / "programs/gen.py"), kind[1:], "120"], stdout=subprocess.PIPE, text=True, check=True).stdout
         found = {m[1]: m[0] for m in re.finditer(r"  \[MethodImpl[^\n]*static int (\w+)\([^\n]*\n(?:.*?\n)  return [^\n]*;\n  \} \}\n", text, re.S)}
+        # Some of the listed methods call helpers of their own program now, they are left out
+        names = [n for n in names if not re.search(r"\bS\d+\(", found[n].split("\n", 1)[1])]
         parts.append(f"static class {kind} {{\n" + "".join(found[n].replace("AggressiveInlining", "NoInlining") for n in names) + "}\n")
     (work / "ct.cs").write_text("using System; using System.Diagnostics; using System.Reflection; using System.Runtime.CompilerServices; using System.Collections.Generic;\n" + "\n".join(parts) + """
 static class Program { static int Main() { var l = new List<RuntimeMethodHandle>(); long il = 0;
