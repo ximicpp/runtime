@@ -1,0 +1,484 @@
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e..812560cc3 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -1092,9 +1092,15 @@ int32_t* InterpCompiler::EmitCodeIns(int32_t *ip, InterpInst *ins, TArray<Reloc*
+         if (ilOffset < (uint32_t)m_ILCodeSizeFromILHeader)
+         {
+             uint32_t nativeOffset = ConvertOffset(ins->nativeOffset);
+-            // Only emit mapping entries at IL offsets where the evaluation stack is empty
+-            if ((ins->flags & INTERP_INST_FLAG_EMPTY_IL_STACK) &&
+-                ((m_ILToNativeMapSize == 0) || (m_pILToNativeMap[m_ILToNativeMapSize - 1].ilOffset != ilOffset)))
++            // Only emit mapping entries at IL offsets where the evaluation stack is empty, and at the start of a catch
++            // handler or filter. The exception is on the stack there, but the debugger stops when it steps into the
++            // handler. Without an entry, the start would belong to the statement whose code comes before. The same goes
++            // for the code after a leave chain island.
++            bool isStackEmpty = (ins->flags & INTERP_INST_FLAG_EMPTY_IL_STACK) != 0;
++            const ICorDebugInfo::OffsetMapping* pLast = (m_ILToNativeMapSize == 0) ? NULL : &m_pILToNativeMap[m_ILToNativeMapSize - 1];
++            bool isAfterIsland = (pLast != NULL) && (pLast->ilOffset == (uint32_t)ICorDebugInfo::NO_MAPPING);
++            if ((isStackEmpty || isAfterIsland || (ins->opcode == INTOP_LOAD_EXCEPTION)) &&
++                ((pLast == NULL) || (pLast->ilOffset != ilOffset)))
+             {
+                 // This code assumes that instructions for the same IL offset are emitted in a single run without
+                 // any other IL offsets in between and that they don't repeat again after the run ends.
+@@ -1110,13 +1116,13 @@ int32_t* InterpCompiler::EmitCodeIns(int32_t *ip, InterpInst *ins, TArray<Reloc*
+                 m_pNativeMapIndexToILOffset[ilOffset] = m_ILToNativeMapSize;
+ #endif // DEBUG
+ 
+-                // Since we can have at most one entry per IL offset,
+-                // this map cannot possibly use more entries than the size of the IL code
+-                assert(m_ILToNativeMapSize < m_ILCodeSize);
++                // Since we can have at most one entry per IL offset and one per leave chain island,
++                // this map cannot possibly use more entries than this
++                assert(m_ILToNativeMapSize < m_ILCodeSize + m_leaveChainIslandCount);
+ 
+                 m_pILToNativeMap[m_ILToNativeMapSize].ilOffset = ilOffset;
+                 m_pILToNativeMap[m_ILToNativeMapSize].nativeOffset = nativeOffset;
+-                m_pILToNativeMap[m_ILToNativeMapSize].source = ICorDebugInfo::STACK_EMPTY;
++                m_pILToNativeMap[m_ILToNativeMapSize].source = isStackEmpty ? ICorDebugInfo::STACK_EMPTY : ICorDebugInfo::SOURCE_TYPE_INVALID;
+                 m_ILToNativeMapSize++;
+             }
+ 
+@@ -1130,6 +1136,16 @@ int32_t* InterpCompiler::EmitCodeIns(int32_t *ip, InterpInst *ins, TArray<Reloc*
+             }
+         }
+     }
++    else if (m_pCBB->isLeaveChainIsland && !isReverted &&
++             ((m_ILToNativeMapSize == 0) || (m_pILToNativeMap[m_ILToNativeMapSize - 1].ilOffset != (uint32_t)ICorDebugInfo::NO_MAPPING)))
++    {
++        // The island calls the finally blocks on the way out of a try or handler. It has no source line. Without this entry it would
++        // belong to the statement whose code comes before, and so would the method in the call stack of the finally.
++        m_pILToNativeMap[m_ILToNativeMapSize].ilOffset = (uint32_t)ICorDebugInfo::NO_MAPPING;
++        m_pILToNativeMap[m_ILToNativeMapSize].nativeOffset = ConvertOffset(ins->nativeOffset);
++        m_pILToNativeMap[m_ILToNativeMapSize].source = ICorDebugInfo::SOURCE_TYPE_INVALID;
++        m_ILToNativeMapSize++;
++    }
+ 
+     return ip;
+ }
+@@ -1222,7 +1238,7 @@ void InterpCompiler::EmitCode()
+ 
+     // This will eventually be freed by the VM, using freeArray.
+     // If we fail before handing them to the VM, there is logic in the InterpCompiler destructor to free it.
+-    m_pILToNativeMap = (ICorDebugInfo::OffsetMapping*)m_compHnd->allocateArray(m_ILCodeSize * sizeof(ICorDebugInfo::OffsetMapping));
++    m_pILToNativeMap = (ICorDebugInfo::OffsetMapping*)m_compHnd->allocateArray((m_ILCodeSize + m_leaveChainIslandCount) * sizeof(ICorDebugInfo::OffsetMapping));
+ 
+     // Pre-size the suspension-point IP-offset table so EmitCodeIns can write entries by index
+     // instead of relying on emission order (BB emission can reorder in EH waves).
+@@ -2778,6 +2794,7 @@ void InterpCompiler::CreateLeaveChainIslandBasicBlocks(CORINFO_METHOD_INFO* meth
+             pLeaveChainIslandBB = AllocBB(clause.HandlerOffset);
+             pLeaveChainIslandBB->pLeaveTargetBB = pLeaveTargetBB;
+             pLeaveChainIslandBB->isLeaveChainIsland = true;
++            m_leaveChainIslandCount++;
+             *ppLastBBNext = pLeaveChainIslandBB;
+         }
+ 
+@@ -7507,8 +7524,41 @@ public:
+         &peepLdvirtftnDelegateCtor,
+         NULL };
+ 
+-    bool FindAndApplyPeep(InterpCompiler* compiler)
++    // Whether an instruction with this opcode can start a peep. This is checked for each instruction, and most can't.
++    static bool CanStartPeep(OPCODE opcode)
++    {
++        switch (opcode)
++        {
++            case CEE_BOX:
++            case CEE_CONV_R_UN:
++            case CEE_DUP:
++            case CEE_LDFTN:
++            case CEE_LDTOKEN:
++            case CEE_STLOC:
++            case CEE_STLOC_0:
++            case CEE_STLOC_1:
++            case CEE_STLOC_2:
++            case CEE_STLOC_3:
++            case CEE_STLOC_S:
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    bool FindAndApplyPeep(InterpCompiler* compiler, OPCODE opcode)
+     {
++        if (!CanStartPeep(opcode))
++        {
++#ifdef DEBUG
++            for (int i = 0; Peeps[i] != NULL; i++)
++            {
++                assert(Peeps[i]->pattern[0].opcode != opcode);
++            }
++#endif // DEBUG
++            return false;
++        }
++
+         return compiler->FindAndApplyPeep(Peeps);
+     }
+ } ILOpcodePeeps;
+@@ -9419,10 +9469,10 @@ retry_emit:
+ 
+         // Check for IL opcode peephole optimizations
+ 
+-        if (ILOpcodePeeps.FindAndApplyPeep(this))
++        const uint8_t* peepIp = m_ip;
++        if (ILOpcodePeeps.FindAndApplyPeep(this, CEEDecodeOpcode(&peepIp)))
+             continue;
+ 
+-
+         // Empty stack at the beginning of the IL instruction implies IL stack being empty too
+         m_isFirstInstForEmptyILStack = (m_pStackPointer - m_pStackBase) == 0;
+ 
+@@ -9596,9 +9646,21 @@ retry_emit:
+                 if (*m_ip == CEE_LDOBJ)
+                 {
+                     EmitLdind(interpType, resolvedToken.hClass, 0);
++                    if (volatile_)
++                    {
++                        // Acquire memory barrier
++                        AddIns(INTOP_MEMBAR);
++                        volatile_ = false;
++                    }
+                 }
+                 else
+                 {
++                    if (volatile_)
++                    {
++                        // Release memory barrier
++                        AddIns(INTOP_MEMBAR);
++                        volatile_ = false;
++                    }
+                     EmitStind(interpType, resolvedToken.hClass, 0, false, false /* enableImplicitArgConversionRules */);
+                 }
+                 m_ip += 5;
+@@ -11459,12 +11521,18 @@ retry_emit:
+                         CHECK_STACK(3);
+                         if (volatile_)
+                         {
++                            // Release memory barrier for the writes
+                             AddIns(INTOP_MEMBAR);
+-                            volatile_ = false;
+                         }
+                         AddIns(INTOP_CPBLK);
+                         m_pStackPointer -= 3;
+                         m_pLastNewIns->SetSVars3(m_pStackPointer[0].var, m_pStackPointer[1].var, m_pStackPointer[2].var);
++                        if (volatile_)
++                        {
++                            // Acquire memory barrier for the reads
++                            AddIns(INTOP_MEMBAR);
++                            volatile_ = false;
++                        }
+                         m_ip++;
+                         break;
+                     default:
+@@ -11650,6 +11718,12 @@ retry_emit:
+                 CorInfoHelpFunc helpFunc = m_compHnd->getNewArrHelper(arrayClsHnd);
+                 DeclarePointerIsClass(arrayClsHnd);
+ 
++                // INTOP_NEWARR takes an int32 length
++                if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
++                {
++                    EmitConv(m_pStackPointer - 1, StackTypeI4, INTOP_CONV_OVF_I4_I8);
++                }
++
+                 m_pStackPointer--;
+                 int newArrLenVar = m_pStackPointer[0].var;
+                 PushInterpType(InterpTypeO, NULL);
+@@ -11811,6 +11885,11 @@ retry_emit:
+                     case InterpTypeVT:
+                     {
+                         int size = m_compHnd->getClassSize(elemClsHnd);
++                        // handle nint index case
++                        if (m_pStackPointer[-1].GetStackType() == StackTypeI8)
++                        {
++                            EmitNintIndexCheck(m_pStackPointer - 2, m_pStackPointer - 1);
++                        }
+                         m_pStackPointer -= 2;
+                         AddIns(INTOP_LDELEM_VT);
+                         m_pLastNewIns->SetSVars2(m_pStackPointer[0].var, m_pStackPointer[1].var);
+@@ -11985,6 +12064,11 @@ retry_emit:
+                     {
+                         int size = m_compHnd->getClassSize(elemClsHnd);
+                         bool hasRefs = GetInterpreterStackMap(elemClsHnd)->m_slotCount > 0;
++                        // handle nint index case
++                        if (m_pStackPointer[-2].GetStackType() == StackTypeI8)
++                        {
++                            EmitNintIndexCheck(m_pStackPointer - 3, m_pStackPointer - 2);
++                        }
+                         m_pStackPointer -= 3;
+                         if (hasRefs)
+                         {
+diff --git a/src/coreclr/interpreter/compiler.h b/src/coreclr/interpreter/compiler.h
+index e5112a872..417a632a0 100644
+--- a/src/coreclr/interpreter/compiler.h
++++ b/src/coreclr/interpreter/compiler.h
+@@ -882,6 +882,7 @@ private:
+     int32_t* m_pNativeMapIndexToILOffset = NULL;
+ #endif
+     int32_t m_ILToNativeMapSize = 0;
++    int32_t m_leaveChainIslandCount = 0;
+ 
+     TArray<InterpCallReturnInfo, MemPoolAllocator> m_callReturnInfos;
+ 
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 866863b5b..c2262f83c 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -9640,9 +9640,11 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
+ 
+     if (inlineCandidateInfo->methInfo.EHcount > 0)
+     {
+-        // We cannot inline methods with EH into filter clauses, even if marked as aggressive inline
++        // We cannot inline methods with EH into filter clauses, even if marked as aggressive inline.
++        // If inlining, check the call site block too.
+         //
+-        if (bbInFilterBBRange(compCurBB))
++        if (bbInFilterBBRange(compCurBB) ||
++            (compIsForInlining() && impInlineRoot()->bbInFilterBBRange(impInlineInfo->iciBlock)))
+         {
+             inlineResult->NoteFatal(InlineObservation::CALLSITE_IS_WITHIN_FILTER);
+             return;
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675..d1df79620 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -1474,10 +1474,11 @@ static void UpdateFrameForTailCall(InterpMethodContextFrame *pFrame, PTR_InterpB
+     InterpMethod *pTargetMethod = targetIp->Method;
+     // Move args from callArgsOffset to start of stack frame.
+     _ASSERTE(pTargetMethod->CheckIntegrity());
+-    // It is safe to use memcpy because the source and destination are both on the interp stack, not in the GC heap.
++    // It is safe to use memmove because the source and destination are both on the interp stack, not in the GC heap.
++    // They overlap if the arguments are larger than the part of the frame in front of them.
+     // We need to use the target method's argsSize, not our argsSize, because tail calls (unlike CEE_JMP) can have a
+     //  different signature from the caller.
+-    memcpy(pFrame->pStack, callArgsAddress, pTargetMethod->argsSize);
++    memmove(pFrame->pStack, callArgsAddress, pTargetMethod->argsSize);
+     // Reuse current stack frame. We discard the call insn's returnOffset because it's not important and tail calls are
+     //  required to be followed by a ret, so we know nothing is going to read from stack[returnOffset] after the call.
+     pFrame->ReInit(pFrame->pParent, targetIp, pFrame->pRetVal, pFrame->pStack);
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_121507.cs b/src/tests/JIT/Regression_ro_2/Runtime_121507.cs
+new file mode 100644
+index 000000000..a8a1d5229
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_121507.cs
+@@ -0,0 +1,57 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Native int array indexes and lengths that don't fit into 32 bits
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class Runtime_121507
++{
++    private struct Data
++    {
++        public int A;
++        public int B;
++    }
++
++    private struct DataWithReference
++    {
++        public object O;
++        public int A;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static T Read<T>(T[] array, nint index) => array[index];
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Write<T>(T[] array, nint index, T value) => array[index] = value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static T[] Create<T>(nint length) => new T[length];
++
++    // The lower 32 bits are 1, which is a valid index and length
++    private static nint LargeValue => unchecked((nint)0x100000001);
++
++    [Fact]
++    public static void Index()
++    {
++        if (IntPtr.Size == 4)
++            return;
++
++        Assert.Throws<IndexOutOfRangeException>(() => Read(new Data[2], LargeValue));
++        Assert.Throws<IndexOutOfRangeException>(() => Read(new DataWithReference[2], LargeValue));
++        Assert.Throws<IndexOutOfRangeException>(() => Write(new Data[2], LargeValue, default));
++        Assert.Throws<IndexOutOfRangeException>(() => Write(new DataWithReference[2], LargeValue, default));
++    }
++
++    [Fact]
++    public static void Length()
++    {
++        if (IntPtr.Size == 4)
++            return;
++
++        Assert.Throws<OverflowException>(() => Create<int>(LargeValue));
++        Assert.Throws<OverflowException>(() => Create<object>(LargeValue));
++    }
++}
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_138648.cs b/src/tests/JIT/Regression_ro_2/Runtime_138648.cs
+new file mode 100644
+index 000000000..2537a7481
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_138648.cs
+@@ -0,0 +1,61 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// The position of a method at the start of a catch handler, and while a finally block runs
++
++using System;
++using System.Diagnostics;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class Runtime_138648
++{
++    private static int s_value;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Throw() => throw new InvalidOperationException();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void ThrowAgain(Exception e) => throw new AggregateException(e);
++
++    // The handler begins with the call, the exception is still on the IL stack
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CallAtStartOfCatch()
++    {
++        try
++        {
++            Throw();
++        }
++        catch (InvalidOperationException e)
++        {
++            ThrowAgain(e);
++        }
++    }
++
++    [ConditionalFact(typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNotNativeAot))]
++    public static void Catch()
++    {
++        AggregateException e = Assert.Throws<AggregateException>(CallAtStartOfCatch);
++        StackFrame frame = new StackTrace(e).GetFrame(1);
++        ExceptionHandlingClause clause = frame.GetMethod().GetMethodBody().ExceptionHandlingClauses[0];
++        Assert.InRange(frame.GetILOffset(), clause.HandlerOffset, clause.HandlerOffset + clause.HandlerLength - 1);
++    }
++
++    [ConditionalFact(typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNotNativeAot))]
++    public static void Finally()
++    {
++        int offset = s_value;
++        try
++        {
++            offset++;
++        }
++        finally
++        {
++            offset = new StackFrame().GetILOffset();
++        }
++
++        ExceptionHandlingClause clause = MethodBase.GetCurrentMethod().GetMethodBody().ExceptionHandlingClauses[0];
++        Assert.NotInRange(offset, clause.TryOffset, clause.TryOffset + clause.TryLength - 1);
++    }
++}
+diff --git a/src/tests/JIT/opt/Inline/tests/InlineIntoFilter.cs b/src/tests/JIT/opt/Inline/tests/InlineIntoFilter.cs
+new file mode 100644
+index 000000000..2b72530d4
+--- /dev/null
++++ b/src/tests/JIT/opt/Inline/tests/InlineIntoFilter.cs
+@@ -0,0 +1,75 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++// A method with a try region can't be inlined into an exception filter, also if the call is in a method that is itself
++// inlined into the filter.
++public class InlineIntoFilter
++{
++    private static string s_log = "";
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static bool Log(string text)
++    {
++        s_log += text;
++        return true;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Throw() => throw new InvalidOperationException();
++
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    private static bool TryFilter()
++    {
++        try
++        {
++            Throw();
++        }
++        catch when (Log("filter "))
++        {
++            return Log("catch ");
++        }
++        return false;
++    }
++
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    private static bool CallTryFilter() => TryFilter();
++
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    private static bool CallCallTryFilter() => CallTryFilter();
++
++    [Fact]
++    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
++    public static void OneLevel()
++    {
++        s_log = "";
++        try
++        {
++            Throw();
++        }
++        catch when (CallTryFilter())
++        {
++            Log("done");
++        }
++        Assert.Equal("filter catch done", s_log);
++    }
++
++    [Fact]
++    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
++    public static void TwoLevels()
++    {
++        s_log = "";
++        try
++        {
++            Throw();
++        }
++        catch when (CallCallTryFilter())
++        {
++            Log("done");
++        }
++        Assert.Equal("filter catch done", s_log);
++    }
++}
+diff --git a/src/tests/JIT/opt/Inline/tests/InlineIntoFilter.csproj b/src/tests/JIT/opt/Inline/tests/InlineIntoFilter.csproj
+new file mode 100644
+index 000000000..a8ff4b8dd
+--- /dev/null
++++ b/src/tests/JIT/opt/Inline/tests/InlineIntoFilter.csproj
+@@ -0,0 +1,9 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <DebugType>None</DebugType>
++    <Optimize>True</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="InlineIntoFilter.cs" />
++  </ItemGroup>
++</Project>
