@@ -1,12 +1,1 @@
-[
- {
-  "task": "next17-callsites-load-release",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "next17-callsites-load-checked",
-  "arch": "x64",
-  "os": "windows-2022"
- }
-]
+[{"task":"prestub-b-release","arch":"x64","os":"windows-2022"},{"task":"prestub-b-release-only","arch":"arm64","os":"windows-11-arm"},{"task":"prestub-c-release","arch":"x64","os":"windows-2022"},{"task":"prestub-b-checked","arch":"x64","os":"windows-2022"}]
