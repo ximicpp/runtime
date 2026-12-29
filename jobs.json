@@ -9,3 +9,4 @@
  {"task":"pr4-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
  {"task":"pr4-plain-checked-x64","arch":"x64","os":"windows-2022"},
  {"task":"pr4-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
+

@@ -129,7 +129,7 @@ if a.programs:
         wrong.append(f"programs: {bad}, {failed} failed checks, {opt} and {small} compiled")
 
 if a.stress:
-    names = [n for n in built if n.startswith("ref.") or n == "poll4"]
+    names = [n for n in built if n.startswith("ref") or n == "poll4"]
 
     def stressed(name):
         texts = {}
@@ -147,6 +147,13 @@ if a.stress:
         for name, texts in pool.map(stressed, names):
             for mode in ("optimized", "not optimized"):
                 if texts[mode] != texts["jit"] or texts["jit"][0] != 100:
+                    # Main's JIT crashes with GCStress=3 in some of these programs on Arm64: then it's no fault of the backend
+                    alone = [subprocess.run([str(root / "corerun.exe"), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "DOTNET_GCStress": "3"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600) for _ in range(2)]
+                    fails = [q.returncode for q in alone if (q.returncode, q.stdout) != texts["jit"]]
+                    say(f"GCStress=3, {name} {mode}: exit code {texts[mode][0]}; the JIT alone with GCStress=3: {f'fails too, {fails}' if fails else 'passes twice'}")
+                    if fails:
+                        print(alone[0].stdout[-2000:].decode(errors="replace"), flush=True)
+                        continue
                     differ.append(f"{name} {mode}")
                     print(f"=== GCStress=3, {name} {mode}: exit code {texts[mode][0]}, JIT {texts['jit'][0]}", texts[mode][1][-3000:].decode(errors="replace"), "--- JIT", texts["jit"][1][-600:].decode(errors="replace"), "=== END", sep="\n", flush=True)
     every = work / "stress.all"
