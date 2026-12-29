@@ -1,1 +1,41 @@
-[{"task": "next47-bench", "arch": "x64", "os": "windows-2022", "prebuilt": "52476544464", "build": "next47"}]
+[
+ {
+  "task": "three-fixes-programs-same",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52475703404",
+  "build": "three-fixes"
+ },
+ {
+  "task": "three-fixes-programs-same",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52475703404",
+  "build": "three-fixes"
+ },
+ {
+  "task": "three-fixes-programs",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "three-fixes-programs",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "three-fixes-programs-x86",
+  "arch": "x86",
+  "os": "windows-2022"
+ },
+ {
+  "task": "three-fixes",
+  "arch": "arm64",
+  "os": "macos-26"
+ },
+ {
+  "task": "three-fixes-part-useful",
+  "arch": "arm64",
+  "os": "macos-26"
+ }
+]
