@@ -1,17 +1,1 @@
-[
- {
-  "task": "generic-allocation",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "generic-allocation",
-  "arch": "x86",
-  "os": "windows-2022"
- },
- {
-  "task": "prestub-b-merge",
-  "arch": "x64",
-  "os": "windows-2022"
- }
-]
+[{"task":"next17w-time","arch":"x64","os":"windows-2022"}]
