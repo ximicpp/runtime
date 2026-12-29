@@ -8,12 +8,14 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 p.add_argument("--part", required=True)
 p.add_argument("--only", help="only these settings, a regular expression")
 a = p.parse_args()
-here, root, tests, kept = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve(), pathlib.Path(r"C:\main-root")
+here, root, tests, kept = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve(), pathlib.Path(r"C:\main-root") if os.name == "nt" else pathlib.Path(a.repo).resolve().parent / "main-root"
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
-digest = lambda folder: hashlib.sha256((folder / "coreclr.dll").read_bytes()).hexdigest()[:16]
+X = ".cmd" if os.name == "nt" else ".sh"
+LIBRARY = "coreclr.dll" if os.name == "nt" else "libcoreclr.dylib" if sys.platform == "darwin" else "libcoreclr.so"
+digest = lambda folder: hashlib.sha256((folder / LIBRARY).read_bytes()).hexdigest()[:16]
 if a.phase == "before":
-    shutil.copytree(root, kept)
+    shutil.copytree(root, kept, symlinks=True)
     print(f"RESULT: main is kept, coreclr.dll {digest(kept)}")
     sys.exit()
 roots = [f"trio={root}"]
@@ -22,7 +24,7 @@ if a.part in ("plain", "x86"):
         sys.exit("RESULT: NOT as expected, both runtimes are equal")
     roots.insert(0, f"main={kept}")
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", *(f"{r} coreclr.dll {digest(pathlib.Path(r.split('=')[1]))}" for r in roots), flush=True)
-TESTER, FILTER, SLOTS = "JIT/interpreter/InterpreterTester/InterpreterTester.cmd", "baseservices/exceptions/unittests/CollectInFilter/CollectInFilter.cmd", "one/Runtime_137662/Runtime_137662.cmd"
+TESTER, FILTER, SLOTS = (x + X for x in ("JIT/interpreter/InterpreterTester/InterpreterTester", "baseservices/exceptions/unittests/CollectInFilter/CollectInFilter", "one/Runtime_137662/Runtime_137662"))
 names = {"plain": (TESTER, FILTER, SLOTS), "stress-tester": (TESTER,), "stress-rest": (FILTER, SLOTS), "stress": (TESTER, FILTER, SLOTS), "x86": (FILTER,)}[a.part]
 wanted = {"plain": "(?i)(?!.*gcstress).*", "x86": "(?i)(?!.*interp).*"}.get(a.part, "(?i).*gcstress.*")
 wanted = a.only or wanted
@@ -32,8 +34,8 @@ if not project.exists():  # with the build of another job there are no sources, 
     shutil.copy2(here / project.name, project)
 if SLOTS in names:
     folder = (tests / SLOTS).parent
-    shutil.copytree(next(f for f in sorted((tests / "JIT/Regression_ro_2").rglob("Regression_ro_2.cmd")) if "obj" not in f.parts).parent, folder)
-    shutil.copy2(here / "one-test.cmd", folder / "Runtime_137662.cmd")
+    shutil.copytree(next(f for f in sorted((tests / "JIT/Regression_ro_2").rglob("Regression_ro_2" + X)) if "obj" not in f.parts).parent, folder)
+    shutil.copy2(here / ("one-test" + X), folder / ("Runtime_137662" + X))
 missing = [t for t in names if not (tests / t).exists()]
 if missing:
     print("found instead:", *(f for t in missing for f in tests.rglob(pathlib.PurePath(t).name)))

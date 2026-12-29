@@ -1,8 +1,17 @@
 [
  {
-  "task": "next47-build",
-  "arch": "x64",
-  "os": "windows-2022",
-  "keep": "next47"
+  "task": "three-fixes",
+  "arch": "arm64",
+  "os": "macos-26"
+ },
+ {
+  "task": "three-fixes-stress-1",
+  "arch": "arm64",
+  "os": "macos-26"
+ },
+ {
+  "task": "three-fixes-stress-2",
+  "arch": "arm64",
+  "os": "macos-26"
  }
 ]
