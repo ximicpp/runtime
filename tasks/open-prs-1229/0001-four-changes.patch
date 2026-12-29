@@ -1,0 +1,2642 @@
+diff --git a/docs/design/datacontracts/CodeVersions.md b/docs/design/datacontracts/CodeVersions.md
+index d2512c6eb8cffe25e5463fd7443a49ebc1b85b66..fa2ea0b8a04bb768e162e0e545e84003c3389b5d 100644
+--- a/docs/design/datacontracts/CodeVersions.md
++++ b/docs/design/datacontracts/CodeVersions.md
+@@ -83,6 +83,9 @@ public static NativeCodeVersionHandle GetActiveNativeCodeVersion(this ICodeVersi
+ 
+ ## Version 1
+ 
++Version 1 targets do not support code versioning for collectible methods. [Version 2](#version-2) does, and otherwise
++uses the same data descriptors and algorithms.
++
+ See [code versioning](../features/code-versioning.md) for a general overview and the definitions of *synthetic* and *explicit* nodes.
+ 
+ <!-- BEGIN GENERATED: usage contract=CodeVersions version=c1 -->
+@@ -471,3 +474,45 @@ bool ICodeVersions.TryGetInstrumentedILMap(ILCodeVersionHandle ilCodeVersionHand
+     return true;
+ }
+ ```
++
++## Version 2
++
++Version 2 supports code versioning for collectible methods, which the runtime uses for tiered compilation. Collectible methods
++are still not eligible for ReJIT. The API surface, the data structures and all other algorithms are the same as in
++[Version 1](#version-1).
++
++### Finding active ILCodeVersion for a method
++
++The `ILCodeVersioningState` is shared by all instantiations of a generic method, and some of them may be collectible. After the
++steps of Version 1, if the source of the active ILCodeVersion is `ReJIT` and the method is collectible, return the synthetic
++ILCodeVersion for the method instead.
++
++### Determining whether a method descriptor supports code versioning
++
++```csharp
++bool ICodeVersions.CodeVersionManagerSupportsMethod(TargetPointer methodDescAddress)
++{
++    IRuntimeTypeSystem rts = _target.Contracts.RuntimeTypeSystem;
++    MethodDescHandle md = rts.GetMethodDescHandle(methodDescAddress);
++    return !rts.IsDynamicMethod(md);
++}
++```
++
++This method returns `true` for collectible methods, so `IRuntimeTypeSystem.IsVersionable` checks separately that a method is not
++collectible before it considers the method eligible for ReJIT. For Version 1 targets that check does not change the result.
++
++### Data descriptor and dependency changes from `c1`
++
++<!-- BEGIN GENERATED: usage contract=CodeVersions version=c2 diff-from=c1 -->
++### Data descriptor changes from `c1`
++
++_No changes._
++
++### Global variable changes from `c1`
++
++_No changes._
++
++### Contract dependency changes from `c1`
++
++_No changes._
++<!-- END GENERATED: usage contract=CodeVersions version=c2 diff-from=c1 -->
+diff --git a/docs/design/datacontracts/RuntimeTypeSystem.md b/docs/design/datacontracts/RuntimeTypeSystem.md
+index ae073b7e639e4ba210c837daac726559af0bff0b..34a954696daeb1bccd32abca6c3f7d4640e98ba1 100644
+--- a/docs/design/datacontracts/RuntimeTypeSystem.md
++++ b/docs/design/datacontracts/RuntimeTypeSystem.md
+@@ -2114,6 +2114,8 @@ Determining if a method supports multiple code versions:
+                 return false;
+             if (IsWrapperStub(md))
+                 return false;
++            if (IsCollectibleMethod(methodDesc))
++                return false;
+             return _target.Contracts.CodeVersions.CodeVersionManagerSupportsMethod(methodDesc.Address);
+         }
+         return false;
+diff --git a/docs/design/datacontracts/reader-version-history.md b/docs/design/datacontracts/reader-version-history.md
+index d914301f4b21962d6e4bbae4978f2800cf244e54..b24c1e3f078ebb84cecc2d7e20313d8f4e084474 100644
+--- a/docs/design/datacontracts/reader-version-history.md
++++ b/docs/design/datacontracts/reader-version-history.md
+@@ -57,3 +57,15 @@ Updating the reader is recommended because ReadyToRun transitions may no longer
+ value-type layouts loaded. Such targets publish `StackWalk` version `c2`, so older readers
+ cannot silently use the signature-only algorithm when signature layouts have not been loaded.
+ Version 3 readers continue to support `c1` targets, where the cached-map field may be absent.
++
++## Version 4
++
++Added support for code versioning of collectible methods:
++
++- `CodeVersions` version `c2` supports collectible methods, which are now eligible for tiered compilation. Version `c1` targets
++  do not support them.
++- Collectible methods are not eligible for ReJIT. Instantiations of a generic method share the active IL version, so version `c2`
++  ignores an IL version that was created by ReJIT for the collectible ones.
++
++Updating the reader is recommended because older readers do not recognize `CodeVersions` version `c2`. Version 4 readers continue
++to support `c1` targets.
+diff --git a/docs/design/features/OsrDetailsAndDebugging.md b/docs/design/features/OsrDetailsAndDebugging.md
+index 9afa9a812d01fd8b10faf511061e6050392cab70..1c9e1f9ecd3e1630d433b9076b10d65e737ae2b7 100644
+--- a/docs/design/features/OsrDetailsAndDebugging.md
++++ b/docs/design/features/OsrDetailsAndDebugging.md
+@@ -61,7 +61,7 @@ the place of the Tier0 code.
+ * Some methods bypass tiering and are immediately optimized
+ the first time they are jitted:
+   * Methods marked with the `AggressiveOptimization` attribute
+-  * Dynamic methods and methods from collectible assemblies
++  * Dynamic methods
+   * By default in .NET 3.0, 5.0, 6.0: methods with loops.
+ This policy is controlled by `DOTNET_TC_QuickJitForLoops`;
+  see next section.
+diff --git a/src/coreclr/vm/callcounting.cpp b/src/coreclr/vm/callcounting.cpp
+index 4f059911415faa8369213f0fb4589acfa3537d49..cd1b757072b43f1f4b83ea635f803e2efe1f7392 100644
+--- a/src/coreclr/vm/callcounting.cpp
++++ b/src/coreclr/vm/callcounting.cpp
+@@ -422,6 +422,19 @@ CallCountingManager::~CallCountingManager()
+         ++it)
+     {
+         CallCountingInfo *callCountingInfo = *it;
++        if (callCountingInfo->GetStage() != CallCountingInfo::Stage::Complete)
++        {
++            callCountingInfo->SetStage(CallCountingInfo::Stage::Complete);
++        }
++        if (callCountingInfo->GetCallCountingStub() != nullptr)
++        {
++            // The stub is deleted along with the stub allocator
++            callCountingInfo->ClearCallCountingStub();
++            _ASSERTE(s_callCountingStubCount != 0);
++            --s_callCountingStubCount;
++            _ASSERTE(s_completedCallCountingStubCount != 0);
++            --s_completedCallCountingStubCount;
++        }
+         delete callCountingInfo;
+     }
+ 
+diff --git a/src/coreclr/vm/codeversion.cpp b/src/coreclr/vm/codeversion.cpp
+index 2a6d4b42f4ee949c612ddb03b38b29cc838ae501..1cfd0a6dc390d91e2fc685d228a702aa34fb1eac 100644
+--- a/src/coreclr/vm/codeversion.cpp
++++ b/src/coreclr/vm/codeversion.cpp
+@@ -1137,7 +1137,7 @@ HRESULT ILCodeVersion::SetActiveNativeCodeVersion(NativeCodeVersion activeNative
+ 
+     // If needed update the published code body for this method
+     CodeVersionManager* pCodeVersionManager = GetModule()->GetCodeVersionManager();
+-    if (pCodeVersionManager->GetActiveILCodeVersion(GetModule(), GetMethodDef()) == *this)
++    if (pCodeVersionManager->GetActiveILCodeVersion(pMethodDesc) == *this)
+     {
+         if (FAILED(hr = pCodeVersionManager->PublishNativeCodeVersion(pMethodDesc, activeNativeCodeVersion)))
+         {
+@@ -1446,6 +1446,42 @@ HRESULT CodeVersionManager::GetOrCreateILCodeVersioningState(Module* pModule, md
+     return S_OK;
+ }
+ 
++// Allocates memory for data that has the same lifetime as the method. For collectible methods, the memory is released together
++// with the loader heaps of the LoaderAllocator.
++static void* AllocateForMethod(MethodDesc* pMethod, size_t size)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_ANY;
++    }
++    CONTRACTL_END;
++
++    LoaderAllocator* pLoaderAllocator = pMethod->GetLoaderAllocator();
++    if (!pLoaderAllocator->IsCollectible())
++        return new (nothrow) BYTE[size];
++
++    return (void*)pLoaderAllocator->GetLowFrequencyHeap()->AllocMem_NoThrow(S_SIZE_T(size));
++}
++
++static void FreeForMethod(MethodDesc* pMethod, void* pMem, size_t size)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_ANY;
++    }
++    CONTRACTL_END;
++
++    LoaderAllocator* pLoaderAllocator = pMethod->GetLoaderAllocator();
++    if (!pLoaderAllocator->IsCollectible())
++        delete[] (BYTE*)pMem;
++    else
++        pLoaderAllocator->GetLowFrequencyHeap()->BackoutMem(pMem, size);
++}
++
+ HRESULT CodeVersionManager::GetOrCreateMethodDescVersioningState(MethodDesc* pMethod, MethodDescVersioningState** ppMethodVersioningState)
+ {
+     CONTRACTL
+@@ -1461,13 +1497,17 @@ HRESULT CodeVersionManager::GetOrCreateMethodDescVersioningState(MethodDesc* pMe
+     MethodDescVersioningState* pMethodVersioningState = pMethod->GetMethodDescVersionState();
+     if (pMethodVersioningState == NULL)
+     {
+-        pMethodVersioningState = new (nothrow) MethodDescVersioningState(pMethod);
+-        if (pMethodVersioningState == NULL)
++        void* pMem = AllocateForMethod(pMethod, sizeof(MethodDescVersioningState));
++        if (pMem == NULL)
+             return E_OUTOFMEMORY;
++        pMethodVersioningState = new (pMem) MethodDescVersioningState(pMethod);
+ 
+-        IfFailRet(pMethod->SetMethodDescVersionState(pMethodVersioningState));
+-        if (hr == S_FALSE)
+-            delete pMethodVersioningState;
++        hr = pMethod->SetMethodDescVersionState(pMethodVersioningState);
++        if (hr != S_OK)
++        {
++            FreeForMethod(pMethod, pMethodVersioningState, sizeof(MethodDescVersioningState));
++            IfFailRet(hr);
++        }
+ 
+         pMethodVersioningState = pMethod->GetMethodDescVersionState();
+     }
+@@ -1502,7 +1542,16 @@ ILCodeVersion CodeVersionManager::GetActiveILCodeVersion(PTR_MethodDesc pMethod)
+ {
+     LIMITED_METHOD_DAC_CONTRACT;
+     _ASSERTE(IsLockOwnedByCurrentThread());
+-    return GetActiveILCodeVersion(dac_cast<PTR_Module>(pMethod->GetModule()), pMethod->GetMemberDef());
++
++    PTR_Module pModule = dac_cast<PTR_Module>(pMethod->GetModule());
++    mdMethodDef methodDef = pMethod->GetMemberDef();
++    ILCodeVersion activeVersion = GetActiveILCodeVersion(pModule, methodDef);
++    if (activeVersion.GetSource() == CodeVersionSource::kReJIT && pMethod->GetLoaderAllocator()->IsCollectible())
++    {
++        // ReJIT does not support collectible methods, see GetNonVersionableError(). They keep using the original IL.
++        return ILCodeVersion(pModule, methodDef);
++    }
++    return activeVersion;
+ }
+ 
+ ILCodeVersion CodeVersionManager::GetActiveILCodeVersion(PTR_Module pModule, mdMethodDef methodDef)
+@@ -1758,11 +1807,12 @@ HRESULT CodeVersionManager::AddNativeCodeVersion(
+     }
+ 
+     NativeCodeVersionId newId = pMethodVersioningState->AllocateVersionId();
+-    NativeCodeVersionNode* pNativeCodeVersionNode = new (nothrow) NativeCodeVersionNode(newId, pClosedMethodDesc, ilCodeVersion.GetVersionId(), optimizationTier, patchpointInfo, ilOffset);
+-    if (pNativeCodeVersionNode == NULL)
++    void* pMem = AllocateForMethod(pClosedMethodDesc, sizeof(NativeCodeVersionNode));
++    if (pMem == NULL)
+     {
+         return E_OUTOFMEMORY;
+     }
++    NativeCodeVersionNode* pNativeCodeVersionNode = new (pMem) NativeCodeVersionNode(newId, pClosedMethodDesc, ilCodeVersion.GetVersionId(), optimizationTier, patchpointInfo, ilOffset);
+ 
+     pMethodVersioningState->LinkNativeCodeVersionNode(pNativeCodeVersionNode);
+ 
+@@ -2077,6 +2127,13 @@ HRESULT CodeVersionManager::PublishNativeCodeVersion(MethodDesc* pMethod, Native
+     return hr;
+ }
+ 
++// Collectible methods may be versionable for tiered compilation, which does not make them eligible for ReJIT. EnC is supported.
++static bool IsCollectibleWithoutILVersioning(MethodDesc* pMD)
++{
++    WRAPPER_NO_CONTRACT;
++    return pMD->GetLoaderAllocator()->IsCollectible() && !pMD->IsEligibleForEnC();
++}
++
+ // static
+ HRESULT CodeVersionManager::EnumerateClosedMethodDescs(
+     MethodDesc* pMD,
+@@ -2122,6 +2179,11 @@ HRESULT CodeVersionManager::EnumerateClosedMethodDescs(
+ 
+     if (!pMD->HasClassOrMethodInstantiation())
+     {
++        if (IsCollectibleWithoutILVersioning(pMD))
++        {
++            return AddCodePublishError(pMD->GetModule(), pMD->GetMemberDef(), pMD, GetNonVersionableError(pMD), pUnsupportedMethodErrors);
++        }
++
+         // We have a JITted non-generic.
+         MethodDesc ** ppMD = pClosedMethodDescs->Append();
+         if (ppMD == NULL)
+@@ -2211,7 +2273,7 @@ HRESULT CodeVersionManager::EnumerateDomainClosedMethodDescs(
+             continue;
+         }
+ 
+-        if (!pLoadedMD->IsVersionable())
++        if (!pLoadedMD->IsVersionable() || IsCollectibleWithoutILVersioning(pLoadedMD))
+         {
+             // For compatibility with the rejit APIs we ensure certain errors are detected and reported using their
+             // original HRESULTS
+@@ -2261,10 +2323,7 @@ bool CodeVersionManager::IsMethodSupported(PTR_MethodDesc pMethodDesc)
+ 
+     return
+         // CodeVersionManager data structures don't properly handle the lifetime semantics of dynamic code at this point
+-        !pMethodDesc->IsDynamicMethod() &&
+-
+-        // CodeVersionManager data structures don't properly handle the lifetime semantics of collectible code at this point
+-        !pMethodDesc->GetLoaderAllocator()->IsCollectible();
++        !pMethodDesc->IsDynamicMethod();
+ }
+ 
+ //---------------------------------------------------------------------------------------
+diff --git a/src/coreclr/vm/datadescriptor/datadescriptor.inc b/src/coreclr/vm/datadescriptor/datadescriptor.inc
+index 0af85f64d73154e89247fbff6bbf8bcd59266212..0016f8e39c3f75ce27135f2af5fc4bc5e33fd782 100644
+--- a/src/coreclr/vm/datadescriptor/datadescriptor.inc
++++ b/src/coreclr/vm/datadescriptor/datadescriptor.inc
+@@ -23,7 +23,7 @@
+ // src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeInfo_1.cs
+ // to match.
+ #ifndef CDAC_RECOMMENDED_READER_VERSION
+-#define CDAC_RECOMMENDED_READER_VERSION 3
++#define CDAC_RECOMMENDED_READER_VERSION 4
+ #endif
+ 
+ // When changes will break existing diagnostic tools (changes that are incompatible with the existing data contracts)
+@@ -1922,7 +1922,7 @@ CDAC_GLOBAL_CONTRACT(AuxiliarySymbols, c1)
+ CDAC_GLOBAL_CONTRACT(BuiltInCOM, c1)
+ #endif // FEATURE_COMINTEROP
+ CDAC_GLOBAL_CONTRACT(CallingConvention, c1)
+-CDAC_GLOBAL_CONTRACT(CodeVersions, c1)
++CDAC_GLOBAL_CONTRACT(CodeVersions, c2)
+ CDAC_GLOBAL_CONTRACT(CodeNotifications, c1)
+ #ifdef FEATURE_COMWRAPPERS
+ CDAC_GLOBAL_CONTRACT(ComWrappers, c1)
+diff --git a/src/coreclr/vm/eventtrace.cpp b/src/coreclr/vm/eventtrace.cpp
+index fa22b6946118fadc1da2ba32c2d0a1129cc1c657..e2bbc87ca6a0c85d2183f8e98c446de563d8563b 100644
+--- a/src/coreclr/vm/eventtrace.cpp
++++ b/src/coreclr/vm/eventtrace.cpp
+@@ -5082,7 +5082,6 @@ VOID ETW::MethodLog::SendEventsForJitMethodsHelper(LoaderAllocator *pLoaderAlloc
+                                                    BOOL fGetCodeIds)
+ {
+     _ASSERTE(pLoaderAllocatorFilter == nullptr || pLoaderAllocatorFilter->IsCollectible());
+-    _ASSERTE(pLoaderAllocatorFilter == nullptr || !fGetCodeIds);
+ 
+ #ifdef FEATURE_DYNAMIC_CODE_COMPILED
+     SendEventsForJitMethodsHelper2(
+@@ -5149,8 +5148,8 @@ VOID ETW::MethodLog::SendEventsForJitMethodsHelper2(
+ 
+         PCODE codeStart = PINSTRToPCODE(heapIterator.GetMethodCode());
+ 
+-        // Get info relevant to the native code version. In some cases, such as collectible loader
+-        // allocators, we don't support code versioning so we need to short circuit the call.
++        // Get info relevant to the native code version. In some cases, such as dynamic methods, we don't
++        // support code versioning so we need to short circuit the call.
+         DWORD nativeCodeVersionId = 0;
+         ReJITID ilCodeId = 0;
+         NativeCodeVersion nativeCodeVersion;
+@@ -5412,7 +5411,7 @@ VOID ETW::EnumerationLog::IterateCollectibleLoaderAllocator(AssemblyLoaderAlloca
+         // Unload Jit Method events
+         if (enumerationOptions & ETW::EnumerationLog::EnumerationStructs::JitMethodUnload)
+         {
+-            ETW::MethodLog::SendEventsForJitMethods(FALSE /*getCodeVersionIds*/, pLoaderAllocator, enumerationOptions);
++            ETW::MethodLog::SendEventsForJitMethods(TRUE /*getCodeVersionIds*/, pLoaderAllocator, enumerationOptions);
+         }
+ 
+         // Iterate on all Assemblies loaded from the same AssemblyLoaderAllocator
+@@ -5435,7 +5434,7 @@ VOID ETW::EnumerationLog::IterateCollectibleLoaderAllocator(AssemblyLoaderAlloca
+         // Load Jit Method events
+         if (enumerationOptions & ETW::EnumerationLog::EnumerationStructs::JitMethodLoad)
+         {
+-            ETW::MethodLog::SendEventsForJitMethods(FALSE /*getCodeVersionIds*/, pLoaderAllocator, enumerationOptions);
++            ETW::MethodLog::SendEventsForJitMethods(TRUE /*getCodeVersionIds*/, pLoaderAllocator, enumerationOptions);
+         }
+     } EX_CATCH { } EX_END_CATCH
+ }
+diff --git a/src/coreclr/vm/loaderallocator.cpp b/src/coreclr/vm/loaderallocator.cpp
+index 784b05d26e8b5e968156bd2ef0463014ecb34687..2967dab4a6c663f43b6925803c674c7250325782 100644
+--- a/src/coreclr/vm/loaderallocator.cpp
++++ b/src/coreclr/vm/loaderallocator.cpp
+@@ -517,6 +517,53 @@ LoaderAllocator * LoaderAllocator::GCLoaderAllocators_RemoveAssemblies(AppDomain
+     return pFirstDestroyedLoaderAllocator;
+ } // LoaderAllocator::GCLoaderAllocators_RemoveAssemblies
+ 
++#ifdef FEATURE_TIERED_COMPILATION
++void LoaderAllocator::DetachFromTieredCompilation()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_PREEMPTIVE;
++        PRECONDITION(IsCollectible());
++        PRECONDITION(!IsAlive());
++    }
++    CONTRACTL_END;
++
++    if (m_callCountingManager == NULL)
++    {
++        return;
++    }
++
++    // The background worker only uses recorded methods and call counting infos inside this lock, or while it keeps the managed
++    // LoaderAllocator alive
++    CodeVersionManager::LockHolder codeVersioningLockHolder;
++
++    // Delete the call counting manager first, completing call counting queues methods for tier 1
++    delete m_callCountingManager;
++    m_callCountingManager = NULL;
++
++    GetAppDomain()->GetTieredCompilationManager()->RemoveMethodsOfUnloadedLoaderAllocator(this);
++}
++#endif // FEATURE_TIERED_COMPILATION
++
++#ifdef FEATURE_PGO
++void LoaderAllocator::DeletePgoManager()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_TRIGGERS;
++        MODE_ANY;
++    }
++    CONTRACTL_END;
++
++    PgoManager* pPgoManager = m_pgoManager;
++    m_pgoManager = NULL;
++    delete pPgoManager;
++}
++#endif // FEATURE_PGO
++
+ //---------------------------------------------------------------------------------------
+ //
+ // Collect unreferenced assemblies, delete all their remaining resources.
+@@ -589,6 +636,21 @@ void LoaderAllocator::GCLoaderAllocators(LoaderAllocator* pOriginalLoaderAllocat
+         pFirstDestroyedLoaderAllocator = pOriginalLoaderAllocator;
+     }
+ 
++    // The tiering background worker may still have methods of these LoaderAllocators queued, and their PGO data is in a global
++    // list. Remove them before anything is deleted, a method may be instantiated over types from a different LoaderAllocator in
++    // the list.
++    pDomainLoaderAllocatorDestroyIterator = pFirstDestroyedLoaderAllocator;
++    while (pDomainLoaderAllocatorDestroyIterator != NULL)
++    {
++#ifdef FEATURE_TIERED_COMPILATION
++        pDomainLoaderAllocatorDestroyIterator->DetachFromTieredCompilation();
++#endif // FEATURE_TIERED_COMPILATION
++#ifdef FEATURE_PGO
++        pDomainLoaderAllocatorDestroyIterator->DeletePgoManager();
++#endif // FEATURE_PGO
++        pDomainLoaderAllocatorDestroyIterator = pDomainLoaderAllocatorDestroyIterator->m_pLoaderAllocatorDestroyNext;
++    }
++
+     // Iterate through free list, deleting Assemblies
+     pDomainLoaderAllocatorDestroyIterator = pFirstDestroyedLoaderAllocator;
+     while (pDomainLoaderAllocatorDestroyIterator != NULL)
+@@ -1394,6 +1456,10 @@ void LoaderAllocator::Terminate()
+     }
+ #endif // FEATURE_ON_STACK_REPLACEMENT
+ 
++#ifdef FEATURE_PGO
++    DeletePgoManager();
++#endif // FEATURE_PGO
++
+     if (m_asyncContinuationsManager != NULL)
+     {
+         m_asyncContinuationsManager->NotifyUnloadingClasses();
+diff --git a/src/coreclr/vm/loaderallocator.hpp b/src/coreclr/vm/loaderallocator.hpp
+index cd9411ec8e021258239cbf52148577d8beee85d3..1e12a32ec207a224cac7e0560be69f8f207ef62f 100644
+--- a/src/coreclr/vm/loaderallocator.hpp
++++ b/src/coreclr/vm/loaderallocator.hpp
+@@ -752,6 +752,9 @@ public:
+         PgoManager::CreatePgoManager(&m_pgoManager, true);
+         return GetPgoManager();
+     }
++
++    // Removes the PGO data from the global list. The data itself is in the loader heaps.
++    void DeletePgoManager();
+ #endif // FEATURE_PGO
+ #else
+ #ifdef FEATURE_PGO
+@@ -896,6 +899,9 @@ public:
+ 
+ #ifdef FEATURE_TIERED_COMPILATION
+ public:
++    // Called when no code of this LoaderAllocator can run anymore, before anything that belongs to it is deleted
++    void DetachFromTieredCompilation();
++
+     PTR_CallCountingManager GetCallCountingManager()
+     {
+         LIMITED_METHOD_CONTRACT;
+diff --git a/src/coreclr/vm/method.hpp b/src/coreclr/vm/method.hpp
+index 3e45035bf7f8f2d33e0ad5bca4a76e3b629042fd..d7dfd5f1e12426222892ac70a2e827d2147fe838 100644
+--- a/src/coreclr/vm/method.hpp
++++ b/src/coreclr/vm/method.hpp
+@@ -1258,6 +1258,10 @@ public:
+ 
+             // Functional requirement
+             CodeVersionManager::IsMethodSupported(PTR_MethodDesc(this)) &&
++
++            // ReJIT does not handle the lifetime semantics of collectible code, see CodeVersionManager::GetNonVersionableError()
++            !GetLoaderAllocator()->IsCollectible() &&
++
+             // ReJIT and EnC are mutually exclusive
+             !InEnCEnabledModule();
+ #else // FEATURE_REJIT
+diff --git a/src/coreclr/vm/multicorejit.cpp b/src/coreclr/vm/multicorejit.cpp
+index 6787604fc3373d69a4a3758fcf26a5116ddead3b..2f333f086b53fa309cc3de5ae367d08200e14ccd 100644
+--- a/src/coreclr/vm/multicorejit.cpp
++++ b/src/coreclr/vm/multicorejit.cpp
+@@ -595,7 +595,7 @@ unsigned MulticoreJitRecorder::FindModule(Module * pModule)
+ 
+ 
+ // Find known module index, or add to module table
+-// Return UINT_MAX when table is full, or SetModule fails
++// Return UINT_MAX when the module is from another load context, the table is full, or SetModule fails
+ unsigned MulticoreJitRecorder::GetOrAddModuleIndex(Module * pModule)
+ {
+     STANDARD_VM_CONTRACT;
+@@ -604,7 +604,7 @@ unsigned MulticoreJitRecorder::GetOrAddModuleIndex(Module * pModule)
+ 
+     unsigned slot = FindModule(pModule);
+ 
+-    if ((slot == UINT_MAX) && (m_ModuleCount < MAX_MODULES))
++    if ((slot == UINT_MAX) && (m_ModuleCount < MAX_MODULES) && MulticoreJitManager::IsSupportedLoadContext(pModule, m_pBinder))
+     {
+         slot = m_ModuleCount ++;
+ 
+@@ -612,6 +612,11 @@ unsigned MulticoreJitRecorder::GetOrAddModuleIndex(Module * pModule)
+         {
+             return UINT_MAX;
+         }
++
++        if (MulticoreJitManager::IsInDefaultContext(pModule))
++        {
++            m_ModuleList[slot].flags |= MODULE_FLAG_DEFAULT_CONTEXT;
++        }
+     }
+ 
+     return slot;
+diff --git a/src/coreclr/vm/multicorejit.h b/src/coreclr/vm/multicorejit.h
+index 5c9bc1d1a6e42c6799c597e0c19c9ed4fab4b9f6..284cd0964548f208b11ce57b8573b5fa0c283564 100644
+--- a/src/coreclr/vm/multicorejit.h
++++ b/src/coreclr/vm/multicorejit.h
+@@ -303,6 +303,10 @@ public:
+ 
+     static FileLoadLevel GetModuleFileLoadLevel(Module * pModule);
+ 
++    static bool IsSupportedLoadContext(Module * pModule, AssemblyBinder * pProfileBinder);
++
++    static bool IsInDefaultContext(Module * pModule);
++
+     static bool ModuleHasNoCode(Module * pModule);
+ 
+     static DWORD EncodeModuleHelper(void * pModuleContext,
+diff --git a/src/coreclr/vm/multicorejitimpl.h b/src/coreclr/vm/multicorejitimpl.h
+index 07a3a22ff7b4bd7b9c08a0fa795d708bd4bd1283..1fe51ef65423a76d9e22bf955c8b94dcae46775f 100644
+--- a/src/coreclr/vm/multicorejitimpl.h
++++ b/src/coreclr/vm/multicorejitimpl.h
+@@ -191,6 +191,9 @@ inline unsigned RoundUp(unsigned val)
+ // First 16 bits are reserved for CorAssemblyFlags.  Use the last bit (bit 31) to allow for expansion of CorAssemblyFlags.
+ const unsigned int VERSIONFLAG_LOADCTX_LOADFROM = 0x40000000;
+ 
++// Flag of a module record: the module is in the default load context
++const unsigned short MODULE_FLAG_DEFAULT_CONTEXT = 0x1;
++
+ // Module record stored in the profile without the name
+ 
+ class ModuleRecord
+@@ -234,6 +237,13 @@ public:
+         return GetModuleName() + RoundUp(lenModuleName); // after the module name
+     }
+ 
++    bool IsInDefaultContext() const
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        return (flags & MODULE_FLAG_DEFAULT_CONTEXT) != 0;
++    }
++
+     void SetLoadLevel(FileLoadLevel loadLevel)
+     {
+         LIMITED_METHOD_CONTRACT;
+@@ -308,7 +318,7 @@ private:
+ 
+     HRESULT ReadCheckFile(const WCHAR * pFileName);
+ 
+-    Assembly * LoadAssembly(SString & assemblyName);
++    Assembly * LoadAssembly(SString & assemblyName, bool isInDefaultContext);
+ 
+ public:
+ 
+diff --git a/src/coreclr/vm/multicorejitplayer.cpp b/src/coreclr/vm/multicorejitplayer.cpp
+index 7c7a2cc844737d109962249a881354c55874a8b9..cd004cc159175bcd4520f6472e51c72c780bfb95 100644
+--- a/src/coreclr/vm/multicorejitplayer.cpp
++++ b/src/coreclr/vm/multicorejitplayer.cpp
+@@ -473,6 +473,25 @@ bool MulticoreJitManager::IsSupportedModule(Module * pModule, bool fMethodJit)
+ 
+ 
+ 
++// static
++// The player can't find modules of other load contexts by name, and they can be copies of modules that are supported
++bool MulticoreJitManager::IsSupportedLoadContext(Module * pModule, AssemblyBinder * pProfileBinder)
++{
++    STANDARD_VM_CONTRACT;
++
++    return IsInDefaultContext(pModule) || pModule->GetPEAssembly()->GetAssemblyBinder() == pProfileBinder;
++}
++
++
++// static
++bool MulticoreJitManager::IsInDefaultContext(Module * pModule)
++{
++    STANDARD_VM_CONTRACT;
++
++    return pModule->GetPEAssembly()->GetAssemblyBinder() == GetAppDomain()->GetDefaultBinder();
++}
++
++
+ // static
+ Module * MulticoreJitManager::DecodeModuleFromIndex(void * pModuleContext, DWORD ix)
+ {
+@@ -621,6 +640,11 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+ 
+     HRESULT hr = S_OK;
+ 
++    if (!MulticoreJitManager::IsSupportedLoadContext(pModule, m_pBinder))
++    {
++        return hr;
++    }
++
+     // Check if already matched
+     for (unsigned i = 0; i < m_moduleCount; i ++)
+     {
+@@ -634,10 +658,12 @@ HRESULT MulticoreJitProfilePlayer::OnModule(Module * pModule)
+ 
+     bool gotVersion = false;
+ 
+-    // Match with simple name, and then version/flag/guid
++    bool isInDefaultContext = MulticoreJitManager::IsInDefaultContext(pModule);
++
++    // Match with load context, simple name, and then version/flag/guid
+     for (unsigned i = 0; i < m_moduleCount; i ++)
+     {
+-        if (m_pModules[i].MatchWith(version, gotVersion, pModule))
++        if (m_pModules[i].m_pRecord->IsInDefaultContext() == isInDefaultContext && m_pModules[i].MatchWith(version, gotVersion, pModule))
+         {
+             m_nLoadedModuleCount ++;
+             return hr;
+@@ -778,7 +804,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+                 assemblyName.SetASCII(mod.m_pRecord->GetAssemblyName(), mod.m_pRecord->AssemblyNameLen());
+ 
+                 // Load the assembly.
+-                Assembly * pAssembly = LoadAssembly(assemblyName);
++                Assembly * pAssembly = LoadAssembly(assemblyName, mod.m_pRecord->IsInDefaultContext());
+ 
+                 if (pAssembly)
+                 {
+@@ -817,7 +843,7 @@ HRESULT MulticoreJitProfilePlayer::HandleModuleInfoRecord(unsigned moduleTo, uns
+     return hr;
+ }
+ 
+-Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
++Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName, bool isInDefaultContext)
+ {
+     STANDARD_VM_CONTRACT;
+ 
+@@ -830,8 +856,8 @@ Assembly * MulticoreJitProfilePlayer::LoadAssembly(SString & assemblyName)
+         return NULL;
+     }
+ 
+-    // Set the binding context to the assembly load context.
+-    if (m_pBinder != NULL)
++    // Set the binding context to the load context of the recorded module. Without a binder, that is the default load context.
++    if (m_pBinder != NULL && !isInDefaultContext)
+     {
+         spec.SetBinder(m_pBinder);
+     }
+diff --git a/src/coreclr/vm/pgo.cpp b/src/coreclr/vm/pgo.cpp
+index 259480c919ca7bc9218c077ba4f709e0624c128a..7159edafc1c0ce1d3a921dc3f30b9845648f7534 100644
+--- a/src/coreclr/vm/pgo.cpp
++++ b/src/coreclr/vm/pgo.cpp
+@@ -409,7 +409,7 @@ void PgoManager::ReadPgoData()
+ 
+     FILE* pgoDataFile = NULL;
+ 
+-    if (fopen_lp(&pgoDataFile, fileName,  W("wb")) != 0)
++    if (fopen_lp(&pgoDataFile, fileName, W("rb")) != 0)
+     {
+         return;
+     }
+diff --git a/src/coreclr/vm/pgo.h b/src/coreclr/vm/pgo.h
+index 98ec554a541334b3f2b23315fc8b42444e75f6d3..65a2092324cc8132d3569fb1187504b569ef634d 100644
+--- a/src/coreclr/vm/pgo.h
++++ b/src/coreclr/vm/pgo.h
+@@ -52,6 +52,10 @@ public:
+             _ASSERTE(s_pgoMgrLock.OwnedByCurrentThread());
+             m_next = s_InitialPgoManager.m_next;
+             m_prev = &s_InitialPgoManager;
++            if (m_next != NULL)
++            {
++                m_next->m_prev = this;
++            }
+             s_InitialPgoManager.m_next = this;
+         }
+         else
+@@ -67,7 +71,10 @@ public:
+         {
+             CrstHolder holder(&s_pgoMgrLock);
+             m_prev->m_next = m_next;
+-            m_next->m_prev = m_prev;
++            if (m_next != NULL)
++            {
++                m_next->m_prev = m_prev;
++            }
+         }
+     }
+ 
+diff --git a/src/coreclr/vm/readytoruninfo.cpp b/src/coreclr/vm/readytoruninfo.cpp
+index 1dec0670835757a1561c856505e4bd754e200a1e..531184918c4e6fee4e565314ebb2b708cfe4d706 100644
+--- a/src/coreclr/vm/readytoruninfo.cpp
++++ b/src/coreclr/vm/readytoruninfo.cpp
+@@ -1491,6 +1491,24 @@ PCODE ReadyToRunInfo::GetEntryPoint(MethodDesc * pMD, PrepareCodeConfig* pConfig
+     }
+ #endif // FEATURE_READYTORUN_AUXILIARY_MODULES
+ 
++    if (fFixups && pConfig->IsForMulticoreJit())
++    {
++        // The multi-core JIT player can get here before the module is activated. Precompiled code can be used only after
++        // the eager fixups have run, which is also when the code range of the module gets registered.
++        Assembly* pAssembly = m_pModule->GetAssembly();
++        pAssembly->EnsureLoadLevel(FILE_LOAD_EAGER_FIXUPS);
++        if (pAssembly->GetLoadLevel() < FILE_LOAD_EAGER_FIXUPS)
++        {
++            // Loader reentrancy can leave the level short. The method will be loaded later on another thread.
++            pConfig->SetReadyToRunRejectedPrecompiledCode();
++            goto done;
++        }
++
++        // The eager fixups may have disabled the code, for example when the CPU doesn't support a required instruction set
++        if (ReadyToRunCodeDisabled())
++            goto done;
++    }
++
+     if (hasFixups && fFixups)
+     {
+         BOOL mayUsePrecompiledPInvokeMethods = TRUE;
+diff --git a/src/coreclr/vm/tieredcompilation.cpp b/src/coreclr/vm/tieredcompilation.cpp
+index 653acdbfa71f31b8f8bde69d9ef7db6d5f9de914..42f28c9361d7023f72b9bc314f775cc2fb5ac81b 100644
+--- a/src/coreclr/vm/tieredcompilation.cpp
++++ b/src/coreclr/vm/tieredcompilation.cpp
+@@ -331,6 +331,63 @@ void TieredCompilationManager::AsyncPromoteToTier1(
+     *createTieringBackgroundWorkerRef = true;
+ }
+ 
++// Removes the recorded methods of a collectible LoaderAllocator that is about to be deleted
++void TieredCompilationManager::RemoveMethodsOfUnloadedLoaderAllocator(LoaderAllocator* pLoaderAllocator)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_ANY;
++        PRECONDITION(pLoaderAllocator->IsCollectible());
++        PRECONDITION(!pLoaderAllocator->IsAlive());
++    }
++    CONTRACTL_END;
++
++    _ASSERTE(CodeVersionManager::IsLockOwnedByCurrentThread());
++
++    LockHolder tieredCompilationLockHolder;
++
++    if (m_methodsPendingCountingForTier1 != nullptr)
++    {
++        // The array may become empty. It is not deleted here because its presence means that the tiering delay is active.
++        MethodDesc** methods = m_methodsPendingCountingForTier1->GetElements();
++        COUNT_T methodCount = m_methodsPendingCountingForTier1->GetCount();
++        COUNT_T newMethodCount = 0;
++        for (COUNT_T i = 0; i < methodCount; ++i)
++        {
++            if (methods[i]->GetLoaderAllocator() != pLoaderAllocator)
++            {
++                methods[newMethodCount++] = methods[i];
++            }
++        }
++
++        // SetCount() may throw when the array grows. It only shrinks here, which does not allocate.
++        _ASSERTE(newMethodCount <= methodCount);
++        CONTRACT_VIOLATION(ThrowsViolation);
++        m_methodsPendingCountingForTier1->SetCount(newMethodCount);
++    }
++
++    OptimizationQueue remainingMethodsToOptimize;
++    while (SListElem<NativeCodeVersion>* pElem = m_methodsToOptimize.RemoveHead())
++    {
++        if (pElem->GetValue().GetMethodDesc()->GetLoaderAllocator() != pLoaderAllocator)
++        {
++            remainingMethodsToOptimize.InsertTail(pElem);
++        }
++        else
++        {
++            delete pElem;
++            _ASSERTE(m_countOfMethodsToOptimize != 0);
++            --m_countOfMethodsToOptimize;
++        }
++    }
++    while (SListElem<NativeCodeVersion>* pElem = remainingMethodsToOptimize.RemoveHead())
++    {
++        m_methodsToOptimize.InsertTail(pElem);
++    }
++}
++
+ bool TieredCompilationManager::TryScheduleBackgroundWorkerWithoutGCTrigger_Locked()
+ {
+     CONTRACTL
+@@ -468,6 +525,13 @@ void TieredCompilationManager::BackgroundWorkerStart()
+     int64_t minWorkDurationTicks = min(ticksPerS * processorCount / 1000, maxWorkDurationTicks); // <proc count> ms (capped)
+     int64_t workDurationTicks = minWorkDurationTicks;
+ 
++    // Keeps the managed LoaderAllocator of a collectible method alive while the method is being optimized
++    OBJECTHANDLEHolder keepAliveHandle;
++    {
++        GCX_COOP();
++        keepAliveHandle = GetAppDomain()->CreateHandle(NULL);
++    }
++
+     while (true)
+     {
+         _ASSERTE(s_isBackgroundWorkerRunning);
+@@ -492,7 +556,7 @@ void TieredCompilationManager::BackgroundWorkerStart()
+         }
+ 
+         if ((m_isPendingCallCountingCompletion || m_countOfMethodsToOptimize != 0) &&
+-            !DoBackgroundWork(&workDurationTicks, minWorkDurationTicks, maxWorkDurationTicks))
++            !DoBackgroundWork(keepAliveHandle, &workDurationTicks, minWorkDurationTicks, maxWorkDurationTicks))
+         {
+             // Background work was interrupted due to the tiering delay being activated
+             _ASSERTE(IsTieringDelayActive());
+@@ -544,6 +608,13 @@ bool TieredCompilationManager::TryDeactivateTieringDelay()
+ 
+     SArray<MethodDesc *> *methodsPendingCounting = nullptr;
+     UINT32 countOfNewMethodsCalledDuringDelay = 0;
++
++    // The code versioning lock is held from before the methods are taken out of m_methodsPendingCountingForTier1 until they have
++    // been processed, so that a collectible LoaderAllocator can't be deleted in between, see
++    // LoaderAllocator::DetachFromTieredCompilation()
++    MethodDescBackpatchInfoTracker::ConditionalLockHolder slotBackpatchLockHolder;
++    CodeVersionManager::LockHolder codeVersioningLockHolder;
++
+     {
+         // It's possible for the timer to tick before it is recorded that the delay is in effect. This lock guarantees that
+         // the delay is in effect.
+@@ -579,9 +650,6 @@ bool TieredCompilationManager::TryDeactivateTieringDelay()
+         COUNT_T methodCount = methodsPendingCounting->GetCount();
+         CodeVersionManager *codeVersionManager = GetAppDomain()->GetCodeVersionManager();
+ 
+-        MethodDescBackpatchInfoTracker::ConditionalLockHolder slotBackpatchLockHolder;
+-        CodeVersionManager::LockHolder codeVersioningLockHolder;
+-
+         for (COUNT_T i = 0; i < methodCount; ++i)
+         {
+             MethodDesc *methodDesc = methods[i];
+@@ -657,6 +725,7 @@ void TieredCompilationManager::AsyncCompleteCallCounting()
+ // optimizations enabled and then installed as the active implementation
+ // of the method entrypoint.
+ bool TieredCompilationManager::DoBackgroundWork(
++    OBJECTHANDLE keepAliveHandle,
+     int64_t *workDurationTicksRef,
+     int64_t minWorkDurationTicks,
+     int64_t maxWorkDurationTicks)
+@@ -692,6 +761,9 @@ bool TieredCompilationManager::DoBackgroundWork(
+         bool completeCallCounting = false;
+         NativeCodeVersion nativeCodeVersionToOptimize;
+         {
++            // Cooperative mode is necessary for keeping the managed LoaderAllocator of a collectible method alive. The mode can't
++            // be changed inside the lock.
++            GCX_COOP();
+             LockHolder tieredCompilationLockHolder;
+ 
+             if (IsTieringDelayActive())
+@@ -720,7 +792,7 @@ bool TieredCompilationManager::DoBackgroundWork(
+ 
+             if (!completeCallCounting)
+             {
+-                nativeCodeVersionToOptimize = GetNextMethodToOptimize();
++                nativeCodeVersionToOptimize = GetNextMethodToOptimize(keepAliveHandle);
+                 if (nativeCodeVersionToOptimize.IsNull())
+                 {
+                     // Ran out of methods to JIT
+@@ -760,9 +832,17 @@ bool TieredCompilationManager::DoBackgroundWork(
+             continue;
+         }
+ 
++        bool isCollectible = nativeCodeVersionToOptimize.GetMethodDesc()->GetLoaderAllocator()->IsCollectible();
+         OptimizeMethod(nativeCodeVersionToOptimize);
+         ++jittedMethodCount;
+ 
++        if (isCollectible)
++        {
++            // The method and its LoaderAllocator may be deleted after this
++            GCX_COOP();
++            StoreObjectInHandle(keepAliveHandle, NULL);
++        }
++
+         // Yield the thread periodically to give preference to possibly more important work
+ 
+         int64_t currentTicks = minipal_hires_ticks();
+@@ -963,25 +1043,37 @@ void TieredCompilationManager::ActivateCodeVersion(NativeCodeVersion nativeCodeV
+ 
+ // Dequeues the next method in the optimization queue.
+ // This runs on the background thread.
+-NativeCodeVersion TieredCompilationManager::GetNextMethodToOptimize()
++// If the returned method is collectible, stores a reference to its managed LoaderAllocator in the handle
++NativeCodeVersion TieredCompilationManager::GetNextMethodToOptimize(OBJECTHANDLE keepAliveHandle)
+ {
+     CONTRACTL
+     {
+         NOTHROW;
+         GC_NOTRIGGER;
+-        MODE_ANY;
++        MODE_COOPERATIVE;
+     }
+     CONTRACTL_END;
+ 
+     _ASSERTE(IsLockOwnedByCurrentThread());
+ 
+-    SListElem<NativeCodeVersion>* pElem = m_methodsToOptimize.RemoveHead();
+-    if (pElem != NULL)
++    while (SListElem<NativeCodeVersion>* pElem = m_methodsToOptimize.RemoveHead())
+     {
+         NativeCodeVersion nativeCodeVersion = pElem->GetValue();
+         delete pElem;
+         _ASSERTE(m_countOfMethodsToOptimize != 0);
+         --m_countOfMethodsToOptimize;
++
++        LoaderAllocator* pLoaderAllocator = nativeCodeVersion.GetMethodDesc()->GetLoaderAllocator();
++        if (pLoaderAllocator->IsCollectible())
++        {
++            OBJECTREF loaderAllocatorObject = pLoaderAllocator->GetExposedObject();
++            if (loaderAllocatorObject == NULL)
++            {
++                // The LoaderAllocator is being unloaded, the method can't be called anymore
++                continue;
++            }
++            StoreObjectInHandle(keepAliveHandle, loaderAllocatorObject);
++        }
+         return nativeCodeVersion;
+     }
+     return NativeCodeVersion();
+diff --git a/src/coreclr/vm/tieredcompilation.h b/src/coreclr/vm/tieredcompilation.h
+index 6dfdbc80eeebbe222cc0b9d1348ea712a326acaf..4a913b9aebe2120be35b0c20fb69c51c4b4adb7f 100644
+--- a/src/coreclr/vm/tieredcompilation.h
++++ b/src/coreclr/vm/tieredcompilation.h
+@@ -53,6 +53,8 @@ public:
+ #endif
+ 
+ public:
++    void RemoveMethodsOfUnloadedLoaderAllocator(LoaderAllocator* pLoaderAllocator);
++
+     static bool TryScheduleBackgroundWorkerWithoutGCTrigger_Locked();
+     static void CreateBackgroundWorker();
+ private:
+@@ -68,13 +70,13 @@ public:
+ 
+ private:
+     static DWORD StaticBackgroundWorkCallback(void* args);
+-    bool DoBackgroundWork(int64_t *workDurationTicksRef, int64_t minWorkDurationTicks, int64_t maxWorkDurationTicks);
++    bool DoBackgroundWork(OBJECTHANDLE keepAliveHandle, int64_t *workDurationTicksRef, int64_t minWorkDurationTicks, int64_t maxWorkDurationTicks);
+ 
+ private:
+     void OptimizeMethod(NativeCodeVersion nativeCodeVersion);
+     HRESULT DeoptimizeMethodHelper(Module* pModule, mdMethodDef methodDef);
+ 
+-    NativeCodeVersion GetNextMethodToOptimize();
++    NativeCodeVersion GetNextMethodToOptimize(OBJECTHANDLE keepAliveHandle);
+     BOOL CompileCodeVersion(NativeCodeVersion nativeCodeVersion);
+     void ActivateCodeVersion(NativeCodeVersion nativeCodeVersion);
+ public:
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/CodeVersions_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/CodeVersions_1.cs
+index 315d1be53e5c7eed8a2f29f7985f143b92f8b5dd..39f99f305b7ddee6692ebb2e6b606b2b39ff826d 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/CodeVersions_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/CodeVersions_1.cs
+@@ -16,9 +16,13 @@ internal readonly partial struct CodeVersions_1 : ICodeVersions
+ 
+     private readonly Target _target;
+ 
+-    public CodeVersions_1(Target target)
++    // Version 2 supports collectible methods. The data structures are the same in both versions.
++    private readonly int _version;
++
++    public CodeVersions_1(Target target, int version = 2)
+     {
+         _target = target;
++        _version = version;
+     }
+ 
+     ILCodeVersionHandle ICodeVersions.GetActiveILCodeVersion(TargetPointer methodDesc)
+@@ -32,7 +36,15 @@ internal readonly partial struct CodeVersions_1 : ICodeVersions
+             return ILCodeVersionHandle.CreateSynthetic(module, methodDefToken);
+         }
+         Data.ILCodeVersioningState ilState = _target.ProcessedData.GetOrAdd<Data.ILCodeVersioningState>(ilVersionStateAddress);
+-        return ActiveILCodeVersionHandleFromState(ilState);
++        ILCodeVersionHandle activeVersion = ActiveILCodeVersionHandleFromState(ilState);
++        if (_version >= 2 && ((ICodeVersions)this).GetSource(activeVersion) == CodeVersionSource.ReJIT)
++        {
++            // Collectible methods are not eligible for ReJIT, they keep using the original IL
++            IRuntimeTypeSystem rts = _target.Contracts.RuntimeTypeSystem;
++            if (rts.IsCollectibleMethod(rts.GetMethodDescHandle(methodDesc)))
++                return ILCodeVersionHandle.CreateSynthetic(module, methodDefToken);
++        }
++        return activeVersion;
+     }
+ 
+     ILCodeVersionHandle ICodeVersions.GetILCodeVersion(NativeCodeVersionHandle nativeCodeVersionHandle)
+@@ -154,7 +166,7 @@ internal readonly partial struct CodeVersions_1 : ICodeVersions
+         MethodDescHandle md = rts.GetMethodDescHandle(methodDescAddress);
+         if (rts.IsDynamicMethod(md))
+             return false;
+-        if (rts.IsCollectibleMethod(md))
++        if (_version < 2 && rts.IsCollectibleMethod(md))
+             return false;
+         return true;
+     }
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeInfo_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeInfo_1.cs
+index b678400ecf8f87cef30fc22c2528b0f870f25c25..0af7c7ab66656b076e87b9ab1fd2a64e86ac1160 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeInfo_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeInfo_1.cs
+@@ -41,7 +41,7 @@ internal sealed class RuntimeInfo_1 : IRuntimeInfo
+     string IRuntimeInfo.GetRuntimeProductVersion()
+         => _runtimeProductVersion ??= _target.ReadGlobalString(Constants.Globals.RuntimeProductVersionString);
+ 
+-    uint IRuntimeInfo.GetCurrentReaderVersion() => 3;
++    uint IRuntimeInfo.GetCurrentReaderVersion() => 4;
+ 
+     uint IRuntimeInfo.GetRecommendedReaderVersion()
+         => _recommendedReaderVersion ??= ReadRecommendedReaderVersion();
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeTypeSystem_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeTypeSystem_1.cs
+index 19e567d15c7bcccc7e5c2e1b1b775326e18c6761..42c378f2199cdb99c54a21b66273fd441033716e 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeTypeSystem_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/RuntimeTypeSystem_1.cs
+@@ -2242,6 +2242,8 @@ internal partial struct RuntimeTypeSystem_1 : IRuntimeTypeSystem
+                 return false;
+             if (IsWrapperStub(md))
+                 return false;
++            if (((IRuntimeTypeSystem)this).IsCollectibleMethod(methodDesc))
++                return false;
+             return _target.Contracts.CodeVersions.CodeVersionManagerSupportsMethod(methodDesc.Address);
+         }
+         return false;
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/CoreCLRContracts.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/CoreCLRContracts.cs
+index 0fa6cc0d88d02821da42fa1d7a52d25f1ec5c40d..c457f68c2bf48d2f5893bf68bb92fda5098569b2 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/CoreCLRContracts.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/CoreCLRContracts.cs
+@@ -20,7 +20,8 @@ public static class CoreCLRContracts
+         registry.Register<ILoader>("c1", static t => new Loader_1(t));
+         registry.Register<IEcmaMetadata>("c1", static t => new EcmaMetadata_1(t));
+         registry.Register<IDacStreams>("c1", static t => new DacStreams_1(t));
+-        registry.Register<ICodeVersions>("c1", static t => new CodeVersions_1(t));
++        registry.Register<ICodeVersions>("c1", static t => new CodeVersions_1(t, 1));
++        registry.Register<ICodeVersions>("c2", static t => new CodeVersions_1(t));
+         registry.Register<IStackWalk>("c1", static t => new StackWalk_1(t, 1));
+         registry.Register<IStackWalk>("c2", static t => new StackWalk_1(t));
+         registry.Register<IRuntimeInfo>("c1", static t => new RuntimeInfo_1(t));
+diff --git a/src/native/managed/cdac/tests/UnitTests/CodeVersionsTests.cs b/src/native/managed/cdac/tests/UnitTests/CodeVersionsTests.cs
+index 7ef2b01e52de3b4defa93f637e643279d9eb2cdb..9daa854ea89ce0f5aefd540280f062e8f26529d0 100644
+--- a/src/native/managed/cdac/tests/UnitTests/CodeVersionsTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/CodeVersionsTests.cs
+@@ -153,7 +153,8 @@ public class CodeVersionsTests
+         MockCodeVersions builder,
+         Mock<ILoader> mockLoader = null,
+         Mock<IExecutionManager> mockExecutionManager = null,
+-        Mock<IRuntimeTypeSystem> mockRuntimeTypeSystem = null)
++        Mock<IRuntimeTypeSystem> mockRuntimeTypeSystem = null,
++        string version = "c2")
+     {
+         mockLoader ??= new Mock<ILoader>();
+         mockExecutionManager ??= new Mock<IExecutionManager>();
+@@ -165,7 +166,7 @@ public class CodeVersionsTests
+         return new TestPlaceholderTarget.Builder(arch)
+             .UseReader(builder.Builder.GetMemoryContext().ReadFromTarget)
+             .AddTypes(CreateContractTypes(builder))
+-            .AddContract<ICodeVersions>(version: "c1")
++            .AddContract<ICodeVersions>(version: version)
+             .AddMockContract(mockRuntimeTypeSystem)
+             .AddMockContract(mockExecutionManager)
+             .AddMockContract(mockLoader)
+@@ -714,6 +715,95 @@ public class CodeVersionsTests
+         Assert.Equal(CodeVersionSource.Unknown, codeVersions.GetSource(synthetic));
+     }
+ 
++    [Theory]
++    [InlineData("c1", false, false, true)]
++    [InlineData("c1", false, true, false)]
++    [InlineData("c1", true, false, false)]
++    [InlineData("c2", false, false, true)]
++    [InlineData("c2", false, true, true)]
++    [InlineData("c2", true, false, false)]
++    [InlineData("c2", true, true, false)]
++    public void CodeVersionManagerSupportsMethod_DependsOnVersion(string version, bool isDynamic, bool isCollectible, bool expected)
++    {
++        MockTarget.Architecture arch = new() { IsLittleEndian = true, Is64Bit = true };
++        TargetPointer methodDescAddress = new(0x00aa_aa00);
++        MethodDescHandle handle = new(methodDescAddress);
++        Mock<IRuntimeTypeSystem> mockRuntimeTypeSystem = new();
++        mockRuntimeTypeSystem.Setup(r => r.GetMethodDescHandle(methodDescAddress)).Returns(handle);
++        mockRuntimeTypeSystem.Setup(r => r.IsDynamicMethod(handle)).Returns(isDynamic);
++        mockRuntimeTypeSystem.Setup(r => r.IsCollectibleMethod(handle)).Returns(isCollectible);
++
++        Target target = CreateTarget(arch, new MockCodeVersions(arch), mockRuntimeTypeSystem: mockRuntimeTypeSystem, version: version);
++
++        Assert.Equal(expected, target.Contracts.CodeVersions.CodeVersionManagerSupportsMethod(methodDescAddress));
++    }
++
++    [Theory]
++    [ClassData(typeof(MockTarget.StdArch))]
++    public void GetActiveILCodeVersion_ReJIT_CollectibleMethodUsesOriginalIL(MockTarget.Architecture arch)
++    {
++        AssertActiveVersion("c2", CodeVersionSource.ReJIT, isCollectible: false, expectExplicit: true);
++        AssertActiveVersion("c2", CodeVersionSource.ReJIT, isCollectible: true, expectExplicit: false);
++        AssertActiveVersion("c2", CodeVersionSource.EnC, isCollectible: true, expectExplicit: true);
++        AssertActiveVersion("c1", CodeVersionSource.ReJIT, isCollectible: true, expectExplicit: true);
++
++        void AssertActiveVersion(string version, CodeVersionSource source, bool isCollectible, bool expectExplicit)
++        {
++            uint methodRowId = 0x25; // arbitrary
++            var builder = new MockCodeVersions(arch);
++            var methodDescAddress = new TargetPointer(0x00aa_aa00);
++            var moduleAddress = new TargetPointer(0x00ca_ca00);
++
++            MockILCodeVersionNode ilVersionNode = builder.AddILCodeVersionNode(
++                2,
++                /* kStateActive */ 0x00000002,
++                deoptimized: false,
++                source: (uint)source,
++                encVersion: 1);
++            MockILCodeVersioningState versioningState = builder.AddILCodeVersioningState();
++            versioningState.ActiveVersionKind = 1;
++            versioningState.ActiveVersionNode = ilVersionNode.Address;
++            versioningState.ActiveVersionModule = 0;
++            versioningState.ActiveVersionMethodDef = 0;
++            versioningState.FirstVersionNode = ilVersionNode.Address;
++            var module = new CodeVersionsMockModule()
++            {
++                Address = moduleAddress,
++                MethodDefToILCodeVersioningStateAddress = new TargetPointer(0x00da_da00),
++                MethodDefToILCodeVersioningStateTable = new Dictionary<uint, TargetPointer>() {
++                    { methodRowId, new TargetPointer(versioningState.Address)}
++                },
++            };
++            var methodTable = new CodeVersionsMockMethodTable()
++            {
++                Address = new TargetPointer(0x00ba_ba00),
++                Module = module,
++            };
++
++            var method = CodeVersionsMockMethodDesc.CreateVersionable(selfAddress: methodDescAddress, methodDescVersioningState: TargetPointer.Null);
++            method.MethodTable = methodTable;
++            method.RowId = methodRowId;
++
++            Mock<ILoader> mockLoader = new Mock<ILoader>();
++            Mock<IRuntimeTypeSystem> mockRuntimeTypeSystem = new Mock<IRuntimeTypeSystem>();
++            mockLoader.AddModule(module);
++            mockRuntimeTypeSystem.AddMethodDesc(method);
++            mockRuntimeTypeSystem.AddMethodTable(builder, methodTable);
++            mockRuntimeTypeSystem.Setup(r => r.IsCollectibleMethod(new MethodDescHandle(methodDescAddress))).Returns(isCollectible);
++
++            var target = CreateTarget(arch, builder, mockLoader: mockLoader, mockRuntimeTypeSystem: mockRuntimeTypeSystem, version: version);
++            ILCodeVersionHandle active = target.Contracts.CodeVersions.GetActiveILCodeVersion(methodDescAddress);
++
++            Assert.True(active.IsValid);
++            Assert.Equal(expectExplicit, active.IsExplicit);
++            if (!expectExplicit)
++            {
++                Assert.Equal(moduleAddress, active.Module);
++                Assert.Equal(method.MethodToken, active.MethodDefinition);
++            }
++        }
++    }
++
+     [Theory]
+     [ClassData(typeof(MockTarget.StdArch))]
+     public void IlToNativeToIlCodeVersion_SyntheticAndExplicit(MockTarget.Architecture arch)
+diff --git a/src/native/managed/cdac/tests/UnitTests/MethodDescTests.cs b/src/native/managed/cdac/tests/UnitTests/MethodDescTests.cs
+index ac1b62cdb6be5689dd69a290685989bc398642a6..b3545ab12b7b90c23be2cc7b55e90bd988eeed8c 100644
+--- a/src/native/managed/cdac/tests/UnitTests/MethodDescTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/MethodDescTests.cs
+@@ -214,10 +214,11 @@ public class MethodDescTests
+     /// tiered compilation is not versionable.
+     /// </summary>
+     [Theory]
+-    [InlineData(false, false, false)]
+-    [InlineData(true, false, false)]
+-    [InlineData(true, true, true)]
+-    public void IsVersionable_ReJITContractOptional(bool advertiseReJIT, bool reJITEnabled, bool expected)
++    [InlineData(false, false, false, false)]
++    [InlineData(true, false, false, false)]
++    [InlineData(true, true, false, true)]
++    [InlineData(true, true, true, false)] // Collectible methods are not eligible for ReJIT
++    public void IsVersionable_ReJITContractOptional(bool advertiseReJIT, bool reJITEnabled, bool isCollectible, bool expected)
+     {
+         MockTarget.Architecture arch = new() { IsLittleEndian = true, Is64Bit = true };
+         TargetPointer methodDescAddress = TargetPointer.Null;
+@@ -231,6 +232,12 @@ public class MethodDescTests
+             methodDescBuilder =>
+             {
+                 MockMethodTable objectMethodTable = methodDescBuilder.RTSBuilder.SystemObjectMethodTable;
++                MockLoaderModule module = methodDescBuilder.LoaderBuilder.AddModule(simpleName: "testModule");
++                methodDescBuilder.LoaderBuilder.GetAssembly(module).IsCollectible = isCollectible;
++                MockMethodTableAuxiliaryData auxData = methodDescBuilder.RTSBuilder.AddMethodTableAuxiliaryData();
++                objectMethodTable.AuxiliaryData = auxData.Address;
++                auxData.LoaderModule = module.Address;
++
+                 byte methodDescSize = (byte)(methodDescBuilder.MethodDescLayout.Size / methodDescBuilder.MethodDescAlignment);
+                 MockMethodDescChunk chunk = methodDescBuilder.AddMethodDescChunk("testMethod", methodDescSize);
+                 chunk.MethodTable = objectMethodTable.Address;
+diff --git a/src/native/managed/cdac/tests/UnitTests/MockDescriptors/MockDescriptors.Loader.cs b/src/native/managed/cdac/tests/UnitTests/MockDescriptors/MockDescriptors.Loader.cs
+index 887ed9faaff5e425d9b224dfc164c3858fa77479..d48bd5501efa4a0392e43d0289401408c7dbd056 100644
+--- a/src/native/managed/cdac/tests/UnitTests/MockDescriptors/MockDescriptors.Loader.cs
++++ b/src/native/managed/cdac/tests/UnitTests/MockDescriptors/MockDescriptors.Loader.cs
+@@ -246,6 +246,12 @@ internal sealed class MockLoaderAssembly : TypedView
+         set => WritePointerField(ModuleFieldName, value);
+     }
+ 
++    public bool IsCollectible
++    {
++        get => ReadByteField(IsCollectibleFieldName) != 0;
++        set => WriteByteField(IsCollectibleFieldName, value ? (byte)1 : (byte)0);
++    }
++
+     public uint NotifyFlags
+     {
+         get => ReadUInt32Field(NotifyFlagsFieldName);
+diff --git a/src/tests/JIT/PGO/TextProfile/ReadTextProfile.cs b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a10e4e1defc8449dbb6e1cc6a2e14b15ab864f74
+--- /dev/null
++++ b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.cs
+@@ -0,0 +1,73 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Tests that a PGO text file written with DOTNET_WritePGOData=1 is used, and kept, by a run with DOTNET_ReadPGOData=1.
++
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Linq;
++using System.Runtime.CompilerServices;
++
++using Xunit;
++
++public static class ReadTextProfile
++{
++    private const int Pass = 100;
++
++    public static int Main(string[] args)
++    {
++        if (args.Length > 0)
++        {
++            // Subprocess
++            for (int i = 0; i < 100; i++)
++                ProfiledMethod(i);
++            return Pass;
++        }
++
++        string directory = Directory.CreateTempSubdirectory(nameof(ReadTextProfile)).FullName;
++        try
++        {
++            string profile = Path.Combine(directory, "pgo.txt");
++            string jitOutput = Path.Combine(directory, "jit.txt");
++
++            RunSubprocess(profile,
++                ("DOTNET_WritePGOData", "1"),
++                ("DOTNET_TieredCompilation", "1"),
++                ("DOTNET_TieredPGO_InstrumentOnlyHotCode", "0"));
++            string written = File.ReadAllText(profile);
++            Assert.Contains(nameof(ProfiledMethod), written);
++
++            // The file is not read when dynamic PGO is enabled
++            RunSubprocess(profile,
++                ("DOTNET_ReadPGOData", "1"),
++                ("DOTNET_TieredPGO", "0"),
++                ("DOTNET_TieredCompilation", "0"),
++                ("DOTNET_JitStdOutFile", jitOutput),
++                ("DOTNET_JitDisasmSummary", "1"));
++            Assert.Equal(written, File.ReadAllText(profile));
++            Assert.Contains("Textual PGO", File.ReadLines(jitOutput).First(line => line.Contains(nameof(ProfiledMethod))));
++        }
++        finally
++        {
++            Directory.Delete(directory, recursive: true);
++        }
++
++        return Pass;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int ProfiledMethod(int value) => value % 3 == 0 ? value * 2 : value + 1;
++
++    private static void RunSubprocess(string profile, params (string Name, string Value)[] variables)
++    {
++        var startInfo = new ProcessStartInfo(Environment.ProcessPath, [typeof(ReadTextProfile).Assembly.Location, "subprocess"]);
++        startInfo.Environment["DOTNET_PGODataPath"] = profile;
++        foreach ((string name, string value) in variables)
++            startInfo.Environment[name] = value;
++
++        using Process process = Process.Start(startInfo);
++        process.WaitForExit();
++        Assert.Equal(Pass, process.ExitCode);
++    }
++}
+diff --git a/src/tests/JIT/PGO/TextProfile/ReadTextProfile.csproj b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..2cc6094cade471c22a515a95001afba98e287b9c
+--- /dev/null
++++ b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.csproj
+@@ -0,0 +1,24 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Exe</OutputType>
++    <!-- This test spawns subprocesses; not supported on mobile, browser, or WASI platforms -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsAppleMobile)' == 'true' or '$(TargetsAndroid)' == 'true' or '$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</CLRTestTargetUnsupported>
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>True</Optimize>
++    <!-- The JIT has to compile the method -->
++    <CrossGenTest>false</CrossGenTest>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <InterpreterIncompatible>true</InterpreterIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++
++    <!-- Profile data is not used for unoptimized code -->
++    <CLRTestEnvironmentVariable Include="DOTNET_JITMinOpts" Value="0" />
++    <CLRTestEnvironmentVariable Include="DOTNET_JitStress" Value="0" />
++
++    <!-- The counts have to come from the file -->
++    <CLRTestEnvironmentVariable Include="DOTNET_JitSynthesizeCounts" Value="0" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+index d1156288eb620433ca4f593b2344d91cb6887e3a..6f9a644b1a0948efeba8854ad9198c9413098141 100644
+--- a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
++++ b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.cs
+@@ -2,6 +2,7 @@
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+ using System;
++using System.Collections.Specialized;
+ using System.Runtime;
+ using System.Runtime.CompilerServices;
+ using System.Text.RegularExpressions;
+@@ -57,6 +58,8 @@ public static class BasicTest
+             return 1;
+         }
+ 
++        UseOtherAssembly();
++
+         ProfileOptimization.StartProfile(null);
+ 
+         return Pass;
+@@ -72,6 +75,14 @@ public static class BasicTest
+     {
+     }
+ 
++    // Nothing else in this test uses the assembly of NameValueCollection. During playback, the multi-core JIT thread loads the
++    // assembly and gets the code of its methods before the main thread activates the assembly.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void UseOtherAssembly()
++    {
++        new NameValueCollection().Add("name", "value");
++    }
++
+     [MethodImpl(MethodImplOptions.NoInlining)]
+     private static int FooWithLoop(int n)
+     {
+diff --git a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.csproj b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.csproj
+index 97979d0958133a0ce2ab0079c76bdae38f9f1d29..34b6d0f81bdfee80d40dc62c8b3efef8d9dee4b4 100644
+--- a/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.csproj
++++ b/src/tests/baseservices/TieredCompilation/BasicTestWithMcj.csproj
+@@ -42,7 +42,7 @@ set "DOTNET_GCStress="
+ set "DOTNET_HeapVerify="
+ set "DOTNET_ReadyToRun="
+ 
+-"%CORE_ROOT%\crossgen2\crossgen2.exe" --out r2r\$(MSBuildProjectName).dll $(MSBuildProjectName).dll -r %CORE_ROOT%\*.dll
++"%CORE_ROOT%\crossgen2\crossgen2.exe" --out r2r\$(MSBuildProjectName).dll $(MSBuildProjectName).dll -r %CORE_ROOT%\*.dll || exit /b 1
+ 
+ endlocal
+ set CLRCustomTestLauncher=RunBasicTestWithMcj.cmd --runCustomTest
+@@ -54,7 +54,7 @@ mkdir r2r
+ # Suppress some DOTNET variables for the duration of Crossgen2 execution
+ export -n DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
+ 
+-"$CORE_ROOT/crossgen2/crossgen2" --out r2r/$(MSBuildProjectName).dll $(MSBuildProjectName).dll -r $CORE_ROOT/*.dll
++"$CORE_ROOT/crossgen2/crossgen2" --out r2r/$(MSBuildProjectName).dll $(MSBuildProjectName).dll -r $CORE_ROOT/*.dll || exit 1
+ 
+ export DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
+ chmod +x ./RunBasicTestWithMcj.sh
+diff --git a/src/tests/baseservices/TieredCompilation/CollectibleAssemblies.cs b/src/tests/baseservices/TieredCompilation/CollectibleAssemblies.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..452dc4be4fb81358cc6b2e58e585775cf191b7a2
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/CollectibleAssemblies.cs
+@@ -0,0 +1,304 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// Tests tiered compilation of methods in collectible assemblies. This assembly is loaded again into collectible contexts. The
++// contexts are unloaded at different times after their methods were called, while the methods may still be waiting for the
++// tiering delay or for the background worker, or may be in the process of being jitted at tier 1.
++
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.Diagnostics.Tracing;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++
++using Xunit;
++
++public static class CollectibleAssemblies
++{
++    // The code in this class is called in the collectible contexts
++    public static class Workload
++    {
++        public struct Value0 { }
++        public struct Value1 { }
++        public struct Value2 { }
++        public struct Value3 { }
++        public struct Value4 { }
++        public struct Value5 { }
++
++        public interface IOperation
++        {
++            int Interface(int x);
++        }
++
++        // There is separate code for each value type, for having a larger number of methods to promote
++        public class Operation<T> : IOperation
++        {
++            [MethodImpl(MethodImplOptions.NoInlining)]
++            public static int Static(int x) => x + 1;
++
++            [MethodImpl(MethodImplOptions.NoInlining)]
++            public virtual int Virtual(int x) => x + 2;
++
++            [MethodImpl(MethodImplOptions.NoInlining)]
++            public int Interface(int x) => x + 3;
++
++            [MethodImpl(MethodImplOptions.NoInlining)]
++            public int Generic<U>(int x) => typeof(U) == typeof(T) ? x + 4 : x;
++
++            [MethodImpl(MethodImplOptions.NoInlining)]
++            public static int Loop(int x)
++            {
++                for (int i = 0; i < 5; i++)
++                    x++;
++                return x;
++            }
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        private static int Call<T>(int x)
++        {
++            var operation = new Operation<T>();
++            x = Operation<T>.Static(x);
++            x = operation.Virtual(x);
++            x = ((IOperation)operation).Interface(x);
++            x = operation.Generic<T>(x);
++            return Operation<T>.Loop(x);
++        }
++
++        public static int Run(int calls)
++        {
++            int x = 0;
++            for (int i = 0; i < calls; i++)
++            {
++                x = Call<Value0>(x);
++                x = Call<Value1>(x);
++                x = Call<Value2>(x);
++                x = Call<Value3>(x);
++                x = Call<Value4>(x);
++                x = Call<Value5>(x);
++            }
++            return x;
++        }
++
++        public const int ResultPerCall = 6 * (1 + 2 + 3 + 4 + 5);
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public static int CollectibleHotMethod(int x) => x ^ 0x55;
++    }
++
++    // Only limits a hang. Delivering the events alone can take more than a minute with GC stress.
++    private static readonly TimeSpan s_timeout = TimeSpan.FromMinutes(5);
++
++    private static Assembly LoadCollectible(out AssemblyLoadContext context)
++    {
++        context = new AssemblyLoadContext(nameof(CollectibleAssemblies), isCollectible: true);
++        Assembly assembly = context.LoadFromAssemblyPath(typeof(CollectibleAssemblies).Assembly.Location);
++        Assert.True(assembly.IsCollectible);
++        return assembly;
++    }
++
++    private static Func<int, int> GetWorkloadMethod(Assembly assembly, string name) =>
++        assembly.GetType(typeof(Workload).FullName, throwOnError: true).GetMethod(name).CreateDelegate<Func<int, int>>();
++
++    private static void WaitForUnload(List<WeakReference> contexts)
++    {
++        // The background worker may keep a context alive for a short time
++        var timeout = Stopwatch.StartNew();
++        while (contexts.Exists(context => context.IsAlive))
++        {
++            Assert.True(timeout.Elapsed < s_timeout, "A collectible context was not unloaded");
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++            Thread.Sleep(1);
++        }
++    }
++
++    private sealed class HotMethodListener : EventListener
++    {
++        private const EventKeywords JitKeyword = (EventKeywords)0x10;
++        private const EventKeywords EndEnumerationKeyword = (EventKeywords)0x80; // Needed for the unload events
++        private const uint OptimizedTier1 = 4;
++
++        // The start addresses of the code versions of the method
++        private readonly HashSet<ulong> _loaded = new HashSet<ulong>();
++        private readonly HashSet<ulong> _unloaded = new HashSet<ulong>();
++
++        public readonly ManualResetEventSlim ReachedTier1 = new ManualResetEventSlim();
++
++        public void WaitForUnloadOfAllCodeVersions()
++        {
++            // The events are dispatched asynchronously
++            var timeout = Stopwatch.StartNew();
++            while (true)
++            {
++                lock (_loaded)
++                {
++                    Assert.True(_loaded.Count >= 2, "Tier 0 and tier 1 code is expected");
++                    if (_loaded.IsSubsetOf(_unloaded))
++                        return;
++                }
++                Assert.True(timeout.Elapsed < s_timeout, "Unloading of a code version was not reported");
++                Thread.Sleep(10);
++            }
++        }
++
++        protected override void OnEventSourceCreated(EventSource source)
++        {
++            if (source.Name == "Microsoft-Windows-DotNETRuntime")
++                EnableEvents(source, EventLevel.Verbose, JitKeyword | EndEnumerationKeyword);
++        }
++
++        protected override void OnEventWritten(EventWrittenEventArgs e)
++        {
++            bool isLoad = e.EventName is not null && e.EventName.StartsWith("MethodLoadVerbose", StringComparison.Ordinal);
++            bool isUnload = e.EventName is not null && e.EventName.StartsWith("MethodUnloadVerbose", StringComparison.Ordinal);
++            if ((!isLoad && !isUnload) ||
++                (string)e.Payload[e.PayloadNames.IndexOf("MethodName")] != nameof(Workload.CollectibleHotMethod))
++            {
++                return;
++            }
++
++            lock (_loaded)
++            {
++                (isLoad ? _loaded : _unloaded).Add((ulong)e.Payload[e.PayloadNames.IndexOf("MethodStartAddress")]);
++            }
++
++            uint tier = ((uint)e.Payload[e.PayloadNames.IndexOf("MethodFlags")] >> 7) & 7;
++            if (isLoad && tier == OptimizedTier1)
++                ReachedTier1.Set();
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static WeakReference PromoteHotMethod(HotMethodListener listener)
++    {
++        Assembly assembly = LoadCollectible(out AssemblyLoadContext context);
++        Func<int, int> hotMethod = GetWorkloadMethod(assembly, nameof(Workload.CollectibleHotMethod));
++
++        var timeout = Stopwatch.StartNew();
++        while (!listener.ReachedTier1.IsSet)
++        {
++            for (int i = 0; i < 100; i++)
++                Assert.Equal(i ^ 0x55, hotMethod(i));
++
++            Assert.True(timeout.Elapsed < s_timeout, "The method did not reach tier 1");
++            Thread.Sleep(10);
++        }
++
++        context.Unload();
++        return new WeakReference(context, trackResurrection: true);
++    }
++
++    [Fact]
++    [SkipOnCoreClr("Tier 1 code is discarded with JITMinOpts, the interpreter modes disable tiering",
++        RuntimeTestModes.JitMinOpts | RuntimeTestModes.InterpreterActive)]
++    public static void HotMethodIsPromoted()
++    {
++        using var listener = new HotMethodListener();
++        WaitForUnload(new List<WeakReference> { PromoteHotMethod(listener) });
++        listener.WaitForUnloadOfAllCodeVersions();
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static WeakReference LoadRunAndUnload(Random random)
++    {
++        // Around the call count threshold of 30, and well above
++        ReadOnlySpan<int> callCounts = [1, 29, 30, 31, 100];
++
++        Assembly assembly = LoadCollectible(out AssemblyLoadContext context);
++        Func<int, int> run = GetWorkloadMethod(assembly, nameof(Workload.Run));
++        for (int i = 0; i < 2; i++)
++        {
++            int calls = callCounts[random.Next(callCounts.Length)];
++            Assert.Equal(calls * Workload.ResultPerCall, run(calls));
++
++            // The tiering delay is 100 ms by default
++            Thread.Sleep(random.Next(130));
++        }
++
++        context.Unload();
++        return new WeakReference(context, trackResurrection: true);
++    }
++
++    private static void LoadRunAndUnloadRepeatedly(int seed, int iterations)
++    {
++        var random = new Random(seed);
++        var contexts = new List<WeakReference>();
++        for (int i = 0; i < iterations; i++)
++        {
++            contexts.Add(LoadRunAndUnload(random));
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++        WaitForUnload(contexts);
++    }
++
++    [Fact]
++    public static void UnloadDuringTiering() => LoadRunAndUnloadRepeatedly(seed: 1, iterations: 20);
++
++    // While a context is unloaded, methods of the other ones have to stay in the queues
++    [Fact]
++    public static void UnloadDuringTieringOnMultipleThreads()
++    {
++        Exception failure = null;
++        var threads = new Thread[4];
++        for (int i = 0; i < threads.Length; i++)
++        {
++            int seed = i + 2;
++            threads[i] = new Thread(() =>
++            {
++                try
++                {
++                    LoadRunAndUnloadRepeatedly(seed, iterations: 20);
++                }
++                catch (Exception e)
++                {
++                    failure = e;
++                }
++            });
++            threads[i].Start();
++        }
++
++        foreach (Thread thread in threads)
++            thread.Join();
++
++        Assert.Null(failure);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void RunSharedInstantiation(int calls, int delay, List<WeakReference> contexts)
++    {
++        // The method belongs to one context, and is instantiated over a type from the other one
++        Assembly methodAssembly = LoadCollectible(out AssemblyLoadContext methodContext);
++        Assembly typeAssembly = LoadCollectible(out AssemblyLoadContext typeContext);
++
++        Type operation = methodAssembly.GetType(typeof(Workload.Operation<>).FullName, throwOnError: true)
++            .MakeGenericType(typeAssembly.GetType(typeof(Workload.Value0).FullName, throwOnError: true));
++        var method = operation.GetMethod(nameof(Workload.Operation<int>.Static)).CreateDelegate<Func<int, int>>();
++        for (int i = 0; i < calls; i++)
++            Assert.Equal(i + 1, method(i));
++
++        Thread.Sleep(delay);
++
++        methodContext.Unload();
++        typeContext.Unload();
++        contexts.Add(new WeakReference(methodContext, trackResurrection: true));
++        contexts.Add(new WeakReference(typeContext, trackResurrection: true));
++    }
++
++    [Fact]
++    public static void UnloadInstantiationOverTypeFromOtherContext()
++    {
++        var contexts = new List<WeakReference>();
++        for (int i = 0; i < 10; i++)
++        {
++            RunSharedInstantiation(calls: i % 2 == 0 ? 1 : 100, delay: i * 15, contexts);
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++        WaitForUnload(contexts);
++    }
++}
+diff --git a/src/tests/baseservices/TieredCompilation/CollectibleAssemblies.csproj b/src/tests/baseservices/TieredCompilation/CollectibleAssemblies.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..85b2c050488cd9e310d729d98b228cb9236b2e03
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/CollectibleAssemblies.csproj
+@@ -0,0 +1,20 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable and collectible AssemblyLoadContext -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>true</Optimize>
++    <!-- Tiered compilation is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Needs the JIT and threads -->
++    <DisableProjectBuild Condition="'$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</DisableProjectBuild>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_TieredCompilation" Value="1" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="CollectibleAssemblies.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/TieredCompilation/McjInstructionSets.cs b/src/tests/baseservices/TieredCompilation/McjInstructionSets.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..42de82855c094cec6b0a1f079798e2517ebe8b44
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInstructionSets.cs
+@@ -0,0 +1,117 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Collections.Specialized;
++using System.Diagnostics;
++using System.IO;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Threading;
++
++// The ReadyToRun code of the library requires an instruction set that is disabled when the test runs, so the runtime must not use that
++// code. Records a multi-core JIT profile in one process, plays it back in another one, and checks that the multi-core JIT thread
++// doesn't use it either.
++public static class McjInstructionSets
++{
++    private const int Pass = 100;
++
++    public static int Main(string[] args)
++    {
++        if (args.Length != 0)
++        {
++            return RunScenario(args[0], args[1]);
++        }
++
++        string profile = $"McjInstructionSets.{Environment.ProcessId}.mcj";
++        try
++        {
++            bool passed = RunProcess("record", profile);
++            passed &= File.Exists(profile);
++            passed &= RunProcess("play", profile);
++            return passed ? Pass : 1;
++        }
++        finally
++        {
++            File.Delete(profile);
++        }
++    }
++
++    private static bool RunProcess(string scenario, string profile)
++    {
++        string corerun = Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), OperatingSystem.IsWindows() ? "corerun.exe" : "corerun");
++        ProcessStartInfo startInfo = new(corerun);
++        // The project file compiles the library in this directory with ReadyToRun
++        startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "r2r", "McjInstructionSets.dll"));
++        startInfo.ArgumentList.Add(scenario);
++        startInfo.ArgumentList.Add(profile);
++
++        startInfo.Environment[RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "DOTNET_EnableArm64Dp" : "DOTNET_EnableAVX2"] = "0";
++        // Some test runs disable ReadyToRun code
++        startInfo.Environment["DOTNET_ReadyToRun"] = "1";
++        // Don't depend on the number of processors, or on how long the process runs. The values are hexadecimal.
++        startInfo.Environment["DOTNET_MultiCoreJitMinNumCpus"] = "1";
++        startInfo.Environment["DOTNET_MultiCoreJitProfileWriteDelay"] = "64";
++
++        using Process process = Process.Start(startInfo);
++        process.WaitForExit();
++        Console.WriteLine($"{scenario}: exit code {process.ExitCode}");
++        return process.ExitCode == Pass;
++    }
++
++    private static int RunScenario(string scenario, string profile)
++    {
++        bool play = scenario == "play";
++
++        // Compile the code used for the measurement
++        CountCompiledMethods(static () => false, out _);
++
++        ProfileOptimization.SetProfileRoot(Environment.CurrentDirectory);
++        ProfileOptimization.StartProfile(profile);
++
++        if (play && !WaitForPlayback())
++        {
++            Console.WriteLine($"{scenario}: the multi-core JIT thread didn't get to the end of the profile");
++            return 1;
++        }
++
++        long methods = CountCompiledMethods(UseLibrary, out bool isSupported);
++        if (!play)
++        {
++            UseLastAssembly();
++        }
++
++        // Stop, this also writes the recorded profile
++        ProfileOptimization.StartProfile(null);
++
++        Console.WriteLine($"{scenario}: the main thread compiled {methods} methods, the code of the library {(isSupported ? "uses" : "doesn't use")} the disabled instruction set");
++
++        // While recording, the main thread compiles UseLibrary and the three methods of the library
++        return !isSupported && (play ? methods == 0 : methods >= 4) ? Pass : 1;
++    }
++
++    // Use the results of all methods: if the runtime checks the image only before the eager fixups run, only the first method is wrong
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static bool UseLibrary()
++        => McjInstructionSetsLib.Method1() | McjInstructionSetsLib.Method2() | McjInstructionSetsLib.Method3();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Func<bool> func, out bool result)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        result = func();
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++
++    // Nothing else in this test uses the assembly of NameValueCollection. The runtime loads it when it compiles this method.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Type UseLastAssembly() => typeof(NameValueCollection);
++
++    // The multi-core JIT thread goes through the profile in the recorded order. UseLastAssembly is called at the end of the recording,
++    // so when the thread loads that assembly, it is done with the methods of the library.
++    private static bool WaitForPlayback()
++        => SpinWait.SpinUntil(
++            () => Array.Exists(AppDomain.CurrentDomain.GetAssemblies(), a => a.GetName().Name == "System.Collections.Specialized"),
++            TimeSpan.FromMinutes(1));
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjInstructionSets.csproj b/src/tests/baseservices/TieredCompilation/McjInstructionSets.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..a25accec132234b47690cb3145c078b71b4e18fc
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInstructionSets.csproj
+@@ -0,0 +1,58 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needs an explicit Main, the test starts itself with arguments -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <!-- Starts corerun -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <!-- The test knows an instruction set to disable only for these architectures -->
++    <CLRTestTargetUnsupported Condition="'$(TargetArchitecture)' != 'x64' and '$(TargetArchitecture)' != 'arm64'">true</CLRTestTargetUnsupported>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Starts several processes, which takes too long with GC stress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++    <!-- Some interpreter modes disable ReadyToRun code -->
++    <InterpreterIncompatible>true</InterpreterIncompatible>
++    <!-- Counts the methods that the main thread compiles, and compiles the library with ReadyToRun itself -->
++    <CrossGenTest>false</CrossGenTest>
++    <LibInstructionSet>avx2</LibInstructionSet>
++    <LibInstructionSet Condition="'$(TargetArchitecture)' == 'arm64'">dotprod</LibInstructionSet>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjInstructionSets.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="McjInstructionSetsLib.csproj" />
++  </ItemGroup>
++  <PropertyGroup>
++    <CLRTestBatchPreCommands><![CDATA[
++$(CLRTestBatchPreCommands)
++if not exist r2r mkdir r2r
++copy /y McjInstructionSets.dll r2r
++
++REM Suppress some DOTNET variables for the duration of Crossgen2 execution
++setlocal
++set "DOTNET_GCName="
++set "DOTNET_GCStress="
++set "DOTNET_HeapVerify="
++set "DOTNET_ReadyToRun="
++
++"%CORE_ROOT%\crossgen2\crossgen2.exe" --instruction-set:$(LibInstructionSet) --out r2r\McjInstructionSetsLib.dll McjInstructionSetsLib.dll -r %CORE_ROOT%\*.dll || exit /b 1
++
++endlocal
++]]></CLRTestBatchPreCommands>
++    <CLRTestBashPreCommands><![CDATA[
++$(CLRTestBashPreCommands)
++mkdir -p r2r
++cp McjInstructionSets.dll r2r
++
++# Suppress some DOTNET variables for the duration of Crossgen2 execution
++export -n DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
++
++"$CORE_ROOT/crossgen2/crossgen2" --instruction-set:$(LibInstructionSet) --out r2r/McjInstructionSetsLib.dll McjInstructionSetsLib.dll -r $CORE_ROOT/*.dll || exit 1
++
++export DOTNET_GCName DOTNET_GCStress DOTNET_HeapVerify DOTNET_ReadyToRun
++]]></CLRTestBashPreCommands>
++  </PropertyGroup>
++</Project>
+diff --git a/src/tests/baseservices/TieredCompilation/McjInstructionSetsLib.cs b/src/tests/baseservices/TieredCompilation/McjInstructionSetsLib.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b159e7fd647fb9a748b294874a93fc0cc2d8d3f
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInstructionSetsLib.cs
+@@ -0,0 +1,18 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System.Runtime.CompilerServices;
++using System.Runtime.Intrinsics.Arm;
++using System.Runtime.Intrinsics.X86;
++
++public static class McjInstructionSetsLib
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static bool Method1() => Avx2.IsSupported || Dp.IsSupported;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static bool Method2() => Avx2.IsSupported || Dp.IsSupported;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static bool Method3() => Avx2.IsSupported || Dp.IsSupported;
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjInstructionSetsLib.csproj b/src/tests/baseservices/TieredCompilation/McjInstructionSetsLib.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..da47087f57d38d90f0668de71e67bba8ef8e4a0b
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjInstructionSetsLib.csproj
+@@ -0,0 +1,9 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjInstructionSetsLib.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/TieredCompilation/McjLoadContexts.cs b/src/tests/baseservices/TieredCompilation/McjLoadContexts.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b193a953acb273f209d2df1cfd2b90ae44b3c764
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjLoadContexts.cs
+@@ -0,0 +1,253 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Collections.Specialized;
++using System.Diagnostics;
++using System.IO;
++using System.Reflection;
++using System.Reflection.Emit;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Runtime.Loader;
++using System.Threading;
++
++// Records a multi-core JIT profile in one process and plays it back in another one. The application has two copies of a library, one
++// in the load context of the profile and one in another load context. Checks that only copies in the load context of the profile and in
++// the default one are recorded and played back, and that the other one doesn't stop playback.
++public static class McjLoadContexts
++{
++    private const int Pass = 100;
++    private const string LibName = "McjLoadContextsLib";
++
++    // Run, Method, Generic<int>, Generic<Struct>, AppGeneric<Struct>
++    private const int LibMethods = 5;
++
++    // RunOther, OtherMethod
++    private const int OtherLibMethods = 2;
++
++    public static int Main(string[] args)
++    {
++        if (args.Length != 0)
++        {
++            return RunScenario(args[0], args[1], args[2]);
++        }
++
++        string profile = $"McjLoadContexts.{Environment.ProcessId}.mcj";
++        string lib = $"McjLoadContexts.{Environment.ProcessId}.bin";
++        try
++        {
++            // The name of the file does not match the name of the library, so only the Resolving handler can find it by name
++            CreateLib(lib);
++
++            bool passed = true;
++
++            // The profile is started for the default load context
++            passed &= RunProcess("default-record", profile, lib);
++            passed &= File.Exists(profile);
++            // The player loads its copy, the other one is loaded after playback
++            passed &= RunProcess("default-play", profile, lib);
++            // The other copy is loaded before playback
++            passed &= RunProcess("default-play-otherfirst", profile, lib);
++
++            // The profile is started for a custom load context
++            File.Delete(profile);
++            passed &= RunProcess("custom-record", profile, lib);
++            passed &= File.Exists(profile);
++            // Both copies are loaded before playback
++            passed &= RunProcess("custom-play-otherfirst", profile, lib);
++
++            // The same, but the other copy is in the default load context, so both are recorded and played back. The application calls
++            // other methods of that copy, so this fails if the player confuses the copies.
++            File.Delete(profile);
++            passed &= RunProcess("both-record", profile, lib);
++            passed &= File.Exists(profile);
++            passed &= RunProcess("both-play-otherfirst", profile, lib);
++            passed &= RunProcess("both-play-ownfirst", profile, lib);
++            // The player has to load the copy in the default load context, although the copy in the load context of the profile has the
++            // same name and is already loaded
++            passed &= RunProcess("both-play-ownonly", profile, lib);
++
++            return passed ? Pass : 1;
++        }
++        finally
++        {
++            File.Delete(lib);
++            File.Delete(profile);
++        }
++    }
++
++    private static bool RunProcess(string scenario, string profile, string lib)
++    {
++        string corerun = Path.Combine(Environment.GetEnvironmentVariable("CORE_ROOT"), OperatingSystem.IsWindows() ? "corerun.exe" : "corerun");
++        ProcessStartInfo startInfo = new(corerun);
++        startInfo.ArgumentList.Add(typeof(McjLoadContexts).Assembly.Location);
++        startInfo.ArgumentList.Add(scenario);
++        startInfo.ArgumentList.Add(profile);
++        startInfo.ArgumentList.Add(lib);
++
++        // Don't depend on the number of processors, or on how long the process runs. The values are hexadecimal.
++        startInfo.Environment["DOTNET_MultiCoreJitMinNumCpus"] = "1";
++        startInfo.Environment["DOTNET_MultiCoreJitProfileWriteDelay"] = "64";
++        if (!scenario.EndsWith("-record"))
++        {
++            // Don't replace the profile, so that later scenarios play back the recorded one
++            startInfo.Environment["DOTNET_MultiCoreJitNoProfileGather"] = "1";
++        }
++
++        using Process process = Process.Start(startInfo);
++        process.WaitForExit();
++        Console.WriteLine($"{scenario}: exit code {process.ExitCode}");
++        return process.ExitCode == Pass;
++    }
++
++    private static int RunScenario(string scenario, string profile, string lib)
++    {
++        bool play = !scenario.EndsWith("-record");
++        string path = Path.GetFullPath(lib);
++        bool both = scenario.StartsWith("both");
++        AssemblyLoadContext own = scenario.StartsWith("default") ? AssemblyLoadContext.Default : new AssemblyLoadContext("own");
++        AssemblyLoadContext other = both ? AssemblyLoadContext.Default : new AssemblyLoadContext("other");
++        string otherMethod = both ? "RunOther" : "Run";
++        if (!scenario.StartsWith("custom"))
++        {
++            // The player can load the copy that belongs to the default load context
++            AssemblyLoadContext.Default.Resolving += (context, name) => name.Name == LibName ? context.LoadFromAssemblyPath(path) : null;
++        }
++
++        // Compile the code used for the measurement
++        CountCompiledMethods(static () => 0, out _);
++
++        Func<int> otherRun = null;
++        Func<int> ownRun = null;
++        if (scenario.EndsWith("-ownfirst"))
++        {
++            // The opposite order of the recording
++            ownRun = LoadLib(own, path);
++            otherRun = LoadLib(other, path, otherMethod);
++        }
++        else if (scenario.EndsWith("-ownonly"))
++        {
++            ownRun = LoadLib(own, path);
++        }
++        else if (scenario.EndsWith("-otherfirst"))
++        {
++            otherRun = LoadLib(other, path, otherMethod);
++            if (own != AssemblyLoadContext.Default)
++            {
++                ownRun = LoadLib(own, path);
++            }
++        }
++
++        own.SetProfileOptimizationRoot(Environment.CurrentDirectory);
++        own.StartProfileOptimization(profile);
++
++        if (play && !WaitForPlayback())
++        {
++            Console.WriteLine($"{scenario}: the multi-core JIT thread didn't get to the end of the profile");
++            return 1;
++        }
++
++        otherRun ??= LoadLib(other, path, otherMethod);
++        ownRun ??= LoadLib(own, path);
++        long otherMethods = CountCompiledMethods(otherRun, out int otherResult);
++        long ownMethods = CountCompiledMethods(ownRun, out int ownResult);
++        long appMethods = CountCompiledMethods(AppMethod, out int appResult);
++        if (!play)
++        {
++            UseLastAssembly();
++        }
++
++        // Stop, this also writes the recorded profile
++        own.StartProfileOptimization(null);
++
++        Console.WriteLine($"{scenario}: the main thread compiled {ownMethods} methods of the copy in the load context of the profile, " +
++            $"{otherMethods} methods of the other copy, {appMethods} methods of the app");
++
++        bool passed = ownResult == 4 && otherResult == (both ? 1 : 4) && appResult == 1;
++        passed &= play ? ownMethods == 0 : ownMethods >= LibMethods;
++        passed &= play && both ? otherMethods == 0 : otherMethods >= (both ? OtherLibMethods : LibMethods);
++        passed &= (appMethods == 0) == play;
++        return passed ? Pass : 1;
++    }
++
++    // public struct Struct { }
++    // public static int Run() => Generic<int>() + Generic<Struct>() + McjLoadContexts.AppGeneric<Struct>() + Method();
++    // public static int RunOther() => OtherMethod();
++    private static void CreateLib(string path)
++    {
++        PersistedAssemblyBuilder assembly = new(new AssemblyName(LibName), typeof(object).Assembly);
++        ModuleBuilder module = assembly.DefineDynamicModule(LibName);
++        TypeBuilder structType = module.DefineType("Struct", TypeAttributes.Public | TypeAttributes.Sealed, typeof(ValueType), PackingSize.Unspecified, 1);
++        TypeBuilder type = module.DefineType(LibName, TypeAttributes.Public);
++
++        MethodBuilder method = type.DefineMethod("Method", MethodAttributes.Private | MethodAttributes.Static, typeof(int), null);
++        method.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        ILGenerator il = method.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder otherMethod = type.DefineMethod("OtherMethod", MethodAttributes.Private | MethodAttributes.Static, typeof(int), null);
++        otherMethod.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        il = otherMethod.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder runOther = type.DefineMethod("RunOther", MethodAttributes.Public | MethodAttributes.Static, typeof(int), null);
++        il = runOther.GetILGenerator();
++        il.Emit(OpCodes.Call, otherMethod);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder generic = type.DefineMethod("Generic", MethodAttributes.Private | MethodAttributes.Static);
++        generic.DefineGenericParameters("T");
++        generic.SetReturnType(typeof(int));
++        generic.SetImplementationFlags(MethodImplAttributes.NoInlining);
++        il = generic.GetILGenerator();
++        il.Emit(OpCodes.Ldc_I4_1);
++        il.Emit(OpCodes.Ret);
++
++        MethodBuilder run = type.DefineMethod("Run", MethodAttributes.Public | MethodAttributes.Static, typeof(int), null);
++        il = run.GetILGenerator();
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(typeof(int)));
++        il.Emit(OpCodes.Call, generic.MakeGenericMethod(structType));
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Call, typeof(McjLoadContexts).GetMethod(nameof(AppGeneric)).MakeGenericMethod(structType));
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Call, method);
++        il.Emit(OpCodes.Add);
++        il.Emit(OpCodes.Ret);
++
++        structType.CreateType();
++        type.CreateType();
++        assembly.Save(path);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Func<int> LoadLib(AssemblyLoadContext context, string path, string method = "Run")
++        => context.LoadFromAssemblyPath(path).GetType(LibName).GetMethod(method).CreateDelegate<Func<int>>();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int AppMethod() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public static int AppGeneric<T>() => 1;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static long CountCompiledMethods(Func<int> func, out int result)
++    {
++        long before = JitInfo.GetCompiledMethodCount(currentThread: true);
++        result = func();
++        return JitInfo.GetCompiledMethodCount(currentThread: true) - before;
++    }
++
++    // Nothing else in this test uses the assembly of NameValueCollection. The runtime loads it when it compiles this method.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Type UseLastAssembly() => typeof(NameValueCollection);
++
++    // The multi-core JIT thread goes through the profile in the recorded order. UseLastAssembly is called at the end of the recording,
++    // so when the thread loads that assembly, it is done with all other methods.
++    private static bool WaitForPlayback()
++        => SpinWait.SpinUntil(
++            () => Array.Exists(AppDomain.CurrentDomain.GetAssemblies(), a => a.GetName().Name == "System.Collections.Specialized"),
++            TimeSpan.FromMinutes(1));
++}
+diff --git a/src/tests/baseservices/TieredCompilation/McjLoadContexts.csproj b/src/tests/baseservices/TieredCompilation/McjLoadContexts.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5d531cb1ebc5def85d8ca7d2e15fb1282bcdaf6
+--- /dev/null
++++ b/src/tests/baseservices/TieredCompilation/McjLoadContexts.csproj
+@@ -0,0 +1,19 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needs an explicit Main, the test starts itself with arguments -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <OutputType>Exe</OutputType>
++    <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
++    <Optimize>true</Optimize>
++    <!-- Starts corerun -->
++    <CLRTestTargetUnsupported Condition="'$(TargetsMobile)' == 'true'">true</CLRTestTargetUnsupported>
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <!-- Starts several processes, which takes too long with GC stress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++    <!-- Counts the methods that the main thread compiles -->
++    <CrossGenTest>false</CrossGenTest>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="McjLoadContexts.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/profiler/native/CMakeLists.txt b/src/tests/profiler/native/CMakeLists.txt
+index e143543a78bd8b6b6df5e281bf008627245b9b81..27caa9df6451de13a4747b1fd84a6079b662a533 100644
+--- a/src/tests/profiler/native/CMakeLists.txt
++++ b/src/tests/profiler/native/CMakeLists.txt
+@@ -39,6 +39,7 @@ set(SOURCES
+     rejitprofiler/rejitprofiler.cpp
+     rejitprofiler/ilrewriter.cpp
+     rejitprofiler/sigparse.cpp
++    rejitcollectible/rejitcollectible.cpp
+     releaseondetach/releaseondetach.cpp
+     runtimeasyncapis/runtimeasyncapisprofiler.cpp
+     runtimeasynctypes/runtimeasynctypesprofiler.cpp
+diff --git a/src/tests/profiler/native/classfactory.cpp b/src/tests/profiler/native/classfactory.cpp
+index 00cdb9fb3c8a4a34ee54f07e1e89458eac53b62b..502461c57d53bad04141ad83ef3413433529f5a2 100644
+--- a/src/tests/profiler/native/classfactory.cpp
++++ b/src/tests/profiler/native/classfactory.cpp
+@@ -20,6 +20,7 @@
+ #include "metadatagetdispenser/metadatagetdispenser.h"
+ #include "nullprofiler/nullprofiler.h"
+ #include "rejitprofiler/rejitprofiler.h"
++#include "rejitcollectible/rejitcollectible.h"
+ #include "releaseondetach/releaseondetach.h"
+ #include "runtimeasyncapis/runtimeasyncapisprofiler.h"
+ #include "runtimeasynctypes/runtimeasynctypesprofiler.h"
+@@ -94,6 +95,10 @@ HRESULT STDMETHODCALLTYPE ClassFactory::CreateInstance(IUnknown *pUnkOuter, REFI
+     {
+         profiler = new ReJITProfiler();
+     }
++    else if (clsid == ReJITCollectibleProfiler::GetClsid())
++    {
++        profiler = new ReJITCollectibleProfiler();
++    }
+     else if (clsid == EventPipeReadingProfiler::GetClsid())
+     {
+         profiler = new EventPipeReadingProfiler();
+diff --git a/src/tests/profiler/native/profiler.def b/src/tests/profiler/native/profiler.def
+index f98e523f4359ca8eb407bbadbb3a150cc6990e0c..59f9d599a3e8767a1b4c1fc0bb9781e0d80a7620 100644
+--- a/src/tests/profiler/native/profiler.def
++++ b/src/tests/profiler/native/profiler.def
+@@ -9,4 +9,5 @@ EXPORTS
+             SwitchJitOptimization   PRIVATE
+             SwitchInlining  PRIVATE
+             GetInlineCount          PRIVATE
++            RequestReJITOfTargets   PRIVATE
+ 
+diff --git a/src/tests/profiler/native/rejitcollectible/rejitcollectible.cpp b/src/tests/profiler/native/rejitcollectible/rejitcollectible.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..54b0fcf2dc81dd00db4b2261d1758dc58ae38f2c
+--- /dev/null
++++ b/src/tests/profiler/native/rejitcollectible/rejitcollectible.cpp
+@@ -0,0 +1,170 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++#include "rejitcollectible.h"
++
++#include <iterator>
++#include <thread>
++#include <vector>
++
++ReJITCollectibleProfiler* ReJITCollectibleProfiler::Instance = nullptr;
++
++ReJITCollectibleProfiler::ReJITCollectibleProfiler() :
++    Profiler(),
++    _failures(0),
++    _rejits(0)
++{
++}
++
++GUID ReJITCollectibleProfiler::GetClsid()
++{
++    // {D2A3B0C5-6E0B-4C52-9B53-0F6E2E8B7A41}
++    GUID clsid = { 0xD2A3B0C5, 0x6E0B, 0x4C52, { 0x9B, 0x53, 0x0F, 0x6E, 0x2E, 0x8B, 0x7A, 0x41 } };
++    return clsid;
++}
++
++HRESULT ReJITCollectibleProfiler::Initialize(IUnknown* pICorProfilerInfoUnk)
++{
++    HRESULT hr = Profiler::Initialize(pICorProfilerInfoUnk);
++    if (FAILED(hr))
++    {
++        printf("FAIL: Profiler::Initialize failed with hr=0x%x\n", hr);
++        return hr;
++    }
++
++    Instance = this;
++
++    hr = pCorProfilerInfo->SetEventMask2(COR_PRF_ENABLE_REJIT | COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_MONITOR_MODULE_LOADS, 0);
++    if (FAILED(hr))
++    {
++        printf("FAIL: SetEventMask2 failed with hr=0x%x\n", hr);
++        _failures++;
++    }
++
++    return hr;
++}
++
++HRESULT ReJITCollectibleProfiler::Shutdown()
++{
++    Profiler::Shutdown();
++
++    if (_failures == 0 && _rejits != 0)
++    {
++        printf("PROFILER TEST PASSES\n");
++    }
++    else
++    {
++        printf("FAIL: failures=%d, calls to GetReJITParameters=%d\n", _failures.load(), _rejits.load());
++    }
++    fflush(stdout);
++
++    return S_OK;
++}
++
++HRESULT ReJITCollectibleProfiler::ModuleUnloadStarted(ModuleID moduleId)
++{
++    SHUTDOWNGUARD();
++
++    std::lock_guard<std::mutex> lock(_targetsLock);
++    for (auto target = _targets.begin(); target != _targets.end();)
++    {
++        target = target->first == moduleId ? _targets.erase(target) : std::next(target);
++    }
++    return S_OK;
++}
++
++HRESULT ReJITCollectibleProfiler::JITCompilationFinished(FunctionID functionId, HRESULT hrStatus, BOOL fIsSafeToBlock)
++{
++    SHUTDOWNGUARD();
++
++    String name = GetFunctionIDName(functionId);
++    const String prefix = WCHAR("Target");
++    if (name.Length() < prefix.Length())
++    {
++        return S_OK;
++    }
++    for (size_t i = 0; i < prefix.Length(); i++)
++    {
++        if (name[i] != prefix[i])
++        {
++            return S_OK;
++        }
++    }
++
++    ModuleID moduleId;
++    mdToken token;
++    HRESULT hr = pCorProfilerInfo->GetFunctionInfo(functionId, NULL, &moduleId, &token);
++    if (FAILED(hr))
++    {
++        printf("FAIL: GetFunctionInfo failed with hr=0x%x\n", hr);
++        _failures++;
++        return S_OK;
++    }
++
++    if (EndsWith(GetModuleIDName(moduleId), WCHAR("rejitcollectible.dll")))
++    {
++        std::lock_guard<std::mutex> lock(_targetsLock);
++        _targets.insert({ moduleId, token });
++    }
++    return S_OK;
++}
++
++HRESULT ReJITCollectibleProfiler::GetReJITParameters(ModuleID moduleId, mdMethodDef methodId, ICorProfilerFunctionControl* pFunctionControl)
++{
++    SHUTDOWNGUARD();
++
++    _rejits++;
++
++    // The original methods return 1, return 2 instead
++    const BYTE body[] = { (2 << 2) | 2 /* CorILMethod_TinyFormat with a code size of 2 */, 0x18 /* ldc.i4.2 */, 0x2A /* ret */ };
++    HRESULT hr = pFunctionControl->SetILFunctionBody(sizeof(body), body);
++    if (FAILED(hr))
++    {
++        printf("FAIL: SetILFunctionBody failed with hr=0x%x\n", hr);
++        _failures++;
++    }
++    return hr;
++}
++
++HRESULT ReJITCollectibleProfiler::ReJITError(ModuleID moduleId, mdMethodDef methodId, FunctionID functionId, HRESULT hrStatus)
++{
++    SHUTDOWNGUARD();
++
++    if (hrStatus != CORPROF_E_FUNCTION_IS_COLLECTIBLE)
++    {
++        printf("FAIL: unexpected ReJIT error 0x%x for method 0x%x\n", hrStatus, methodId);
++        _failures++;
++    }
++    return S_OK;
++}
++
++HRESULT ReJITCollectibleProfiler::RequestReJITOfTargets()
++{
++    std::vector<ModuleID> modules;
++    std::vector<mdMethodDef> methods;
++    {
++        std::lock_guard<std::mutex> lock(_targetsLock);
++        for (const auto& target : _targets)
++        {
++            modules.push_back(target.first);
++            methods.push_back(target.second);
++        }
++    }
++
++    HRESULT hr = pCorProfilerInfo->RequestReJIT((ULONG)modules.size(), modules.data(), methods.data());
++    if (FAILED(hr))
++    {
++        printf("FAIL: RequestReJIT failed with hr=0x%x\n", hr);
++        _failures++;
++    }
++    return hr;
++}
++
++extern "C" EXPORT HRESULT STDMETHODCALLTYPE RequestReJITOfTargets()
++{
++    // RequestReJIT() can't be called on a managed thread outside a callback
++    HRESULT hr = E_FAIL;
++    std::thread thread([&hr]() { hr = ReJITCollectibleProfiler::Instance->RequestReJITOfTargets(); });
++    thread.join();
++    return hr;
++}
+diff --git a/src/tests/profiler/native/rejitcollectible/rejitcollectible.h b/src/tests/profiler/native/rejitcollectible/rejitcollectible.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..10bf17a3b001db6aafe2611cd638752508240d4c
+--- /dev/null
++++ b/src/tests/profiler/native/rejitcollectible/rejitcollectible.h
+@@ -0,0 +1,36 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++#pragma once
++
++#include "../profiler.h"
++
++#include <atomic>
++#include <mutex>
++#include <set>
++#include <utility>
++
++// Requests ReJIT of the methods whose name starts with "Target" when the profilee asks for it
++class ReJITCollectibleProfiler : public Profiler
++{
++public:
++    static ReJITCollectibleProfiler* Instance;
++
++    ReJITCollectibleProfiler();
++
++    static GUID GetClsid();
++    HRESULT STDMETHODCALLTYPE Initialize(IUnknown* pICorProfilerInfoUnk) override;
++    HRESULT STDMETHODCALLTYPE Shutdown() override;
++    HRESULT STDMETHODCALLTYPE ModuleUnloadStarted(ModuleID moduleId) override;
++    HRESULT STDMETHODCALLTYPE JITCompilationFinished(FunctionID functionId, HRESULT hrStatus, BOOL fIsSafeToBlock) override;
++    HRESULT STDMETHODCALLTYPE GetReJITParameters(ModuleID moduleId, mdMethodDef methodId, ICorProfilerFunctionControl* pFunctionControl) override;
++    HRESULT STDMETHODCALLTYPE ReJITError(ModuleID moduleId, mdMethodDef methodId, FunctionID functionId, HRESULT hrStatus) override;
++
++    HRESULT RequestReJITOfTargets();
++
++private:
++    std::mutex _targetsLock;
++    std::set<std::pair<ModuleID, mdMethodDef>> _targets;
++    std::atomic<int> _failures;
++    std::atomic<int> _rejits;
++};
+diff --git a/src/tests/profiler/rejitcollectible/rejitcollectible.cs b/src/tests/profiler/rejitcollectible/rejitcollectible.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8141910df8fff52c6601a2e84e73d8e4d77b87b6
+--- /dev/null
++++ b/src/tests/profiler/rejitcollectible/rejitcollectible.cs
+@@ -0,0 +1,124 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Runtime.Loader;
++using System.Threading;
++
++namespace Profiler.Tests
++{
++    // ReJIT is not supported for methods with a collectible lifetime, the runtime must keep using the original IL for them. The
++    // methods take part in tiered compilation, so there are different versions of their native code.
++    public class RejitCollectible
++    {
++        private static readonly Guid ProfilerGuid = new("D2A3B0C5-6E0B-4C52-9B53-0F6E2E8B7A41");
++
++        public struct Value { }
++        public struct ValueUsedAfterReJIT { }
++
++        // Returns 2 when rejitted by the profiler
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public static int Target() => 1;
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public static int TargetGeneric<T>() => 1;
++
++        // Enough calls for tier 1
++        public static int CallTarget()
++        {
++            int result = Target();
++            for (int i = 0; i < 100; i++)
++            {
++                if (Target() != result)
++                    return -1;
++            }
++            return result;
++        }
++
++        public static int CallTargetGeneric<T>()
++        {
++            int result = TargetGeneric<T>();
++            for (int i = 0; i < 100; i++)
++            {
++                if (TargetGeneric<T>() != result)
++                    return -1;
++            }
++            return result;
++        }
++
++        [DllImport("Profiler")]
++        private static extern int RequestReJITOfTargets();
++
++        private static Func<int> GetCollectible(Type type, string name) => type.GetMethod(name).CreateDelegate<Func<int>>();
++
++        private static Func<int> GetGeneric(Type typeArgument) =>
++            typeof(RejitCollectible).GetMethod(nameof(CallTargetGeneric)).MakeGenericMethod(typeArgument).CreateDelegate<Func<int>>();
++
++        private static void Check(string name, int expected, int actual)
++        {
++            if (expected != actual)
++                throw new Exception($"{name}: expected {expected}, got {actual}");
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        private static WeakReference RequestReJITAndUnload(bool isFirst)
++        {
++            var context = new AssemblyLoadContext("rejitcollectible", isCollectible: true);
++            Type collectible = context.LoadFromAssemblyPath(Assembly.GetExecutingAssembly().Location).GetType(typeof(RejitCollectible).FullName);
++
++            Func<int> target = GetCollectible(collectible, nameof(CallTarget));
++            Func<int> genericOverCollectible = GetGeneric(collectible.GetNestedType(nameof(Value)));
++            Check("collectible method before ReJIT", 1, target());
++            Check("instantiation over a collectible type before ReJIT", 1, genericOverCollectible());
++            Check("not collectible method before ReJIT", isFirst ? 1 : 2, CallTarget());
++            Check("not collectible instantiation before ReJIT", isFirst ? 1 : 2, CallTargetGeneric<Value>());
++
++            Check("RequestReJIT", 0, RequestReJITOfTargets());
++
++            for (int i = 0; i < 4; i++)
++            {
++                Check("collectible method", 1, target());
++                Check("instantiation over a collectible type", 1, genericOverCollectible());
++                Check("not collectible method", 2, CallTarget());
++                Check("not collectible instantiation", 2, CallTargetGeneric<Value>());
++
++                // Let the background thread promote the methods to tier 1
++                Thread.Sleep(150);
++            }
++
++            Check("new instantiation over a collectible type", 1, GetGeneric(collectible.GetNestedType(nameof(ValueUsedAfterReJIT)))());
++
++            context.Unload();
++            return new WeakReference(context, trackResurrection: true);
++        }
++
++        private static int RunTest()
++        {
++            for (int i = 0; i < 3; i++)
++            {
++                WeakReference context = RequestReJITAndUnload(isFirst: i == 0);
++                for (int j = 0; context.IsAlive && j < 100; j++)
++                {
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
++                    Thread.Sleep(10);
++                }
++                Check("contexts alive", 0, context.IsAlive ? 1 : 0);
++            }
++            return 100;
++        }
++
++        public static int Main(string[] args)
++        {
++            if (args.Length > 0 && args[0].Equals("RunTest", StringComparison.OrdinalIgnoreCase))
++                return RunTest();
++
++            return ProfilerTestRunner.Run(profileePath: Assembly.GetExecutingAssembly().Location,
++                                          testName: "ReJITCollectible",
++                                          profilerClsid: ProfilerGuid);
++        }
++    }
++}
+diff --git a/src/tests/profiler/rejitcollectible/rejitcollectible.csproj b/src/tests/profiler/rejitcollectible/rejitcollectible.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a24729dc529cc937cf8b628da176a4401fa7d44
+--- /dev/null
++++ b/src/tests/profiler/rejitcollectible/rejitcollectible.csproj
+@@ -0,0 +1,22 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <TargetFrameworkIdentifier>.NETCoreApp</TargetFrameworkIdentifier>
++    <OutputType>exe</OutputType>
++    <Optimize>true</Optimize>
++    <!-- The profiler finds the methods in JITCompilationFinished -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- This test provides no interesting scenarios for GCStress -->
++    <GCStressIncompatible>true</GCStressIncompatible>
++    <!-- The test launches a secondary process and process launch creates
++    an infinite event loop in the SocketAsyncEngine on Linux. Since
++    runincontext loads even framework assemblies into the unloadable
++    context, locals in this loop prevent unloading -->
++    <UnloadabilityIncompatible>true</UnloadabilityIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++    <ProjectReference Include="../common/profiler_common.csproj" />
++    <NativeProjectReference Include="$(MSBuildThisFileDirectory)/../native/CMakeLists.txt" />
++  </ItemGroup>
++</Project>

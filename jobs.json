@@ -1,12 +1,22 @@
 [
  {
-  "task": "next47-speed",
+  "task": "open-prs-1229",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "next47-tests",
+  "task": "open-prs-1229",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "open-prs-1229-release",
   "arch": "x64",
   "os": "windows-2022"
+ },
+ {
+  "task": "open-prs-1229-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
  }
 ]
