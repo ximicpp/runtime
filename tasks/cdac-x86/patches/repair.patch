@@ -1,0 +1,96 @@
+diff --git a/docs/design/datacontracts/GCInfo.md b/docs/design/datacontracts/GCInfo.md
+index 212cbe8aa..34ddf5112 100644
+--- a/docs/design/datacontracts/GCInfo.md
++++ b/docs/design/datacontracts/GCInfo.md
+@@ -753,6 +753,8 @@ For encodings without interruptible ranges (`HAS_INTERRUPTIBLE_RANGES` is false,
+ - **Scratch stack slots**: Only reported for the active/leaf frame (slots in the outgoing/scratch area).
+ - **FP-based-only mode** (`ReportFPBasedSlotsOnly`): Only frame-register-relative stack slots are reported; all register slots and non-frame-relative stack slots are skipped.
+ 
++**x86**: The x86 encoding has no safe point table, but it follows the same idea. An `ExecutionAborted` frame reports nothing in partially interruptible code. In fully interruptible code it reports its stack locals, but no pushed arguments and no registers, except the register that holds `this`. The lifetimes of tracked stack locals are checked at the instruction offset itself; for other frames that aren't active they are checked one byte before it.
++
+ #### API Implementations
+ 
+ All APIs use lazy decoding — the GCInfo bitstream is decoded up to the required point on first access, and cached for subsequent calls.
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/GCInfo/X86/GCInfo.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/GCInfo/X86/GCInfo.cs
+index 45399e3ac..96a53ac8c 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/GCInfo/X86/GCInfo.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/GCInfo/X86/GCInfo.cs
+@@ -755,9 +755,10 @@ IReadOnlyList<LiveSlot> IGCInfoDecoder.EnumerateLiveSlots(uint instructionOffset
+         // (2) VarPtr-tracked frame locals -- live when the lifetime-check offset is within [Begin, End).
+         // On non-active frames EnumGcRefsX86 evaluates lifetimes at curOffs-1: a variable can be dead
+         // at the return address (call was last instruction of a try, return jumps to a catch handler).
++        // An aborted frame uses curOffs.
+         {
+             uint spBase = Header.EbpFrame ? FRAMEREG_REL : SP_REL;
+-            uint varPtrOffset = (options.IsActiveFrame || instructionOffset == 0)
++            uint varPtrOffset = (options.IsActiveFrame || options.IsExecutionAborted || instructionOffset == 0)
+                 ? instructionOffset
+                 : instructionOffset - 1;
+             foreach (VarPtrLifetime vp in VarPtrLifetimes)
+@@ -824,6 +825,16 @@ IReadOnlyList<LiveSlot> IGCInfoDecoder.EnumerateLiveSlots(uint instructionOffset
+             ? instructionOffset
+             : instructionOffset - 1;
+ 
++        // An aborted frame doesn't continue, so its registers and pushed arguments aren't roots.
++        // Only an enregistered 'this' is still reported, because a synchronized method releases its
++        // monitor during the unwind. Mirrors the !willContinueExecution path in EnumGcRefsX86.
++        if (options.IsExecutionAborted)
++        {
++            if (TryGetThisPointerRegister(regOffset, out uint thisRegister))
++                result.Add(new LiveSlot(IsRegister: true, RegisterNumber: thisRegister, SpOffset: 0, SpBase: 0, GcFlags: 0));
++            return;
++        }
++
+         foreach (int offset in SortedTransitionOffsets)
+         {
+             // Walk through instructionOffset (inclusive) so the call-site GcTransitionCall is
+@@ -878,7 +889,6 @@ IReadOnlyList<LiveSlot> IGCInfoDecoder.EnumerateLiveSlots(uint instructionOffset
+         // Emit live registers. Callee-saved (EBX/EBP/ESI/EDI) are always reported when execution
+         // continues; callee-trashed (EAX/ECX/EDX) are valid only on the active leaf frame because
+         // any callee will have overwritten them. Mirrors CHK_AND_REPORT_REG in EnumGcRefsX86.
+-        // (The !willContinueExecution case is short-circuited by the aborted+!interruptible gate.)
+         const RegMask CalleeTrashedScratch = RegMask.EAX | RegMask.ECX | RegMask.EDX;
+         foreach (RegMask r in EnumerateSingleRegs())
+         {
+diff --git a/src/native/managed/cdac/tests/UnitTests/GCInfoTests.cs b/src/native/managed/cdac/tests/UnitTests/GCInfoTests.cs
+index 9aa86ea92..0c4ed1d75 100644
+--- a/src/native/managed/cdac/tests/UnitTests/GCInfoTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/GCInfoTests.cs
+@@ -472,6 +472,37 @@ public void X86FuncletPushedPointersUseCurrentStackPointer(uint version)
+         }));
+     }
+ 
++    [Theory]
++    [InlineData(4u, false)]
++    [InlineData(5u, false)]
++    [InlineData(4u, true)]
++    [InlineData(5u, true)]
++    public void X86AbortedFrameOnlyReportsThisRegister(uint version, bool hasThis)
++    {
++        // Fully interruptible EBP frame: ESI and EDI are live from offset 2, EDI can hold 'this'. One argument is pushed at 3.
++        byte[] stream = hasThis ? [0x72, 0xBC, 0x78, 0x81, 0xFF] : [0x72, 0x78, 0x81, 0xFF];
++        (IGCInfo contract, IGCInfoHandle handle, _) = CreateX86GCInfo([64, 0x81, 0xBE, 0xBF, 0x40, .. stream], version);
++        Assert.Equal(3, contract.EnumerateLiveSlots(handle, 4, new()).Count);
++
++        LiveSlot[] expected = hasThis ? [new(true, 7, 0, 0, 0)] : [];
++        Assert.Equal(expected, contract.EnumerateLiveSlots(handle, 4, new() { IsExecutionAborted = true }));
++    }
++
++    [Theory]
++    [InlineData(4u)]
++    [InlineData(5u)]
++    public void X86AbortedFrameUsesExactOffsetForStackVariables(uint version)
++    {
++        // Fully interruptible EBP frame, [EBP-4] is live in [5, 13).
++        (IGCInfo contract, IGCInfoHandle handle, _) = CreateX86GCInfo(
++            [64, 0x81, 0xBE, 0xBF, 0xC0, 0x46, 1, 3, 4, 5, 8, 0xFF], version);
++        LiveSlot slot = new(false, 0, -4, 2, 0);
++        Assert.Empty(contract.EnumerateLiveSlots(handle, 5, new()));
++        Assert.Equal(slot, Assert.Single(contract.EnumerateLiveSlots(handle, 5, new() { IsExecutionAborted = true })));
++        Assert.Equal(slot, Assert.Single(contract.EnumerateLiveSlots(handle, 13, new())));
++        Assert.Empty(contract.EnumerateLiveSlots(handle, 13, new() { IsExecutionAborted = true }));
++    }
++
+     [Theory]
+     [InlineData(4u, 0x08, 0u)]
+     [InlineData(5u, 0x08, 0u)]

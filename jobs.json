@@ -1,12 +1,12 @@
 [
  {
-  "task": "next17w-checked",
+  "task": "cdac-x86-head",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "next17w-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
+  "task": "cdac-x86-main",
+  "arch": "x64",
+  "os": "windows-2022"
  }
 ]
