@@ -91,12 +91,14 @@ def folder_tests():
 
 if KIND == "tests":
     code, lines = run(sys.executable, "-u", package / "tests.py", repo, fatal=False)
+    fpr, fpr_lines = run(sys.executable, "-u", package / "fpr.py", repo, fatal=False)
     if (package / "out").exists():
         shutil.copytree(package / "out", out / "out", dirs_exist_ok=True)
     direct = [l for l in lines if "8 double / 9 double" in l]
     summary.extend("- " + l for l in lines if l.startswith("BAD") or l in direct)
     last = next((l for l in reversed(lines) if l.startswith("RESULT")), "RESULT: no result")
-    bad = folder_tests()
+    summary.extend("- " + l for l in fpr_lines[-10:])
+    bad = folder_tests() + (["fpr"] if fpr else [])
     good = code == 0 and last == "RESULT: 49 ok, 0 bad" and len(direct) == 2 and direct[1].endswith("DIRECT") and not bad
     finish(f"RESULT: {'all right' if good else 'NOT as expected'}, {last[8:]}, exit code {code}, {direct[-1:] or 'no table'}, bad in the folder: {bad}", not good)
 roots = {n: pathlib.Path("C:/") / n for n in ("old", "new")}
