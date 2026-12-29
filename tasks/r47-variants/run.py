@@ -73,6 +73,8 @@ work = pathlib.Path(r"C:\m")
 shutil.copytree(here / "measure", work)
 start = work / "start.cmd"
 start.write_text(f'@echo off\ncall "{studio}\\VC\\Auxiliary\\Build\\vcvars64.bat"\n"{sys.executable}" -u measure.py {repo} {root} ' + " ".join(f"{n}={f}" for n, f in sorted(folders.items())) + "\n")
+for n, f in folders.items():  # so that a later job can measure them again
+    shutil.copytree(f, results / "variants" / n)
 code, lines = run("cmd", "/d", "/c", start, cwd=work)
 (out / "printed.txt").write_text("\n".join(lines), encoding="utf-8")
 if (work / "measure-out").exists():

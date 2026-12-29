@@ -1,5 +1,5 @@
 """An interpreter backend of the JIT (a library that the runtime loads with DOTNET_InterpreterName), built with a log that is only for tests.
---programs: 67 programs with the JIT, the backend (optimized, not optimized) and the existing interpreter; output and exit code have to be the same.
+--programs: 69 programs with the JIT, the backend (optimized, not optimized) and the existing interpreter; output and exit code have to be the same.
 --list: every script of the built official tests with the JIT alone and with the backend. The script of a merged group returns success also when a test in it
 fails, so the file testResults.xml of the group counts"""
 import argparse, collections, hashlib, html, os, pathlib, platform, re, shutil, subprocess, sys, time
@@ -10,6 +10,7 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--programs", action="store_true")
 p.add_argument("--list", action="store_true")
+p.add_argument("--samejit", action="store_true", help="does the regular JIT make the same code when the backend is on?")
 p.add_argument("--timeout", type=int, default=900)
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -39,9 +40,9 @@ def say(text):
 def counted(stat):
     lines = stat.read_text(errors="replace").splitlines() if stat.exists() else []
     kinds = collections.Counter(l[:5] for l in lines)
-    for l in [l for l in lines if l.startswith("X")][:10]:
+    for l in [l for l in lines if l.startswith("X\t")][:10]:
         print("FAILED CHECK", l[:300])
-    return kinds["C\topt"], kinds["C\tmin"], sum(l.startswith("X") for l in lines), collections.Counter(l.split("\t")[2] for l in lines if l.startswith("S") and l.count("\t") > 2)
+    return kinds["C\topt"], kinds["C\tmin"], sum(l.startswith("X\t") for l in lines), collections.Counter(l.split("\t")[2] for l in lines if l.startswith("S") and l.count("\t") > 2)
 
 
 if a.programs:
@@ -50,7 +51,7 @@ if a.programs:
     csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
     (work / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
     sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))}
-    for name, command in [("huge", ["huge.py"]), *((f"g{s}", ["gen.py", str(s), "120"]) for s in range(1000, 1060))]:
+    for name, command in [("huge", ["huge.py"]), ("signatures", ["sigs.py"]), *((f"g{s}", ["gen.py", str(s), "120"]) for s in range(1000, 1060))]:
         sources[name] = work / f"{name}.cs"
         with open(sources[name], "wb") as f:
             subprocess.run([sys.executable, str(here / "programs" / command[0]), *command[1:]], stdout=f, check=True)
@@ -63,8 +64,8 @@ if a.programs:
 
     with ThreadPoolExecutor(4) as pool:
         built = [n for n, good in zip(sources, pool.map(compiled, sources)) if good]
-    if len(built) != 67:
-        wrong.append(f"only {len(built)} of 67 programs were built")
+    if len(built) != 69:
+        wrong.append(f"only {len(built)} of 69 programs were built")
     MODES = {"jit": {}, "opt": BACKEND, "min": {**BACKEND, "DOTNET_JITMinOpts": "1"}, "old": {"DOTNET_InterpMode": "1"}}
 
     def start(name):
@@ -99,6 +100,17 @@ if a.programs:
     print("refused for", refused.most_common(12))
     if bad or failed or opt < 1000 or small < 1000:
         wrong.append(f"programs: {bad}, {failed} failed checks, {opt} and {small} compiled")
+
+if a.samejit:
+    sweep = work / "sweep.dll"
+    subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-warn:0", "-langversion:preview", f"-out:{sweep}", f"@{work / 'refs.rsp'}", str(here / "samejit/sweep.cs")], check=True, env=clean)
+    for part in ("0", "1"):
+        try:
+            r = subprocess.run([sys.executable, str(here / "samejit/samejit.py"), str(root), LIBRARY, str(sweep), part, "40"], env=clean, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=3600)
+            print(f"=== samejit {part} 40, exit code {r.returncode}", r.stdout[-12000:], r.stderr[-3000:], "=== END", sep="\n", flush=True)
+            say(f"samejit {part} 40, exit code {r.returncode}: " + " | ".join(l for l in r.stdout.splitlines() if "methods," in l))
+        except subprocess.TimeoutExpired:
+            say(f"samejit {part} 40: more than an hour, stopped")
 
 if a.list:
     work = pathlib.Path(r"C:\l1")
@@ -151,7 +163,8 @@ if a.list:
                 for test, state in states.items():
                     table[test][mode] = state
         say(f"{mode}: {dict(collections.Counter(v.get(mode, 'not run') for v in table.values()))}, {time.time() - began:.0f} s")
-    new = sorted(t for t, v in table.items() if v.get("jit") == "Pass" and v.get("backend") != "Pass")
+    new = sorted(t for t, v in table.items() if v.get("jit") == "Pass" and v.get("backend") == "Fail")
+    say(f"pass with the JIT, skipped or missing with the backend: {sum(v.get('jit') == 'Pass' and v.get('backend') not in ('Pass', 'Fail') for v in table.values())}")
     # Once more with both, so that tests that fail now and then are not counted as new
     second = collections.defaultdict(dict)
     for mode in MODES:

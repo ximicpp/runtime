@@ -31,6 +31,7 @@ if len(pos) < 2: sys.exit(__doc__)
 say = lambda *a: print(*a, flush=True)
 SDK = J(os.path.abspath(pos[0]), '.dotnet'); OUT = os.path.abspath(opt['--out']); PERF = os.path.abspath(opt['--perf']); WORK = J(H, 'bench-work'); ROOTS = J(WORK, 'roots'); os.makedirs(OUT, exist_ok=True); os.makedirs(ROOTS, exist_ok=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(('DOTNET_', 'COMPLUS_'))}
+[clean.pop(k) for k in list(clean) if k.upper() == 'PLATFORM']  # a Visual Studio prompt sets it, and then the build goes to another folder
 env = dict(clean, DOTNET_ROOT=SDK, DOTNET_MULTILEVEL_LOOKUP='0', DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1', PERFLAB_TARGET_FRAMEWORKS='net12.0', PATH=SDK + os.pathsep + os.environ['PATH'])
 def run(*cmd, cwd=None, log=None):
     say('>', *cmd); t = time.time(); f = open(J(OUT, log), 'w') if log else None
