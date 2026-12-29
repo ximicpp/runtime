@@ -4516,7 +4516,7 @@ index 0000000000000000000000000000000000000000..c9d8ce2bc7f73dd13bf80345524855c3
 +
 +#endif // TARGET_INTERP
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be11b0b99f6 100644
+index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..35ec6b7eb635b515214002adabc73fd82953b0dc 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -8,11 +8,14 @@
@@ -7557,20 +7557,20 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
 +    int32_t temp = AllocTemp(kind);
 +    m_toRelease.push_back(EncodeRelease(kind, temp));
 +    return temp;
- }
- 
--void InterpCodeGen::EmitReturnStruct(int32_t src, unsigned size)
++}
++
 +// HasLocallocMemory: Whether the frame can have memory of a localloc that the return has to free
 +bool InterpCodeGen::HasLocallocMemory()
- {
--    Emit(m_compiler->compLocallocUsed ? INTOP_RET_VT_LOCALLOC : INTOP_RET_VT, src, (int32_t)size);
++{
 +    // The first version of an OSR method has allocated memory also if the size is small and constant, which makes it a
 +    // local here
 +    return m_compiler->compLocallocUsed || (m_compiler->opts.IsOSR() && m_compiler->compLocallocSeen);
-+}
-+
+ }
+ 
+-void InterpCodeGen::EmitReturnStruct(int32_t src, unsigned size)
 +void InterpCodeGen::EmitReturnStruct(int32_t src, ClassLayout* layout)
-+{
+ {
+-    Emit(m_compiler->compLocallocUsed ? INTOP_RET_VT_LOCALLOC : INTOP_RET_VT, src, (int32_t)size);
 +    const unsigned size = layout->GetSize();
 +    if (TryReturnVectorResult(src, size))
 +    {
@@ -8410,19 +8410,19 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
          }
 -        if ((a == b) || Conflict(a, b))
 +        if (a == b)
-+        {
-+            continue;
-+        }
-+        if (Conflict(a, b))
          {
-+            anyConflict = true;
              continue;
          }
 -        if (comp->lvaGetDesc(comp->lvaTrackedIndexToLclNum(a))->lvIsParam)
-+        if (comp->lvaGetDesc(comp->lvaTrackedIndexToLclNum(a))->lvIsParam ||
-+            (comp->opts.IsOSR() && VarSetOps::IsMember(comp, comp->fgFirstBB->bbLiveIn, a)))
++        if (Conflict(a, b))
          {
 -            // A parameter has to stay in its place.
++            anyConflict = true;
++            continue;
++        }
++        if (comp->lvaGetDesc(comp->lvaTrackedIndexToLclNum(a))->lvIsParam ||
++            (comp->opts.IsOSR() && VarSetOps::IsMember(comp, comp->fgFirstBB->bbLiveIn, a)))
++        {
 +            // A parameter has to stay in its place. With OSR, a local that is live at the entry gets its value from the
 +            // slot of this local in the first version.
              std::swap(a, b);
@@ -8458,34 +8458,10 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
          }
      }
  
-@@ -4489,18 +7151,60 @@ void LocalCoalescer::Rewrite()
-             unsigned        varIndex = 0;
-             while (iter.NextElem(&varIndex))
-             {
--                unsigned newIndex = Find(varIndex);
--                if (m_home[newIndex] < 0)
--                {
--                    VarSetOps::AddElemD(comp, *set, newIndex);
--                    continue;
--                }
--                LclVarDsc* parentDesc = comp->lvaGetDesc(m_fields[m_home[newIndex]].lclNum);
--                if (parentDesc->lvTracked)
--                {
--                    VarSetOps::AddElemD(comp, *set, parentDesc->lvVarIndex);
--                }
-+                unsigned newIndex = Find(varIndex);
-+                if (m_home[newIndex] < 0)
-+                {
-+                    VarSetOps::AddElemD(comp, *set, newIndex);
-+                    continue;
-+                }
-+                LclVarDsc* parentDesc = comp->lvaGetDesc(m_fields[m_home[newIndex]].lclNum);
-+                if (parentDesc->lvTracked)
-+                {
-+                    VarSetOps::AddElemD(comp, *set, parentDesc->lvVarIndex);
-+                }
-+            }
-+        }
+@@ -4502,6 +7164,48 @@ void LocalCoalescer::Rewrite()
+                 }
+             }
+         }
 +        MarkLastUses(nodes, shared);
 +    }
 +}
@@ -8521,15 +8497,16 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
 +            if (node->OperIsLocalRead() && !VarSetOps::IsMember(comp, m_live, varDsc->lvVarIndex))
 +            {
 +                node->gtFlags |= GTF_VAR_DEATH;
-             }
++            }
 +            VarSetOps::AddElemD(comp, m_live, varDsc->lvVarIndex); // a store to a field keeps the rest
 +        }
 +        else if (!nodes.block->HasPotentialEHSuccs(comp))
 +        {
 +            VarSetOps::RemoveElemD(comp, m_live, varDsc->lvVarIndex);
-         }
++        }
      }
  }
+ 
 @@ -4521,11 +7225,17 @@ void InterpCodeGen::RecordAccess(const NodeInfo& info, int32_t index)
  {
      // The position of the block itself comes before the ones of its nodes. A store can start one node earlier, because
@@ -8786,7 +8763,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
      }
      for (size_t i = 0; i < m_consts.size(); i++)
      {
-@@ -4915,38 +7789,411 @@ void InterpCodeGen::EmitAll()
+@@ -4915,38 +7789,417 @@ void InterpCodeGen::EmitAll()
              Emit(INTOP_LDC_I4, offset, (int32_t)m_consts[i].value);
          }
      }
@@ -8829,6 +8806,12 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
 +    // Go straight to the end of a chain of jumps. All jumps to an earlier block poll for GC, those are INTOP_J_BR_POLL.
 +    for (const BranchReloc& reloc : m_relocs)
 +    {
++        if ((reloc.patchIndex == reloc.instrIndex + 1) && (m_code[reloc.instrIndex] == INTOP_LEAVE_CATCH))
++        {
++            // A pending abort of the thread is raised again at this address, see EmitBlock. It has to stay in the EH
++            // regions of the block, also if the block only jumps to another one.
++            continue;
++        }
 +        int32_t target = m_blockOffset[reloc.target->bbNum];
 +        while (m_code[target] == INTOP_BR)
 +        {
@@ -9220,7 +9203,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  
  // An opcode that does the work of two instructions
  struct InterpCombination
-@@ -4963,29 +8210,86 @@ static constexpr InterpCombination s_combinations[] = {
+@@ -4963,29 +8216,86 @@ static constexpr InterpCombination s_combinations[] = {
  #include "interpcombinations.def"
  #undef INTERP_COMBINATION
  };
@@ -9317,7 +9300,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  
  //------------------------------------------------------------------------
  // CombineInstructions: Replace opcodes with ones that also do the work of the next instruction.
-@@ -4997,6 +8301,8 @@ static constexpr InterpCombinationIndex s_combinationIndex;
+@@ -4997,6 +8307,8 @@ static constexpr InterpCombinationIndex s_combinationIndex;
  //    A combination that does not store the result of an instruction needs a temp that only the next instruction reads.
  //    Temps are not used across blocks.
  //
@@ -9326,7 +9309,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  void InterpCodeGen::CombineInstructions()
  {
      assert(m_final);
-@@ -5036,6 +8342,14 @@ void InterpCodeGen::CombineInstructions()
+@@ -5036,6 +8348,14 @@ void InterpCodeGen::CombineInstructions()
      auto tempIndex = [=](int32_t operand) {
          return ((operand >= m_tempBase[0]) && (operand < m_localsEnd)) ? (operand - m_tempBase[0]) / 8 : -1;
      };
@@ -9341,7 +9324,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
      auto resultTemp = [=](const Instr& instr) {
          return s_instrInfo[code[instr.start]].hasResult ? tempIndex(code[instr.start + 1]) : -1;
      };
-@@ -5049,6 +8363,10 @@ void InterpCodeGen::CombineInstructions()
+@@ -5049,6 +8369,10 @@ void InterpCodeGen::CombineInstructions()
              case INTOP_J_STIND_16:
              case INTOP_J_MOV_12:
              case INTOP_J_MOV_16:
@@ -9352,7 +9335,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
                  return 2;
              case INTOP_J_STIND_I4_X3:
              case INTOP_J_MOV_24:
-@@ -5063,6 +8381,10 @@ void InterpCodeGen::CombineInstructions()
+@@ -5063,6 +8387,10 @@ void InterpCodeGen::CombineInstructions()
              case INTOP_STELEM_VT_NOREF:
              case INTOP_RET_VT:
              case INTOP_RET_VT_LOCALLOC:
@@ -9363,7 +9346,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
                  return tempCount;
              default:
                  return 1;
-@@ -5090,7 +8412,7 @@ void InterpCodeGen::CombineInstructions()
+@@ -5090,7 +8418,7 @@ void InterpCodeGen::CombineInstructions()
                  int uses = 0;
                  for (int32_t operand = firstOperand; operand < end; operand++)
                  {
@@ -9372,7 +9355,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
                  }
                  instrs[i - 1].onlyNextUsesResult = (uses == 1);
              }
-@@ -5101,7 +8423,7 @@ void InterpCodeGen::CombineInstructions()
+@@ -5101,7 +8429,7 @@ void InterpCodeGen::CombineInstructions()
          }
          for (int32_t operand = firstOperand; operand < end; operand++)
          {
@@ -9381,7 +9364,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
              if (temp >= 0)
              {
                  const int32_t liveEnd = min(temp + readSlotCount(opcode), tempCount);
-@@ -5116,7 +8438,7 @@ void InterpCodeGen::CombineInstructions()
+@@ -5116,7 +8444,7 @@ void InterpCodeGen::CombineInstructions()
              return (index < (int32_t)instrs.size()) ? instrs[index].gain : 0;
          };
          instr.gain = gainFrom(i + 1);
@@ -9390,7 +9373,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
          {
              continue;
          }
-@@ -5148,6 +8470,56 @@ void InterpCodeGen::CombineInstructions()
+@@ -5148,6 +8476,56 @@ void InterpCodeGen::CombineInstructions()
                  instr.opcode = (InterpOpcode)combination.opcode;
              }
          }
@@ -9447,7 +9430,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
      }
  
      for (size_t i = 0; i < instrs.size(); i++)
-@@ -5156,6 +8528,39 @@ void InterpCodeGen::CombineInstructions()
+@@ -5156,6 +8534,39 @@ void InterpCodeGen::CombineInstructions()
          m_code[instrs[i].start] = (int32_t)instrs[i].opcode;
      }
  }
@@ -9487,7 +9470,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  #endif // INTERP_USE_HANDLER_FUNCTIONS
  
  //------------------------------------------------------------------------
-@@ -5167,11 +8572,19 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -5167,11 +8578,19 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
      Compiler* comp = m_compiler;
  
      uint32_t codeSizeBytes      = (uint32_t)m_code.size() * sizeof(int32_t);
@@ -9510,7 +9493,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  
      AllocMemChunk codeChunk = {};
      codeChunk.alignment     = sizeof(void*);
-@@ -5195,12 +8608,29 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -5195,12 +8614,29 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
  
      InterpMethod* const method = new (base + interpMethodOffset)
          InterpMethod(comp->info.compMethodHnd, m_argsSize, allocaSize, (void**)(exec + dataItemsOffset),
@@ -9543,7 +9526,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
      *methodCodePtr  = codeChunk.block;
      *methodCodeSize = totalSize;
  
-@@ -5212,6 +8642,85 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -5212,6 +8648,85 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
              allocaSize, m_argsSize, totalSize);
  }
  
@@ -9629,7 +9612,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  //------------------------------------------------------------------------
  // BuildEHInfo: Report the exception clauses. Lengths hold end offsets, as in the native JIT.
  //
-@@ -5224,7 +8733,7 @@ void InterpCodeGen::BuildEHInfo()
+@@ -5224,7 +8739,7 @@ void InterpCodeGen::BuildEHInfo()
      }
      auto offsetOf = [this](BasicBlock* block) -> uint32_t {
          int32_t slot = (block == nullptr) ? (int32_t)m_code.size() : m_blockOffset[block->bbNum];
@@ -9638,7 +9621,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
      };
      comp->eeSetEHcount(comp->compHndBBtabCount);
      EHblkDsc* previous = nullptr;
-@@ -5320,7 +8829,8 @@ void InterpCodeGen::BuildILMappings()
+@@ -5320,7 +8835,8 @@ void InterpCodeGen::BuildILMappings()
      for (unsigned i = 0; i < (unsigned)m_ilMappings.size(); i++)
      {
          const ILMapping& mapping = m_ilMappings[i];
@@ -9648,7 +9631,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
          comp->eeSetLIinfo(i, offset, mapping.kind, mapping.location);
      }
      comp->eeSetLIdone();
-@@ -5332,7 +8842,7 @@ void InterpCodeGen::BuildILMappings()
+@@ -5332,7 +8848,7 @@ void InterpCodeGen::BuildILMappings()
  void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
  {
      Compiler* comp       = m_compiler;
@@ -9657,7 +9640,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  
      IAllocator*    allocator = new (comp, CMK_GC) CompIAllocator(comp->getAllocatorGC());
      GcInfoEncoder* encoder =
-@@ -5343,6 +8853,12 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5343,6 +8859,12 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
      encoder->DefineInterruptibleRange(0, codeLength);
      encoder->SetSizeOfStackOutgoingAndScratchArea(0);
  
@@ -9670,7 +9653,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
      if (comp->info.compTypeCtxtArg != BAD_VAR_NUM)
      {
          unsigned ctxt = comp->info.compMethodInfo->options & CORINFO_GENERICS_CTXT_MASK;
-@@ -5386,6 +8902,26 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5386,6 +8908,26 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
              untracked(m_lclOffset[lclNum], varDsc->TypeIs(TYP_BYREF), varDsc->lvPinned);
          }
      }
@@ -9697,7 +9680,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
      for (size_t i = 0; i < m_zeroedSlots.size(); i++)
      {
          SlotKind kind = m_zeroedSlots[i].kind;
-@@ -5431,8 +8967,8 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5431,8 +8973,8 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
      for (size_t i = 0; i < m_argRanges.size(); i++)
      {
          unsigned slot  = (unsigned)(m_argRanges[i].offset - m_callArgs) / 8;
@@ -9708,7 +9691,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
          // The ranges of one slot are in order. They meet if the result of a call is an argument of the next one.
          if (start > liveEnd[slot])
          {
-@@ -5456,6 +8992,184 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
+@@ -5456,6 +8998,184 @@ void InterpCodeGen::BuildGCInfo(uint32_t codeSizeBytes)
      comp->compInfoBlkAddr = encoder->Emit();
  }
  
@@ -9893,7 +9876,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
  //------------------------------------------------------------------------
  // CompileMethod: Translate the method's LIR into interpreter bytecode and publish it.
  //
-@@ -5465,16 +9179,30 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -5465,16 +9185,30 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
      JITDUMP("*************** In InterpCodeGen::CompileMethod()\n");
  
      // Everything that can bail out must run before BuildOutput allocates the method's memory.
@@ -9928,7 +9911,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..41727792eaf7e1535f4e40e917420be1
          m_lclRanges = new (comp, CMK_Codegen) LiveRange[comp->lvaCount + 1];
          m_blockPos  = new (comp, CMK_Codegen) int32_t[comp->fgBBNumMax + 1];
      }
-@@ -5490,10 +9218,12 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -5490,10 +9224,12 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
      }
      Layout();
      EmitAll();
@@ -20146,10 +20129,10 @@ index 5ebb90365bd1e7bc2160771ef7df6bcc719c6602..25286e08cda30cccb7342b0a8466a88c
  #endif // FEATURE_INTERPRETER
  
 diff --git a/src/coreclr/vm/method.cpp b/src/coreclr/vm/method.cpp
-index 30788ee0fa7825a232d556b8aed64f217d552380..0156c2404c6443892e54a5af3e056543f4832320 100644
+index 30788ee0fa7825a232d556b8aed64f217d552380..9a5ad58112d54222445c6fd22db8bfbccab19820 100644
 --- a/src/coreclr/vm/method.cpp
 +++ b/src/coreclr/vm/method.cpp
-@@ -2773,6 +2773,47 @@ BOOL MethodDesc::ShouldCallPrestub()
+@@ -2773,6 +2773,68 @@ BOOL MethodDesc::ShouldCallPrestub()
  #endif // FEATURE_PORTABLE_ENTRYPOINTS
  }
  
@@ -20163,6 +20146,27 @@ index 30788ee0fa7825a232d556b8aed64f217d552380..0156c2404c6443892e54a5af3e056543
 +    if ((TADDR)pCode > INTERPRETER_CODE_POISON)
 +    {
 +        VolatileStoreWithoutBarrier(&pCode->callFrameSize, INTERP_ASK_METHOD_FOR_CODE);
++    }
++}
++
++void MethodDesc::SetInterpreterCodeUnlessPoisoned(InterpByteCodeStart* interpreterCode)
++{
++    LIMITED_METHOD_CONTRACT;
++
++    InterpByteCodeStart* oldCode = GetInterpreterCodeOrPoison();
++    while ((TADDR)oldCode != INTERPRETER_CODE_POISON)
++    {
++        InterpByteCodeStart* currentCode = InterlockedCompareExchangeT(&m_interpreterCode, interpreterCode, oldCode);
++        if (currentCode == oldCode)
++        {
++            // There is other code if a profiler has replaced the IL while another thread still compiled the version before
++            if (oldCode != interpreterCode)
++            {
++                StopCallsToInterpreterCode(oldCode);
++            }
++            break;
++        }
++        oldCode = currentCode;
 +    }
 +}
 +
@@ -20198,11 +20202,26 @@ index 30788ee0fa7825a232d556b8aed64f217d552380..0156c2404c6443892e54a5af3e056543
  void MethodDesc::Reset()
  {
 diff --git a/src/coreclr/vm/method.hpp b/src/coreclr/vm/method.hpp
-index 1cef0a89ce3c58b9812bc3fc02c129b24990fe22..00d459b3f7ff4bdc4420c037fd1f93da8021b773 100644
+index 1cef0a89ce3c58b9812bc3fc02c129b24990fe22..b3c05b077811a41a6b370ff71d091504da3713e9 100644
 --- a/src/coreclr/vm/method.hpp
 +++ b/src/coreclr/vm/method.hpp
-@@ -2042,20 +2042,14 @@ public:
+@@ -2028,34 +2028,17 @@ public:
      }
+ 
+     // Does nothing if another thread has already found that the method runs machine code
+-    void SetInterpreterCodeUnlessPoisoned(PTR_InterpByteCodeStart interpreterCode)
+-    {
+-        LIMITED_METHOD_CONTRACT;
+-        PTR_InterpByteCodeStart oldCode = GetInterpreterCodeOrPoison();
+-        while (dac_cast<TADDR>(oldCode) != INTERPRETER_CODE_POISON)
+-        {
+-            PTR_InterpByteCodeStart currentCode = InterlockedCompareExchangeT(&m_interpreterCode, interpreterCode, oldCode);
+-            if (currentCode == oldCode)
+-                break;
+-            oldCode = currentCode;
+-        }
+-    }
++    void SetInterpreterCodeUnlessPoisoned(PTR_InterpByteCodeStart interpreterCode);
  
      // Replaces the bytecode by a better version. Does nothing if other code became active in the meantime.
 -    void ReplaceInterpreterCode(PTR_InterpByteCodeStart oldCode, PTR_InterpByteCodeStart newCode)
@@ -20226,7 +20245,7 @@ index 1cef0a89ce3c58b9812bc3fc02c129b24990fe22..00d459b3f7ff4bdc4420c037fd1f93da
  
      bool IsInterpreterCodePoisoned() const
      {
-@@ -2063,11 +2057,7 @@ public:
+@@ -2063,11 +2046,7 @@ public:
          return dac_cast<TADDR>(VolatileLoadWithoutBarrier(&m_interpreterCode)) == INTERPRETER_CODE_POISON;
      }
  
@@ -20239,7 +20258,7 @@ index 1cef0a89ce3c58b9812bc3fc02c129b24990fe22..00d459b3f7ff4bdc4420c037fd1f93da
  #endif // FEATURE_INTERPRETER
  
  #ifdef _DEBUG
-@@ -2520,6 +2510,8 @@ public:
+@@ -2520,6 +2499,8 @@ public:
  #ifdef FEATURE_INTERPRETER
      // Whether this is the second compilation of an interpreted method, see InterpreterTieringManager
      virtual bool IsForInterpreterTier1() const { return false; }
@@ -20714,6 +20733,246 @@ index 20d1221a82701ee9a3e6d709ed81eec87cfc6c8a..3a3e8bea4470dabbeeb2523bf3527f59
 +        }
 +    }
  }
+diff --git a/src/tests/JIT/interpreter/Optimizer/AbortAfterCatch.cs b/src/tests/JIT/interpreter/Optimizer/AbortAfterCatch.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..15e6a3ce56c29c0913f91be11e863bb0a12e1257
+--- /dev/null
++++ b/src/tests/JIT/interpreter/Optimizer/AbortAfterCatch.cs
+@@ -0,0 +1,206 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime;
++using System.Runtime.CompilerServices;
++using System.Threading;
++using Xunit;
++
++// ControlledExecution.Run is the API that aborts a thread
++#pragma warning disable SYSLIB0046
++
++// The abort of a thread is raised again after a catch has swallowed it, at the address the catch returns to. That address
++// has to stay in the outer try, also if the code there only jumps away. The official test GitHub_135637 has more cases,
++// but doesn't run on the interpreter.
++public static class AbortAfterCatch
++{
++    private static volatile bool s_ready;
++    private static volatile int s_counter;
++    private static string s_trace;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void WaitForAbort(bool wait)
++    {
++        s_ready = true;
++        while (wait)
++        {
++            if ((++s_counter & 0xfffff) == 0)
++            {
++                Thread.Sleep(0);
++            }
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void LeaveOuterTry(bool abort)
++    {
++        try
++        {
++            try
++            {
++                WaitForAbort(abort);
++            }
++            catch (ThreadAbortException)
++            {
++                s_trace += "inner ";
++                goto Done;
++            }
++            s_counter = 7;
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "outer ";
++        }
++        s_counter = 2;
++        if (!abort)
++        {
++            s_counter = 3;
++        }
++    Done:
++        s_counter = 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void LeaveTwoOuterTrys(bool abort)
++    {
++        try
++        {
++            try
++            {
++                try
++                {
++                    WaitForAbort(abort);
++                }
++                catch (ThreadAbortException)
++                {
++                    s_trace += "inner ";
++                    goto Done;
++                }
++                s_counter = 7;
++            }
++            catch (ThreadAbortException)
++            {
++                s_trace += "middle ";
++                goto Done;
++            }
++            s_counter = 8;
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "outer ";
++        }
++        s_counter = 2;
++        if (!abort)
++        {
++            s_counter = 3;
++        }
++    Done:
++        s_counter = 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FinallyBetweenCatches(bool abort)
++    {
++        try
++        {
++            try
++            {
++                try
++                {
++                    WaitForAbort(abort);
++                }
++                catch (ThreadAbortException)
++                {
++                    s_trace += "inner ";
++                    goto Done;
++                }
++                s_counter = 7;
++            }
++            finally
++            {
++                if (abort)
++                {
++                    s_trace += "finally ";
++                }
++            }
++            s_counter = 8;
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "outer ";
++        }
++        s_counter = 2;
++        if (!abort)
++        {
++            s_counter = 3;
++        }
++    Done:
++        s_counter = 1;
++    }
++
++    // Optimized code: GC.KeepAlive is the only node of the block that the catch returns to, and generates no code
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void KeepAliveBeforeLeave(object o, bool abort)
++    {
++        try
++        {
++            try
++            {
++                if (!abort)
++                {
++                    goto Middle;
++                }
++                WaitForAbort(true);
++            }
++            catch (ThreadAbortException)
++            {
++                s_trace += "inner ";
++            }
++            GC.KeepAlive(o);
++            goto Done;
++        }
++        catch (ThreadAbortException)
++        {
++            s_trace += "outer ";
++            goto Done;
++        }
++    Middle:
++        s_counter = 2;
++        if (o == null)
++        {
++            s_counter = 3;
++        }
++    Done:
++        s_counter = 1;
++    }
++
++    private static void Check(Action<bool> method, string expected)
++    {
++        method(false);
++        s_trace = "";
++        s_ready = false;
++        using CancellationTokenSource source = new CancellationTokenSource();
++        Thread thread = new Thread(() =>
++        {
++            while (!s_ready)
++            {
++                Thread.Sleep(1);
++            }
++            source.Cancel();
++        });
++        thread.Start();
++        Assert.Throws<OperationCanceledException>(() => ControlledExecution.Run(() => method(true), source.Token));
++        thread.Join();
++        Assert.Equal(expected, s_trace);
++    }
++
++    [Fact]
++    public static void AbortStaysInOuterTry()
++    {
++        Check(LeaveOuterTry, "inner outer ");
++        Check(LeaveTwoOuterTrys, "inner middle outer ");
++        Check(FinallyBetweenCatches, "inner finally outer ");
++        Check(abort => KeepAliveBeforeLeave("x", abort), "inner outer ");
++    }
++}
+diff --git a/src/tests/JIT/interpreter/Optimizer/AbortAfterCatch_Optimizer.csproj b/src/tests/JIT/interpreter/Optimizer/AbortAfterCatch_Optimizer.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..c90010d861cce8868296720dcae63db3eca3d227
+--- /dev/null
++++ b/src/tests/JIT/interpreter/Optimizer/AbortAfterCatch_Optimizer.csproj
+@@ -0,0 +1,22 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <DisableProjectBuild Condition="'$(TargetArchitecture)' != 'x64' and '$(TargetArchitecture)' != 'arm64'">true</DisableProjectBuild>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <!-- Interpret this assembly and compile the others. Methods are optimized on their first call. -->
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="AbortAfterCatch*:*" />
++    <CLRTestEnvironmentVariable Include="DOTNET_InterpTieredCompilation" Value="2" />
++    <CLRTestEnvironmentVariable Include="DOTNET_InterpTieringThreshold" Value="1" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="AbortAfterCatch.cs" />
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
 diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterCallSites.cs b/src/tests/JIT/interpreter/Optimizer/InterpreterCallSites.cs
 new file mode 100644
 index 0000000000000000000000000000000000000000..cd77ec5134221317844895efe9db7fe0cdcd8065

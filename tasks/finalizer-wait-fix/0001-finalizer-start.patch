@@ -1,0 +1,15 @@
+diff --git a/src/coreclr/vm/finalizerthread.cpp b/src/coreclr/vm/finalizerthread.cpp
+index b36aedd46..55fe6802e 100644
+--- a/src/coreclr/vm/finalizerthread.cpp
++++ b/src/coreclr/vm/finalizerthread.cpp
+@@ -700,6 +700,10 @@ DWORD WINAPI FinalizerThread::FinalizerThreadStart(void *args)
+     // handshake with EE initialization, as now we can attach Thread objects to native threads.
+     hEventFinalizerDone->Set();
+     WaitForFinalizerEvent (hEventFinalizer);
++
++    // The same event asks for a finalization pass. If this thread got no processor for a while, a thread may already wait for
++    // that pass in FinalizerThreadWait, and the wait above has used up its request, too. So ask again.
++    EnableFinalization();
+ #endif
+ 
+     s_FinalizerThreadOK = GetFinalizerThread()->HasStarted();
