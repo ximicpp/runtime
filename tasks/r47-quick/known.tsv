@@ -47,3 +47,6 @@ JIT/Regression/CLR-x86-JIT/V1-M11-Beta1/b35784/b35784	A,B,X,Y	the same in every 
 JIT/Regression/CLR-x86-JIT/V2.0-Beta2/b409748/b409748	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
 baseservices/typeequivalence/signatures/nopiatestil	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
 Interop/UnmanagedCallersOnly/UnmanagedCallersOnlyNegativeTest	*	expects a crash: calli of an UnmanagedCallersOnly method. The interpreter just calls it, in the first version (compiler of official main), too; seen on Windows, checked on Linux with 6 lines (Cb ran, returned)
+GC/API/GC/Collect	Y	official main's interpreter fails too (InterpTieredCompilation=0, ten of ten)
+GC/API/GC/Collect0	Y	official main's interpreter fails too (InterpTieredCompilation=0, ten of ten)
+GC/API/GC/GetGeneration	Y	official main's interpreter fails too (InterpTieredCompilation=0, ten of ten)

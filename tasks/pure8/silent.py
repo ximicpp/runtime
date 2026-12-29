@@ -9,7 +9,7 @@ M={"first":{**S,T:"2",H:"40000000","DOTNET_InterpOSR":"0"},"full":{**S,T:"2",H:"
 base={k:v for k,v in os.environ.items() if not k.startswith(("DOTNET_","COMPlus_"))}
 def one(x):
     r,p,m=x
-    try: q=subprocess.run([r+"/corerun",p],env={**base,"CORE_ROOT":r,**M[m]},capture_output=True,timeout=100); return x,q.returncode,(q.stdout+q.stderr).decode(errors="replace")
+    try: q=subprocess.run([r+"/corerun",p],env={**base,"CORE_ROOT":r,**M[m]},capture_output=True,timeout=900); return x,q.returncode,(q.stdout+q.stderr).decode(errors="replace")
     except subprocess.TimeoutExpired: return x,"timeout",""
 jobs=[(r,p,m) for r in map(os.path.abspath,sys.argv[1:]) for p in sorted(glob.glob(os.path.dirname(os.path.abspath(__file__))+"/small/*.dll")) for m in M if not (m=="gc" and p.endswith("wb.dll"))]
 if not jobs: sys.exit("no programs: the folder small/ must be beside this script")

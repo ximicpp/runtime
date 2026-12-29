@@ -25,7 +25,7 @@ I, T0 = {"DOTNET_InterpMode": "1"}, {"DOTNET_TieredCompilation": "0"}
 F = {**I, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
 G = {**I, "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpTieringThreshold": "1"}
 SETTINGS = {"A": F, "B": G, "X": {**F, "DOTNET_InterpMode": "0x1"}, "Y": {**G, "DOTNET_InterpMode": "0x1"}, "P": {}, "P0": T0, "A0": {**F, **T0}, "B0": {**G, **T0},
-            "T0": {**F, **T0, "DOTNET_InterpTieringThreshold": "60"}, "G": {**F, **T0, "DOTNET_GCStress": "3"}, "JIT": {}, "C": I}
+            "T0": {**F, **T0, "DOTNET_InterpTieringThreshold": "60"}, "G": {**F, **T0, "DOTNET_GCStress": "3"}, "JIT": {}, "C": {"DOTNET_InterpMode": "0x1"}}
 summary, wrong = [], []
 
 
