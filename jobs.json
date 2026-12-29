@@ -1,32 +1,22 @@
 [
  {
-  "task": "next17w-release",
+  "task": "pure3-cs-1",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "next17w-calls",
+  "task": "pure3-cs-2",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "pure3-debugger",
+  "task": "pure3-cs-3",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "pure3-debugger-clang20",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "pure3-gc",
+  "task": "pure3-cs-4",
   "arch": "x64",
   "os": "windows-2022"
- },
- {
-  "task": "pure3-gc-clang20",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
  }
 ]

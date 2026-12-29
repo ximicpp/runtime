@@ -6,7 +6,8 @@ python purerun.py <out.tsv> --root <Core_Root> [--tests <tests output> | --il <u
 
 The Core_Root is a build with FEATURE_JIT_AS_INTERP_BACKEND, or one with both compilers (strict mode is set in any case).
 A second start continues where the first one ended. One line per run: test, mode, exit code, seconds, note. 100 means passed.
---shard 2/5 takes every fifth test, starting with the second. --known: a file with <regex><tab><reason>, for differences that are explained.
+--shard 2/5 takes every fifth test, starting with the second. --known: a file with <regex><tab><reason>[<tab><modes>[<tab><regex the message must match>]], for
+differences that are explained.
 The exit code is 1 if a test fails only here and is not in that file.
 A failed test also runs with the native JIT and, if the Core_Root contains it, with the original interpreter compiler. If it fails there too, it is
 listed as FAILS EVERYWHERE and doesn't change the exit code. Every test runs in its own copy of its folder."""
@@ -122,7 +123,7 @@ for r in rows:
     if r[1] in ("jit", "old") or r[2] == "100": continue
     passes = [m for m in ("jit", "old") if result.get((r[0], m)) == "100"]
     if not passes: print("FAILS EVERYWHERE", r[0], r[1], r[2], r[4][:150]); continue
-    reason = next((k[1] for k in known if re.search(k[0], r[0]) and (len(k) < 3 or r[1] in k[2].split(","))), None)
+    reason = next((k[1] for k in known if re.search(k[0], r[0]) and (len(k) < 3 or r[1] in k[2].split(",")) and (len(k) < 4 or re.search(k[3], r[4]))), None)
     if reason: print("KNOWN", r[0], r[1], r[2], reason)
     elif passes == ["old"]: bad += 1; print("ONLY THE ORIGINAL COMPILER PASSES, the native JIT fails too:", *r)
     else: bad += 1; print("ONLY HERE", *r)
