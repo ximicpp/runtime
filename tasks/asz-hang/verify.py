@@ -10,6 +10,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--modes", default="first,jit")
+p.add_argument("--order", action="store_true", help="lit.cs: does the interpreter keep the order of volatile accesses? Arm64")
 a = p.parse_args()
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -50,6 +51,19 @@ def run(job):
 
 
 lines, bad, began = [], collections.Counter(), time.time()
+if a.order:
+    subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{out / 'lit.dll'}", f"@{out / 'refs.rsp'}", str(pathlib.Path(__file__).resolve().parent / "lit.cs")], check=True, env=clean)
+    ON = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*", "DOTNET_InterpOneCompiler": "2", "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpOSR": "0"}
+    for title, env in (("first version", {**ON, "DOTNET_InterpTieringThreshold": "40000000"}), ("optimized", {**ON, "DOTNET_InterpTieringThreshold": "1"}), ("JIT", {"DOTNET_TieredCompilation": "0"})):
+        r = subprocess.run([str(root / "corerun.exe"), str(out / "lit.dll"), "1"], env={**clean, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+        (out / f"lit-{title.replace(' ', '-')}.txt").write_text(r.stdout, encoding="utf-8")
+        print(f"=== lit.dll, {title}", r.stdout, "=== END", sep="\n", flush=True)
+        controls = [l for l in r.stdout.splitlines() if re.search(r"!(\s|:|$)", l)]
+        seen = [l for l in controls if "reordering is visible" in l]
+        lines.append(f"memory order, {title}: exit code {r.returncode}, {'PASSED' if 'PASSED' in r.stdout else 'NOT PASSED'}, {len(seen)} of {len(controls)} controls show reordering")
+        print(lines[-1], flush=True)
+        if r.returncode != 100 or title != "JIT" and not seen:
+            bad[f"memory order, {title}"] += 1
 for mode, others, count in [(m, o, 400) for m in a.modes.split(",") for o in (0, 8)]:
     loops = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(others)]
     seconds, codes = [], collections.Counter()
