@@ -1,24 +1,8 @@
 [
  {
-  "task": "three-fixes-part-keep",
+  "task": "next47-build",
   "arch": "x64",
   "os": "windows-2022",
-  "keep": "three-fixes"
- },
- {
-  "task": "three-fixes-part-keep",
-  "arch": "arm64",
-  "os": "windows-11-arm",
-  "keep": "three-fixes"
- },
- {
-  "task": "machine",
-  "arch": "arm64",
-  "os": "macos-26"
- },
- {
-  "task": "machine",
-  "arch": "arm64",
-  "os": "macos-15"
+  "keep": "next47"
  }
 ]

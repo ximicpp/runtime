@@ -76,7 +76,7 @@ def folder_tests():
     for f in scripts:
         t = time.time()
         try:
-            r = subprocess.run(["cmd", "/d", "/c", str(f)], cwd=f.parent, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=1200)
+            r = subprocess.run(["cmd", "/d", "/c", str(f)], cwd=f.parent, env={**env, **({"DOTNET_TieredCompilation": "0"} if f.stem == "InterpreterGcLifetime" else {})}, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=1200)
             code, text = r.returncode, r.stdout + r.stderr
         except subprocess.TimeoutExpired as e:
             code, text = "timeout", (e.stdout or b"").decode(errors="replace")
@@ -89,6 +89,11 @@ def folder_tests():
     return bad if scripts else ["no program found"]
 
 
+if KIND == "build":
+    product = repo / "artifacts/bin/coreclr/windows.x64.Release"
+    for f in ("coreclr.dll", "clrinterpreter.dll", COMPILER, "PDB/coreclr.pdb"):
+        say(f"{f}: {(product / f).stat().st_size} bytes, sha256 {digest(product / f)}" if (product / f).exists() else f"{f}: missing")
+    finish("RESULT: built", 0)
 if KIND == "tests":
     code, lines = run(sys.executable, "-u", package / "tests.py", repo, fatal=False)
     fpr, fpr_lines = run(sys.executable, "-u", package / "fpr.py", repo, fatal=False)
