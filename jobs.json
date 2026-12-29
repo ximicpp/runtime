@@ -1,17 +1,1 @@
-[
- {
-  "task": "next18-release",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "next18-calls",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "next18-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- }
-]
+[{"task":"rest6-v2","arch":"x64","os":"windows-2022","keep":"rest6"},{"task":"rest6-v2","arch":"arm64","os":"windows-11-arm","keep":"rest6"}]
