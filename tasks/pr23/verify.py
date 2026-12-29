@@ -13,6 +13,7 @@ p.add_argument("--list", action="store_true")
 p.add_argument("--sweep", action="store_true", help="all methods of the framework through the backend, only asserts count, Checked")
 p.add_argument("--poll", action="store_true", help="does a GC have to wait for a loop without calls?")
 p.add_argument("--measure", action="store_true", help="compile time and size of the library as built and with the patches in heads/")
+p.add_argument("--ilmap", action="store_true", help="profiler/instrumentedilmap with the JIT, the backend and the existing interpreter")
 p.add_argument("--timeout", type=int, default=900)
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -52,10 +53,12 @@ work.mkdir()
 csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 (work / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
 sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
-if a.programs:
+wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.txt").read_text().splitlines() if l.strip()}
+if a.programs or a.measure:  # ctl.dll compiles methods of the random programs
     with tarfile.open(here / "random.tar.xz") as t:
         t.extractall(work / "random", filter="data")
-    sources.update({f.stem: f for f in sorted((work / "random").glob("*.cs"))})
+    sources.update({f.stem: f for f in sorted((work / "random").glob("*.cs")) if a.programs or f.stem in wanted})
+if a.programs:
     for name, command in (("huge", "huge.py"), ("signatures", "sigs.py")):
         sources[name] = work / f"{name}.cs"
         with open(sources[name], "wb") as f:
@@ -182,6 +185,14 @@ if a.measure:
         say(f"{head}: {LIBRARY} {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()[:16]}")
     if len(times) != 16 or any(len(v) != 8 for v in times.values()):
         wrong.append("not all measurements")
+
+if a.ilmap:
+    # Its script skips itself with DOTNET_InterpMode, therefore without it
+    test = next(f for f in tests.rglob("instrumentedilmap.dll") if "obj" not in f.relative_to(tests).parts)
+    for title, env in (("JIT", {}), ("backend, optimized", BACKEND), ("existing interpreter, InterpMode=1", {"DOTNET_InterpMode": "1"}), ("existing interpreter, Interpreter=*", {"DOTNET_Interpreter": "*"})):
+        r = subprocess.run([str(root / "corerun.exe"), str(test)], cwd=test.parent, env={**clean, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+        print(f"=== instrumentedilmap, {title}", r.stdout[:1500], "...", r.stdout[-2500:], "=== END", sep="\n", flush=True)
+        say(f"instrumentedilmap, {title}: exit code {r.returncode}, {r.stdout.count('GetILToNativeMapping failed')} times 'GetILToNativeMapping failed', {re.findall('failures=.*', r.stdout)}")
 
 if a.list:
     work = pathlib.Path(r"C:\l1")

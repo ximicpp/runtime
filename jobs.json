@@ -1,11 +1,1 @@
-[{"task":"pure5-p","arch":"x64","os":"windows-2022"},
- {"task":"pure5-d","arch":"x64","os":"windows-2022"},
- {"task":"pure5-debugger","arch":"x64","os":"windows-2022"},
- {"task":"pure5-il","arch":"x64","os":"windows-2022"},
- {"task":"pure5-p-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pure5-d-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pure5-il-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pure5-p-clang20","arch":"arm64","os":"ubuntu-24.04-arm"},
- {"task":"pure5-d-clang20","arch":"arm64","os":"ubuntu-24.04-arm"},
- {"task":"pure5-il-clang20","arch":"arm64","os":"ubuntu-24.04-arm"},
- {"task":"pure5-debugger-clang20","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[{"task":"pr3-measure-2","arch":"x64","os":"windows-2022"}]
