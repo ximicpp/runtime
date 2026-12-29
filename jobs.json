@@ -1,51 +1,11 @@
 [
  {
-  "task": "pure3-p",
+  "task": "next17w-checked",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "pure3-p-clang20",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "pure3-p-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "pure3-d",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "pure3-d-clang20",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "pure3-d-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "next-fixes-17",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "pure3-il",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "pure3-il-clang20",
-  "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
- },
- {
-  "task": "pure3-il-release",
+  "task": "next17w-release",
   "arch": "arm64",
   "os": "windows-11-arm"
  }
