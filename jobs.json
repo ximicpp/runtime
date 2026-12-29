@@ -1,6 +1,11 @@
 [
  {
-  "task": "backend-base-plain",
+  "task": "next17-callsites-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "next17-callsites-checked",
   "arch": "x64",
   "os": "windows-2022"
  }

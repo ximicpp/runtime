@@ -1,0 +1,38 @@
+diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterCallSites.cs b/src/tests/JIT/interpreter/Optimizer/InterpreterCallSites.cs
+index 416fa6081052d4e07e4dda4ca218d3296264580b..ad02a82a4da69b3a4311e0ca0295463e516af3ea 100644
+--- a/src/tests/JIT/interpreter/Optimizer/InterpreterCallSites.cs
++++ b/src/tests/JIT/interpreter/Optimizer/InterpreterCallSites.cs
+@@ -608,10 +608,12 @@ public class InterpreterCallSites
+             Assert.Equal(55, AddAnyNumbers(owner));
+         }
+ 
++        // The methods are optimized one after the other
++        Console.WriteLine($"ALLOC {nameof(AddField)}: {Allocates(AddField, owner)} bytes at the check");
+         if (Allocates(AddField, owner) == 0)
+         {
+-            Assert.Equal(0, Allocates(AddInterface, owner));
+-            Assert.Equal(0, Allocates(AddStaticInterface, owner));
++            WaitUntilNothingIsAllocated(AddInterface, owner);
++            WaitUntilNothingIsAllocated(AddStaticInterface, owner);
+         }
+ 
+         owner.Replace();
+@@ -619,6 +621,18 @@ public class InterpreterCallSites
+         Assert.Throws<NullReferenceException>(() => AddInterface(null));
+     }
+ 
++    private static void WaitUntilNothingIsAllocated(Func<NumbersOwner, int> add, NumbersOwner owner)
++    {
++        var time = System.Diagnostics.Stopwatch.StartNew();
++        int i = 0;
++        for (; (i < 10_000) && (Allocates(add, owner) != 0); i++)
++        {
++            Thread.Sleep(1);
++        }
++        Console.WriteLine($"ALLOC {add.Method.Name}: {i} waits, {time.Elapsed.TotalMilliseconds:F1} ms");
++        Assert.Equal(0, Allocates(add, owner));
++    }
++
+     private static long Allocates(Func<NumbersOwner, int> add, NumbersOwner owner)
+     {
+         long before = GC.GetAllocatedBytesForCurrentThread();
