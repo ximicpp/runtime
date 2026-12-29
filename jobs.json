@@ -1,42 +1,12 @@
 [
  {
-  "task": "collectible-profile",
+  "task": "next47-tests",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "collectible-profile",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "collectible-profile-release",
+  "task": "next47-speed",
   "arch": "x64",
   "os": "windows-2022"
- },
- {
-  "task": "collectible-profile-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "in-memory-profile",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "in-memory-profile",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- },
- {
-  "task": "in-memory-profile-release",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "in-memory-profile-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
  }
 ]

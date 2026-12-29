@@ -4516,7 +4516,7 @@ index 0000000000000000000000000000000000000000..c9d8ce2bc7f73dd13bf80345524855c3
 +
 +#endif // TARGET_INTERP
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..cf2bfbe0f1489d6f669778305c5ab8fddbf806c3 100644
+index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..778b531569c6102a0a80e741fefd5bbf0ffc0d3e 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -8,11 +8,14 @@
@@ -6029,7 +6029,7 @@ index 4b3ebee1abd85c43b9a83351a3390bb2524f204d..cf2bfbe0f1489d6f669778305c5ab8fd
 +    }
 +    allInts &= (count <= MaxHelperArgs);
 +
-+    CallShape shape;
++    CallShape shape = {};
 +    if (!allInts && !GetCallShape(call, &shape))
 +    {
 +        return false;
@@ -19268,7 +19268,7 @@ index fec22a0de947ccd60c9e728731f9163d031fe3ac..ba7cec306ffe3ef6e79febe5c1109755
      static CLREventStatic s_workAvailableEvent;
 diff --git a/src/coreclr/vm/interpvectorops.cpp b/src/coreclr/vm/interpvectorops.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e849a6c8d625d915156df7e8d830bc84950fadbe
+index 0000000000000000000000000000000000000000..0a10a46da28c0a623a3b62c72f3797fd1f49ee4a
 --- /dev/null
 +++ b/src/coreclr/vm/interpvectorops.cpp
 @@ -0,0 +1,536 @@
@@ -19628,7 +19628,7 @@ index 0000000000000000000000000000000000000000..e849a6c8d625d915156df7e8d830bc84
 +            U masks[Count];
 +            for (size_t i = 0; i < Count; i++)
 +            {
-+                masks[i] = (predicate(x[i], y[i]) == IsAll) ? 0 : ~(U)0;
++                masks[i] = ((predicate(x[i], y[i]) != 0) == IsAll) ? 0 : ~(U)0;
 +            }
 +            uint32_t words[Size / 4];
 +            memcpy(words, masks, Size);
