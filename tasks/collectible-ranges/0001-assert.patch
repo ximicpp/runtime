@@ -1,0 +1,14 @@
+diff --git a/src/coreclr/vm/codeman.cpp b/src/coreclr/vm/codeman.cpp
+index 641e3d4ac6e5022e9d22f202aa9b5d232df23cb5..8e6c996639d5a15e96442596a513ad0188a6f9b8 100644
+--- a/src/coreclr/vm/codeman.cpp
++++ b/src/coreclr/vm/codeman.cpp
+@@ -6077,6 +6077,9 @@ void ExecutionManager::DeleteRange(TADDR pStartRange)
+         GC_NOTRIGGER;
+     } CONTRACTL_END;
+ 
++    // Threads in cooperative mode search the ranges without a lock, see GetScanFlags
++    _ASSERTE(IsAtProcessExit() || ThreadSuspend::SysIsSuspended());
++
+     RangeSection *pCurr = FindCodeRangeWithLock(pStartRange);
+     GetCodeRangeMap()->RemoveRangeSection(pCurr);
+ 
