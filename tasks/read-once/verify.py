@@ -6,6 +6,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--settings", default="optimized")
+p.add_argument("--known", action="store_true", help="the operations of cases.txt, that earlier versions read twice, 3 s each")
 p.add_argument("--aborts", action="store_true")
 a = p.parse_args()
 here, repo, root = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve()
@@ -51,7 +52,7 @@ def run(name, settings, *arguments, limit=3000, proof=True):
 INTERPRETER = {"InterpMode": "1", "InterpTieredCompilation": "2"}
 SETTINGS = {"jit": {"TieredCompilation": "0"}, "optimized": {**INTERPRETER, "InterpTieringThreshold": "60"}, "first": {**INTERPRETER, "InterpTieringThreshold": "40000000", "InterpOSR": "0"}}
 compiled("race", here / "race.cs")
-for name in a.settings.split(","):
+for name in filter(None, a.settings.split(",")):
     code, text, log = run("race", SETTINGS[name], "ms=8")
     (out / f"race-{name}.txt").write_text("\n".join(text), encoding="utf-8")
     print(f"=== race, {name}", *text[:300], "=== END", sep="\n", flush=True)
@@ -66,6 +67,20 @@ for name in a.settings.split(","):
     for n in numbers[:12]:
         code, again, _ = run("race", SETTINGS[name], f"case={n}", "ms=2000")
         say(f"   {name}, case {n} again, 2 s: exit code {code}, {' | '.join(again)[:500]}")
+if a.known:
+    cases, twice, rounds, checks = (here / "cases.txt").read_text().strip().split(","), [], 0, 0
+    for n in cases:
+        code, text, _ = run("race", SETTINGS["optimized"], f"case={n}", "ms=3000", proof=False)
+        print(n, code, " | ".join(text)[:400], flush=True)
+        rounds += sum(int(m[1]) for l in text if (m := re.search(r": (\d+) rounds:", l)))
+        if code != 100:
+            twice.append(n)
+    for n in "01":  # the two that read twice on purpose
+        code, text, _ = run("race", SETTINGS["optimized"], f"case={n}", "ms=3000", proof=False)
+        checks += any("SELF-CHECK" in l and l.startswith("OK") for l in text)
+    say(f"the {len(cases)} operations that earlier versions read twice, 3 s each: {rounds} rounds, still read twice: {twice or 'none'}; self-checks {checks} of 2")
+    if twice or checks != 2 or rounds < 10**8:
+        bad.append("known cases")
 if a.aborts:
     TIERS = {"off": {"InterpTieredCompilation": "0"}, "optimized before the first call": {"InterpTieredCompilation": "2", "InterpTieringThreshold": "1"},
              "optimized before the third call": {"InterpTieredCompilation": "2", "InterpTieringThreshold": "60"}, "background": {"InterpTieredCompilation": "1"}}

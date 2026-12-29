@@ -1,9 +1,1 @@
-[{"task":"next18s-release","arch":"x64","os":"windows-2022"},
- {"task":"next18s-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"next18s-quick-release","arch":"x64","os":"windows-2022"},
- {"task":"next18s-quick-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"next18s-checked","arch":"x64","os":"windows-2022"},
- {"task":"next18s-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"next18s-quick-checked","arch":"x64","os":"windows-2022"},
- {"task":"next18s-quick-checked","arch":"arm64","os":"windows-11-arm"}]
-
+[{"task":"read-once-18s-known","arch":"x64","os":"windows-2022"}]
