@@ -1,0 +1,288 @@
+"""An interpreter backend of the JIT (a library that the runtime loads with DOTNET_InterpreterName), built with a log that is only for tests.
+--programs: 109 programs with the JIT, the backend (optimized, not optimized) and the existing interpreter; output and exit code have to be the same.
+--list: every script of the built official tests with the JIT alone and with the backend. The script of a merged group returns success also when a test in it
+fails, so the file testResults.xml of the group counts"""
+import argparse, collections, hashlib, html, os, pathlib, platform, re, shutil, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+p = argparse.ArgumentParser()
+for name in ("repo", "phase", "out", "core-root", "tests"):
+    p.add_argument(f"--{name}")
+p.add_argument("--programs", action="store_true")
+p.add_argument("--list", action="store_true")
+p.add_argument("--sweep", action="store_true", help="all methods of the framework through the backend, only asserts count, Checked")
+p.add_argument("--poll", action="store_true", help="does a GC have to wait for a loop without calls?")
+p.add_argument("--measure", action="store_true", help="compile time and size of the library as built and with the patches in heads/")
+p.add_argument("--timeout", type=int, default=900)
+a = p.parse_args()
+here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
+out = pathlib.Path(a.out).resolve() / a.phase
+out.mkdir(parents=True, exist_ok=True)
+arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+LIBRARY = f"clrjit_universal_interp_{arch}.dll"
+flavor = "Checked" if "Checked" in str(tests) else "Release"
+if not (root / LIBRARY).exists():
+    shutil.copy2(repo / f"artifacts/bin/coreclr/windows.{arch}.{flavor}" / LIBRARY, root / LIBRARY)
+    print("copied", LIBRARY, "into Core_Root", flush=True)
+print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", flavor, flush=True)
+for f in ("coreclr.dll", "clrjit.dll", "clrinterpreter.dll", LIBRARY):
+    print(f, (root / f).stat().st_size, hashlib.sha256((root / f).read_bytes()).hexdigest()[:16], flush=True)
+print("the library lies in", sorted(str(f.parent.relative_to(repo)) for f in (repo / "artifacts/bin").rglob("clrjit_universal_interp_*.dll")), flush=True)
+clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "BACKEND"))}
+clean.update(CORE_ROOT=str(root), DOTNET_DbgEnableMiniDump="0", PATH=str(repo / ".dotnet") + os.pathsep + clean.get("PATH", os.environ["PATH"]), DOTNET_ROOT=str(repo / ".dotnet"))
+BACKEND = {"DOTNET_Interpreter": "*", "DOTNET_InterpreterName": LIBRARY}
+summary, wrong = [], []
+
+
+def say(text):
+    print(text, flush=True)
+    summary.append("- " + text)
+
+
+def counted(stat):
+    lines = stat.read_text(errors="replace").splitlines() if stat.exists() else []
+    kinds = collections.Counter(l[:5] for l in lines)
+    for l in [l for l in lines if l.startswith("X\t")][:10]:
+        print("FAILED CHECK", l[:300])
+    return kinds["C\topt"], kinds["C\tmin"], sum(l.startswith("X\t") for l in lines), collections.Counter(l.split("\t")[2] for l in lines if l.startswith("S") and l.count("\t") > 2)
+
+
+work = pathlib.Path(r"C:\p1")
+work.mkdir()
+csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
+(work / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
+sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
+generated = [(f"f{s}", ["gen2.py", str(s), "60", *(["sw"] if s > 200 else [])]) for s in (*range(1, 31), *range(201, 211))]
+if a.programs:
+    generated = [("huge", ["huge.py"]), ("signatures", ["sigs.py"]), *((f"g{s}", ["gen.py", str(s), "120"]) for s in range(1000, 1060)), *generated]
+for name, command in generated if a.programs or a.measure else []:
+    sources[name] = work / f"{name}.cs"
+    with open(sources[name], "wb") as f:
+        subprocess.run([sys.executable, str(here / "programs" / command[0]), *command[1:]], stdout=f, check=True)
+for name in ("sweep", "poll", "ctl"):
+    sources[name] = here / f"{name}.cs"
+
+
+def compiled(name):
+    r = subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{work / name}.dll", f"@{work / 'refs.rsp'}", str(sources[name])], capture_output=True, text=True, env=clean)
+    if r.returncode:
+        print(f"{name} doesn't compile", r.stdout[-1500:], flush=True)
+    return r.returncode == 0
+
+
+with ThreadPoolExecutor(4) as pool:
+    built = [n for n, good in zip(sources, pool.map(compiled, sources)) if good]
+if len(built) != len(sources):
+    wrong.append(f"only {len(built)} of {len(sources)} programs were built")
+built = [n for n in built if n not in ("sweep", "poll", "ctl")]
+if a.programs:
+    if len(built) != 109:
+        wrong.append(f"{len(built)} instead of 109 programs")
+    MODES = {"jit": {}, "opt": BACKEND, "min": {**BACKEND, "DOTNET_JITMinOpts": "1"}, "old": {"DOTNET_InterpMode": "1"}}
+
+    def start(name):
+        result = {}
+        for mode, env in MODES.items():
+            try:
+                r = subprocess.run([str(root / "corerun.exe"), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", **env, **({"BACKENDSTAT": str(work / f"{name}.stat")} if mode in ("opt", "min") else {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+                result[mode] = r.returncode, r.stdout
+            except subprocess.TimeoutExpired as e:
+                result[mode] = "timeout", e.stdout or b""
+        return name, result
+
+    bad = []
+    with ThreadPoolExecutor(4) as pool:
+        for name, result in pool.map(start, built):
+            code, text = result["jit"]
+            if code != 100:
+                print(f"{name}: the JIT itself ends with {code}")
+                bad.append(f"{name} jit")
+            for mode in ("opt", "min", "old"):
+                # hardware.cs prints what the existing interpreter sees too, only the exit code counts there
+                if result[mode][0] != code or mode != "old" and result[mode][1] != text:
+                    bad.append(f"{name} {mode}")
+                    print(f"=== {name} {mode}: exit code {result[mode][0]}, output {'equal' if result[mode][1] == text else 'different'}", result[mode][1][-3000:].decode(errors="replace"), "--- JIT", text[-600:].decode(errors="replace"), "=== END", sep="\n", flush=True)
+    every = work / "all.stat"
+    with open(every, "wb") as f:
+        for s in sorted(work.glob("*.stat")):
+            if s != every:
+                f.write(s.read_bytes())
+    opt, small, failed, refused = counted(every)
+    say(f"{flavor}, {len(built)} programs, {len(bad)} wrong {bad}; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}")
+    print("refused for", refused.most_common(12))
+    if bad or failed or opt < 1000 or small < 1000:
+        wrong.append(f"programs: {bad}, {failed} failed checks, {opt} and {small} compiled")
+
+if a.sweep:
+    env = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_ReadyToRun": "0", "DOTNET_ContinueOnAssert": "1", **BACKEND}
+    began, running = time.time(), []
+    for part in range(4):
+        running.append(subprocess.Popen([str(root / "corerun.exe"), str(work / "sweep.dll"), str(part), "4"], env=env, stdin=subprocess.DEVNULL, stdout=open(out / f"sweep-{part}.txt", "wb"), stderr=subprocess.STDOUT))
+    codes = [q.wait(5400) for q in running]
+    texts = [(out / f"sweep-{part}.txt").read_text(errors="replace") for part in range(4)]
+    asserts = collections.Counter(re.sub(r".*(Assertion failed .*) in '.*' during ('[^']*').*", r"\1 \2", l)[:300] for text in texts for l in text.splitlines() if "ssertion failed" in l or "ssert failure" in l)
+    say(f"sweep, {time.time() - began:.0f} s, exit codes {codes}, asserts: {dict(asserts.most_common(20)) or 'none'}")
+    for part, text in enumerate(texts):
+        say(f"sweep part {part}: {(text.splitlines() or ['nothing'])[-1][:200]}")
+    if any(not ("top != nullptr" in k and "SSA: insert phis" in k) for k in asserts) or any("prepared" not in (text.splitlines() or [""])[-1] for text in texts):
+        wrong.append("sweep")
+
+if a.poll:
+    for title, more in (("optimized", {}), ("not optimized", {"DOTNET_JITMinOpts": "1"})):
+        r = subprocess.run([str(root / "corerun.exe"), str(work / "poll.dll"), "200000000", "v"], env={**clean, "DOTNET_TieredCompilation": "0", **BACKEND, **more}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=3600)
+        print(f"=== poll, {title}", r.stdout, "=== END", sep="\n", flush=True)
+        say(f"poll, {title}: exit code {r.returncode}, {(r.stdout.splitlines() or ['nothing'])[-1]}")
+        if r.returncode != 100:
+            wrong.append(f"poll {title}")
+
+if a.measure:
+    # ct.dll: the methods of the random programs that ct-methods.txt names, without inlining, in one program
+    parts = []
+    for line in (here / "ct-methods.txt").read_text().splitlines():
+        kind, *names = line.split()
+        text = subprocess.run([sys.executable, str(here / "programs/gen.py"), kind[1:], "120"], stdout=subprocess.PIPE, text=True, check=True).stdout
+        found = {m[1]: m[0] for m in re.finditer(r"  \[MethodImpl[^\n]*static int (\w+)\([^\n]*\n(?:.*?\n)  return [^\n]*;\n  \} \}\n", text, re.S)}
+        parts.append(f"static class {kind} {{\n" + "".join(found[n].replace("AggressiveInlining", "NoInlining") for n in names) + "}\n")
+    (work / "ct.cs").write_text("using System; using System.Diagnostics; using System.Reflection; using System.Runtime.CompilerServices; using System.Collections.Generic;\n" + "\n".join(parts) + """
+static class Program { static int Main() { var l = new List<RuntimeMethodHandle>(); long il = 0;
+ foreach (var t in typeof(Program).Assembly.GetTypes()) if (t != typeof(Program)) foreach (var m in t.GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) { var body = m.GetMethodBody(); if (body == null) continue; l.Add(m.MethodHandle); il += body.GetILAsByteArray().Length; }
+ for (int i = 0; i < 50; i++) RuntimeHelpers.PrepareMethod(l[i]);
+ var w = Stopwatch.StartNew(); for (int i = 50; i < l.Count; i++) RuntimeHelpers.PrepareMethod(l[i]); w.Stop();
+ Console.WriteLine($"{l.Count - 50} methods, {il} bytes IL, {w.Elapsed.TotalMilliseconds:F1} ms"); return 100; } }""")
+    sources["ct"] = work / "ct.cs"
+    if not compiled("ct"):
+        wrong.append("ct.cs")
+    shutil.copy2(here / "ctl-methods.txt", work / "list.txt")
+    base = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_TieredPGO": "0"}
+    KINDS = {"backend, optimized": {**BACKEND, "DOTNET_JITMinOpts": "0"}, "backend, not optimized": {**BACKEND, "DOTNET_JITMinOpts": "1"}, "existing interpreter": {"DOTNET_InterpMode": "1"}, "JIT": {}}
+    objects = repo / f"artifacts/obj/coreclr/windows.{arch}.{flavor}"
+    libraries = {"2b": (root / LIBRARY).read_bytes()}
+    script = repo / "artifacts/library.cmd"
+    script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" {LIBRARY[:-4]}\n')
+    for patch in sorted(p for p in (here.parent / "pr2b-measure/heads").glob("*.patch")):
+        subprocess.run(["git", "apply", str(patch)], cwd=repo, check=True)
+        r = subprocess.run(["cmd", "/d", "/c", str(script)], cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        print(r.stdout[-3000:], flush=True)
+        if r.returncode:
+            wrong.append(f"library of {patch.stem}")
+        else:
+            libraries[patch.stem] = max(objects.rglob(LIBRARY), key=lambda f: f.stat().st_mtime).read_bytes()
+        subprocess.run(["git", "apply", "-R", str(patch)], cwd=repo, check=True)
+    say(f"SHARED RUNNER, {platform.processor()}, {os.cpu_count()} CPUs. clrinterpreter.dll: {(root / 'clrinterpreter.dll').stat().st_size} bytes")
+    if len({hashlib.sha256(d).hexdigest() for d in libraries.values()}) != 3:
+        wrong.append("two libraries are equal")
+    times, raw = collections.defaultdict(list), []
+    for turn in range(8):
+        for head, data in libraries.items():
+            (root / LIBRARY).write_bytes(data)
+            for program, arguments in (("ints", ["ct.dll"]), ("four types", ["ctl.dll", "list.txt"])):
+                for kind, env in KINDS.items():
+                    r = subprocess.run([str(root / "corerun.exe"), *arguments], cwd=work, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+                    line = (r.stdout.splitlines() or ["nothing"])[-1]
+                    raw.append(f"{turn} {head} {program} {kind}: exit code {r.returncode}, {line}")
+                    m = re.search(r"([0-9.]+) ms", line)
+                    if m and r.returncode == 100:
+                        times[head, program, kind].append((float(m[1]), line.split(" ms")[0].rsplit(",", 1)[0]))
+    (out / "measure-raw.txt").write_text("\n".join(raw), encoding="utf-8")
+    for (head, program, kind), v in times.items():
+        ms = sorted(x[0] for x in v)
+        say(f"{head}, {program}, {kind}: median {(ms[(len(ms) - 1) // 2] + ms[len(ms) // 2]) / 2:.1f} ms, lowest {ms[0]:.1f} ({len(ms)} runs, {v[0][1]})")
+    for head, data in libraries.items():
+        say(f"{head}: {LIBRARY} {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()[:16]}")
+    if len(times) != 24 or any(len(v) != 8 for v in times.values()):
+        wrong.append("not all measurements")
+
+if a.list:
+    work = pathlib.Path(r"C:\l1")
+    work.mkdir()
+    scripts = sorted(f for f in tests.rglob("*.cmd") if root not in f.parents and "obj" not in f.relative_to(tests).parts and f.with_suffix(".dll").exists())
+    print(len(scripts), "scripts", flush=True)
+    MODES = {"jit": {}, "backend": {**BACKEND, "BACKENDSTAT": str(work / "list.stat")}}
+
+    def one(job):
+        mode, script, again = job
+        # A copy, a group also starts programs in the folders beside its own one
+        name, began = script.relative_to(tests).with_suffix("").as_posix(), time.time()
+        place = work / f"{mode}{again}{abs(hash(name))}"
+        place.mkdir()
+        import _winapi
+        links = []
+        for f in script.parent.parent.iterdir():
+            if f.is_dir() and f != script.parent:
+                links.append(place / f.name)
+                _winapi.CreateJunction(str(f), str(links[-1]))
+        target = place / script.parent.name
+        shutil.copytree(script.parent, target, ignore=shutil.ignore_patterns("*.testResults.xml", "*.tempLog.xml", "*.testStats.csv", "*.pdb"))
+        log = out / f"{mode}{again}-{re.sub('[^A-Za-z0-9_.]+', '-', name)}.log"
+        with open(log, "wb") as f:
+            q = subprocess.Popen(["cmd", "/d", "/c", str(target / script.name)], cwd=target, env={**clean, **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+            try:
+                code = q.wait(a.timeout)
+            except subprocess.TimeoutExpired:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True)
+                q.wait()
+                code = "timeout"
+        text, states, results = log.read_text(errors="replace"), {}, target / f"{script.stem}.testResults.xml"
+        if results.exists():
+            for m in re.finditer(r'<test\s[^>]*?name="([^"]*)"[^>]*?result="(\w+)"', results.read_text(encoding="utf-8", errors="replace")):
+                states[f"{name} | {html.unescape(m[1])[:200]}"] = m[2]
+        for word, test in re.findall(r"(Passed|Failed) test: ([^\r\n]*)", text):
+            states.setdefault(f"{name} | {test[:200]}", {"Passed": "Pass", "Failed": "Fail"}[word])
+        states[name] = "Skip" if code == 0 and re.search("(?i)skipping execution", text) else "Pass" if code in (0, 100) else "Fail"
+        for link in links:  # only the links, not what they point to
+            link.rmdir()
+        shutil.rmtree(place, ignore_errors=True)
+        return mode, name, states, code, log
+
+    table, logs, by_name = collections.defaultdict(dict), {}, {s.relative_to(tests).with_suffix("").as_posix(): s for s in scripts}
+    for mode in MODES:
+        began = time.time()
+        with ThreadPoolExecutor(4) as pool:
+            for _, name, states, code, log in pool.map(one, [(mode, s, "") for s in scripts]):
+                logs[mode, name] = code, log
+                for test, state in states.items():
+                    table[test][mode] = state
+        say(f"{mode}: {dict(collections.Counter(v.get(mode, 'not run') for v in table.values()))}, {time.time() - began:.0f} s")
+    new = sorted(t for t, v in table.items() if v.get("jit") == "Pass" and v.get("backend") == "Fail")
+    say(f"pass with the JIT, skipped or missing with the backend: {sum(v.get('jit') == 'Pass' and v.get('backend') not in ('Pass', 'Fail') for v in table.values())}")
+    # Once more with both, so that tests that fail now and then are not counted as new
+    second = collections.defaultdict(dict)
+    for mode in MODES:
+        with ThreadPoolExecutor(2) as pool:
+            for _, name, states, code, log in pool.map(one, [(mode, by_name[n], "-2") for n in sorted({t.split(" | ")[0] for t in new})]):
+                for test, state in states.items():
+                    second[test][mode] = state
+    for t in new:
+        code, log = logs["backend", t.split(" | ")[0]]
+        text = log.read_text(errors="replace")
+        n = text.find("Failed test: " + t.split(" | ")[-1])
+        print(f"=== NEW {t}: {table[t]}, second time {second[t]}, exit code {code}", text[max(0, n - 2500):n + 200] if n >= 0 else text[-3000:], "=== END", sep="\n", flush=True)
+        summary.append(f"- NEW {t}: {table[t]}, second time {dict(second[t])}")
+    say(f"fail with the JIT alone: {sorted(t for t, v in table.items() if v.get('jit') == 'Fail')}")
+    say(f"pass only with the backend: {sorted(t for t, v in table.items() if v.get('jit') == 'Fail' and v.get('backend') == 'Pass')}")
+    opt, small, failed, refused = counted(work / "list.stat")
+    methods = sum(1 for _ in open(work / "list.stat", errors="replace")) if (work / "list.stat").exists() else 0
+    say(f"compiled by the backend: {opt} optimized, {small} not optimized, of {methods} lines in the log; failed checks: {failed}")
+    print("refused for", refused.most_common(20))
+    twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
+    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937"
+    known = [t for t in twice if re.search(EIGHT, t)]
+    say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
+    # The tests that read machine code leave that out if they are told that an interpreter runs them
+    MODES["told"] = {**MODES["backend"], "RunInterpreter": "1"}
+    for script in [s for s in scripts if re.fullmatch(EIGHT, s.stem)]:
+        _, name, states, code, log = one(("told", script, "-3"))
+        say(f"with RunInterpreter=1, {name}: {states[name]}, exit code {code}")
+        if states[name] == "Fail":
+            wrong.append(f"{name} with RunInterpreter=1")
+    skipped = collections.Counter(t.split(" | ")[0] for t, v in table.items() if v.get("jit") == "Pass" and v.get("backend") not in ("Pass", "Fail"))
+    say(f"skipped or missing with the backend, by group: {dict(skipped.most_common(40))}")
+    with open(out / "results.tsv", "w", encoding="utf-8") as f:
+        for t, v in sorted(table.items()):
+            f.write(f"{t}\t{v.get('jit')}\t{v.get('backend')}\n")
+    if len(twice) > len(known) or failed or not opt:
+        wrong.append(f"list: {sorted(set(twice) - set(known))}, {failed} failed checks, {opt} compiled")
+result = f"RESULT: {'all right' if not wrong else f'NOT as expected: {wrong}'}"
+(out / "summary.md").write_text("\n".join([*summary, "", result]) + "\n", encoding="utf-8")
+print(result)
+sys.exit(bool(wrong))

@@ -1,0 +1,127 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index ae70ad49bd3..c29659809fa 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -10,6 +10,45 @@
+ #include "codegeninterp.h"
+ #include "interpdump.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++// TEST ONLY. BACKENDLOG=text: one line on stderr for each method whose name contains the text. BACKENDSTAT=file: one line for every method.
++static void BackendLog(Compiler* comp, const char* result, char kind)
++{
++    const char* filter = getenv("BACKENDLOG");
++    const char* stat   = getenv("BACKENDSTAT");
++    if ((filter == nullptr) && (stat == nullptr)) return;
++    const char* name = comp->eeGetMethodFullName(comp->info.compMethodHnd);
++    if ((filter != nullptr) && (strstr(name, filter) != nullptr)) fprintf(stderr, "  [new backend] %s: %s\n", name, result);
++    if (stat != nullptr)
++    {
++        char line[2048];
++        int  n = snprintf(line, sizeof(line), "%c\t%s\t%s\t%u\t%s\n", kind, comp->opts.OptimizationEnabled() ? "opt" : "min", result, comp->info.compILCodeSize, name);
++        FILE* file = fopen(stat, "a");
++        if (file != nullptr) { fwrite(line, 1, (n < (int)sizeof(line)) ? n : (int)sizeof(line) - 1, file); fclose(file); }
++    }
++}
++void BackendHardware(Compiler* comp, bool inlinee) { BackendLog(comp, inlinee ? "hardware query in an inline candidate" : "hardware query", inlinee ? 'h' : 'S'); }
++// TEST ONLY: a local that is read later than its node says, with a store in between; a branch back without a poll
++static void BackendCheck(Compiler* comp)
++{
++    for (BasicBlock* const block : comp->Blocks())
++    {
++        for (GenTree* const node : LIR::AsRange(block))
++        {
++            if (!node->OperIs(GT_LCL_VAR)) continue;
++            GenTree* root = node;
++            LIR::Use use;
++            // the node that gets the value into its instruction: a contained address or a compare of a branch reads it later
++            while (LIR::AsRange(block).TryGetUse(root, &use)) { root = use.User(); if (!root->isContained() && !(root->OperIsCompare() && (root->gtNext != nullptr) && root->gtNext->OperIs(GT_JTRUE))) break; }
++            for (GenTree* n = node; n != root; n = n->gtNext)
++                if (n->OperIsLocalStore() && (n->AsLclVarCommon()->GetLclNum() == node->AsLclVarCommon()->GetLclNum()))
++                    BackendLog(comp, "CHECK stale read", 'X');
++        }
++    }
++}
++
+ #define INTERPRETER_COMPILER_INTERNAL
+ #include "interpmethod.h"
+ 
+@@ -42,6 +81,7 @@ int32_t InterpCodeGen::AllocTempVar()
+ void InterpCodeGen::Bailout(const char* reason)
+ {
+     JITDUMP("Interpreter codegen bailout: %s\n", reason);
++    BackendLog(m_compiler, reason, 'S');
+     fatal(CORJIT_SKIPPED);
+ }
+ 
+@@ -294,7 +334,7 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             break;
+ 
+         default:
+-            Bailout("unsupported operator");
++            { static char why[64]; snprintf(why, sizeof(why), "unsupported operator %u", (unsigned)node->OperGet()); Bailout(why); }
+     }
+ 
+     while (!m_usedTempVars.Empty())
+@@ -433,7 +473,7 @@ void InterpCodeGen::EmitCode()
+     {
+         if (!block->KindIs(BBJ_COND, BBJ_ALWAYS, BBJ_RETURN))
+         {
+-            Bailout("unsupported block kind");
++            { static char why[64]; snprintf(why, sizeof(why), "unsupported block kind %u", (unsigned)block->GetKind()); Bailout(why); }
+         }
+ 
+         m_currentBB = block;
+@@ -598,6 +638,38 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+ #endif // DEBUG
+ 
+     BuildOutput(methodCodePtr, methodCodeSize);
++    BackendCheck(m_compiler);
++    {
++        static const uint8_t opLen[] = {
++#define OPDEF(name, str, len, dvars, svars, argType) (uint8_t)(len),
++#include "intops.def"
++#undef OPDEF
++        };
++        // walks the bytecode: every branch back has a poll in front of it, every branch goes to an instruction
++        int32_t size = CurInstrOffset(); bool* starts = new (m_compiler, CMK_Codegen) bool[size + 1](); int32_t switches = 0;
++        for (int pass = 0; pass < 2; pass++)
++        {
++            int32_t last = -1;
++            for (int32_t at = 0; at < size;)
++            {
++                int32_t* p = m_codeBuffer + at; int32_t len = (p[0] == INTOP_SWITCH) ? 3 + p[2] : opLen[p[0]];
++                if (pass == 0) starts[at] = true;
++                else
++                {
++                    bool isBranch = (p[0] == INTOP_BR) || ((p[0] >= INTOP_BRFALSE_I4) && (p[0] <= INTOP_BLT_UN_R8)), isBack = false;
++                    if (p[0] == INTOP_SWITCH) { switches++; for (int32_t k = 3; k < len; k++) { int32_t to = at + k + p[k]; isBack |= to <= at; if ((to < 0) || (to >= size) || !starts[to]) BackendLog(m_compiler, "CHECK wrong target", 'X'); } }
++                    if (isBranch) { int32_t to = at + p[len - 1]; isBack = to <= at; if ((to < 0) || (to >= size) || !starts[to]) BackendLog(m_compiler, "CHECK wrong target", 'X'); }
++                    if (isBack && (last != INTOP_SAFEPOINT)) BackendLog(m_compiler, "CHECK branch back without a poll", 'X');
++                }
++                last = p[0]; at += len;
++            }
++        }
++        // the bytecode itself: size in slots, FNV hash (only comparable if it holds no addresses)
++        uint32_t hash = 2166136261u; for (int32_t at = 0; at < size; at++) hash = (hash ^ (uint32_t)m_codeBuffer[at]) * 16777619u;
++        char text[80]; snprintf(text, sizeof(text), "%d %u %08x", (int)size, m_nextVarOffset, hash); BackendLog(m_compiler, text, 'b');
++        if (switches != 0) BackendLog(m_compiler, "has a switch", 'w');
++    }
++    BackendLog(m_compiler, "compiled", 'C');
+ }
+ 
+ //------------------------------------------------------------------------
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 8b67172e28e..aaad5fc22b8 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -11668,6 +11668,7 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
+     if (isSupportQuery)
+     {
+         JITDUMP("Query for hardware support, not supported by the interpreter target\n");
++        { extern void BackendHardware(Compiler*, bool); BackendHardware(impInlineRoot(), impInlineRoot() != this); }
+         fatal(CORJIT_SKIPPED);
+     }
+ #endif // TARGET_INTERP
