@@ -1,22 +1,27 @@
 [
  {
-  "task": "pr1-v4-checked",
+  "task": "next17-variants",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "pr1-v4-release",
+  "task": "next17-release",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "pr1-v4-plain",
+  "task": "next17-checked",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "next47-variants",
+  "task": "next17-calls",
   "arch": "x64",
   "os": "windows-2022"
+ },
+ {
+  "task": "next17-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
  }
 ]
