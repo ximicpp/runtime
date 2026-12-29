@@ -1,0 +1,520 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 908058465a9fdc9b7578ab5a341cf11032bb516b..967f87815099839179e0773b715c7fb687556c46 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -291,7 +291,6 @@ void InterpCodeGen::ContainOperands(GenTree* node)
+         (node->OperIs(GT_STORE_BLK) && node->Data()->TypeIs(TYP_STRUCT)))
+     {
+         ContainAddress(node->AsIndir());
+-        ContainElementAddress(node->AsIndir());
+     }
+     else if (node->IsCall())
+     {
+@@ -492,20 +491,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             break;
+         }
+ 
+-        case GT_BOUNDS_CHECK:
+-        {
+-            GenTreeBoundsChk* check        = node->AsBoundsChk();
+-            var_types         indexType    = genActualType(check->GetIndex());
+-            int32_t           indexOffset  = UseValue(check->GetIndex(), indexType);
+-            int32_t           lengthOffset = UseValue(check->GetArrayLength(), indexType);
+-            EmitRangeCheck(indexType, indexOffset, lengthOffset, check->gtThrowKind);
+-            break;
+-        }
+-
+-        case GT_INDEX_ADDR:
+-            EmitElementAddress(node->AsIndexAddr());
+-            break;
+-
+         case GT_MEMORYBARRIER:
+             Emit(INTOP_MEMBAR);
+             break;
+@@ -854,12 +839,6 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+         return;
+     }
+ 
+-    if (node->Addr()->OperIs(GT_INDEX_ADDR) && node->Addr()->isContained())
+-    {
+-        EmitElementAccess(node);
+-        return;
+-    }
+-
+     int32_t offset;
+     int32_t addrOffset = UseAddress(node, &offset);
+ 
+@@ -922,12 +901,6 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+ //
+ void InterpCodeGen::EmitBlock(GenTreeBlk* node)
+ {
+-    if (node->Addr()->OperIs(GT_INDEX_ADDR) && node->Addr()->isContained())
+-    {
+-        EmitElementAccess(node);
+-        return;
+-    }
+-
+     ClassLayout* layout = node->GetLayout();
+     int32_t      size   = (int32_t)layout->GetSize();
+     int32_t      offset;
+@@ -1029,196 +1002,6 @@ void InterpCodeGen::EmitStructStore(
+     }
+ }
+ 
+-//------------------------------------------------------------------------
+-// EmitThrowHelper: Call a JIT helper that throws an exception.
+-//
+-void InterpCodeGen::EmitThrowHelper(CorInfoHelpFunc helper)
+-{
+-    CORINFO_CONST_LOOKUP  address;
+-    CORINFO_METHOD_HANDLE method = NO_METHOD_HANDLE;
+-    m_compiler->info.compCompHnd->getHelperFtn(helper, &address, &method);
+-    if (method == NO_METHOD_HANDLE)
+-    {
+-        Bailout("native throw helper");
+-    }
+-    m_callArgRelocs.Push(CurInstrOffset() + 2);
+-    Emit(INTOP_CALL);
+-    Emit(0);
+-    Emit(0);
+-    Emit(GetDataItemIndex(method));
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitRangeCheck: Throw an exception if an index is not below a length.
+-//
+-// Arguments:
+-//   type         - type of the index and the length
+-//   indexOffset  - slot of the index
+-//   lengthOffset - slot of the length
+-//   kind         - the exception
+-//
+-// Notes:
+-//   The call of the helper stands behind each check, a branch leads over it. So the exception gets the right line
+-//   number and the right exception handling without blocks of its own.
+-//
+-void InterpCodeGen::EmitRangeCheck(var_types type, int32_t indexOffset, int32_t lengthOffset, SpecialCodeKind kind)
+-{
+-    CorInfoHelpFunc helper;
+-    switch (kind)
+-    {
+-        case SCK_RNGCHK_FAIL:
+-            helper = CORINFO_HELP_RNGCHKFAIL;
+-            break;
+-        case SCK_ARG_EXCPN:
+-            helper = CORINFO_HELP_THROW_ARGUMENTEXCEPTION;
+-            break;
+-        case SCK_ARG_RNG_EXCPN:
+-            helper = CORINFO_HELP_THROW_ARGUMENTOUTOFRANGEEXCEPTION;
+-            break;
+-        default:
+-            Bailout("unsupported range check");
+-    }
+-
+-    int32_t instrOffset = CurInstrOffset();
+-    Emit(INTOP_BLT_UN_I4 + TypeIndex(type));
+-    Emit(indexOffset);
+-    Emit(lengthOffset);
+-    int32_t patchOffset = CurInstrOffset();
+-    Emit(0);
+-    EmitThrowHelper(helper);
+-    m_code.BottomRef(patchOffset) = CurInstrOffset() - instrOffset;
+-}
+-
+-//------------------------------------------------------------------------
+-// ContainElementAddress: Make the address of an array element part of the instruction that loads or stores the whole
+-// element.
+-//
+-void InterpCodeGen::ContainElementAddress(GenTreeIndir* node)
+-{
+-    if (!node->Addr()->OperIs(GT_INDEX_ADDR) || node->IsVolatile())
+-    {
+-        return;
+-    }
+-
+-    GenTreeIndexAddr* addr      = node->Addr()->AsIndexAddr();
+-    bool              isElement = false;
+-    if (node->OperIs(GT_IND, GT_STOREIND))
+-    {
+-        // The instruction that stores a reference would check the type of the object, which the JIT has already done.
+-        isElement = (genTypeSize(node) == addr->gtElemSize.GetExact()) && !node->TypeIs(TYP_BYREF) &&
+-                    !(node->OperIs(GT_STOREIND) && node->TypeIs(TYP_REF));
+-    }
+-    else if (node->OperIs(GT_BLK, GT_STORE_BLK))
+-    {
+-        isElement = (node->AsBlk()->Size() == addr->gtElemSize.GetExact()) && (addr->gtElemType == TYP_STRUCT);
+-    }
+-
+-    // The index is checked at the place of the load or store then.
+-    if (isElement && m_scratchSideEffects.IsLirInvariantInRange(m_compiler, addr, node))
+-    {
+-        addr->SetContained();
+-    }
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitElementAddress: Compute the address of an array element.
+-//
+-// Notes:
+-//   The instruction checks the index. Morph has expanded all other nodes, see fgMorphIndexAddr.
+-//
+-void InterpCodeGen::EmitElementAddress(GenTreeIndexAddr* node)
+-{
+-    assert(node->IsBoundsChecked() && (node->gtElemOffset == OFFSETOF__CORINFO_Array__data));
+-    assert(node->Arr()->TypeIs(TYP_REF));
+-
+-    int32_t arrayOffset = UseValue(node->Arr(), TYP_REF);
+-    int32_t indexOffset = UseValue(node->Index(), TYP_INT);
+-    int32_t dstOffset   = DefineValue(node);
+-    Emit(INTOP_LDELEMA);
+-    Emit(dstOffset);
+-    Emit(arrayOffset);
+-    Emit(indexOffset);
+-    Emit((int32_t)node->gtElemSize.GetExact());
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitElementAccess: Emit a load or a store of a whole array element.
+-//
+-void InterpCodeGen::EmitElementAccess(GenTreeIndir* node)
+-{
+-    GenTreeIndexAddr* addr        = node->Addr()->AsIndexAddr();
+-    int32_t           arrayOffset = UseValue(addr->Arr(), TYP_REF);
+-    int32_t           indexOffset = UseValue(addr->Index(), TYP_INT);
+-
+-    if (node->OperIs(GT_BLK))
+-    {
+-        int32_t dstOffset = DefineValue(node);
+-        Emit(INTOP_LDELEM_VT);
+-        Emit(dstOffset);
+-        Emit(arrayOffset);
+-        Emit(indexOffset);
+-        Emit((int32_t)node->AsBlk()->Size());
+-        return;
+-    }
+-    if (node->OperIs(GT_STORE_BLK))
+-    {
+-        ClassLayout* layout    = node->AsBlk()->GetLayout();
+-        int32_t      srcOffset = UseValue(node->Data(), TYP_STRUCT);
+-        if (layout->HasGCPtr() && layout->IsCustomLayout())
+-        {
+-            Bailout("struct without a class");
+-        }
+-        Emit(layout->HasGCPtr() ? INTOP_STELEM_VT : INTOP_STELEM_VT_NOREF);
+-        Emit(arrayOffset);
+-        Emit(indexOffset);
+-        Emit(srcOffset);
+-        Emit((int32_t)layout->GetSize());
+-        if (layout->HasGCPtr())
+-        {
+-            Emit(GetDataItemIndex(layout->GetClassHandle()));
+-        }
+-        return;
+-    }
+-
+-    // The loads and the stores are in the same order.
+-    int32_t op;
+-    switch (node->TypeGet())
+-    {
+-        case TYP_BYTE:
+-            op = INTOP_LDELEM_I1;
+-            break;
+-        case TYP_UBYTE:
+-            op = INTOP_LDELEM_U1;
+-            break;
+-        case TYP_SHORT:
+-            op = INTOP_LDELEM_I2;
+-            break;
+-        case TYP_USHORT:
+-            op = INTOP_LDELEM_U2;
+-            break;
+-        case TYP_REF:
+-            op = INTOP_LDELEM_REF;
+-            break;
+-        default:
+-            op = INTOP_LDELEM_I4 + TypeIndex(node->TypeGet());
+-            break;
+-    }
+-    if (node->OperIs(GT_IND))
+-    {
+-        int32_t dstOffset = DefineValue(node);
+-        Emit(op);
+-        Emit(dstOffset);
+-        Emit(arrayOffset);
+-        Emit(indexOffset);
+-        return;
+-    }
+-    int32_t srcOffset = UseValue(node->Data(), genActualType(node));
+-    Emit(op - INTOP_LDELEM_I1 + INTOP_STELEM_I1);
+-    Emit(arrayOffset);
+-    Emit(indexOffset);
+-    Emit(srcOffset);
+-}
+-
+ //------------------------------------------------------------------------
+ // EmitBinary: Emit an arithmetic operation, a logical operation or a shift.
+ //
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index 39817913a777f13eedb3c110ce1c49e443ae4af1..13ec6e9bcfb44771a05b79e2cd8f1b00bd954915 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -164,11 +164,6 @@ class InterpCodeGen
+     void    EmitIndir(GenTreeIndir* node);
+     bool    IsCheckedByNext(GenTreeIndir* nullCheck);
+     void    EmitBlock(GenTreeBlk* node);
+-    void    EmitThrowHelper(CorInfoHelpFunc helper);
+-    void    EmitRangeCheck(var_types type, int32_t indexOffset, int32_t lengthOffset, SpecialCodeKind kind);
+-    void    ContainElementAddress(GenTreeIndir* node);
+-    void    EmitElementAddress(GenTreeIndexAddr* node);
+-    void    EmitElementAccess(GenTreeIndir* node);
+     void    EmitStructStore(int32_t addrOffset, int32_t srcOffset, int32_t offset, ClassLayout* layout, bool isHeap);
+     void    EmitBinary(GenTree* node);
+     void    EmitCast(GenTreeCast* cast);
+diff --git a/src/coreclr/jit/compiler.h b/src/coreclr/jit/compiler.h
+index 5a34c44f89313c56460c77bda65c3ef3e9ebd3a0..406e913f67939bb2557cb732cee3373666faf45c 100644
+--- a/src/coreclr/jit/compiler.h
++++ b/src/coreclr/jit/compiler.h
+@@ -6720,8 +6720,6 @@ public:
+ 
+     void fgValueNumberArrIndexAddr(GenTreeArrAddr* arrAddr);
+ 
+-    void fgValueNumberIndexAddr(GenTreeIndexAddr* indexAddr);
+-
+ #ifdef FEATURE_HW_INTRINSICS
+     // Does value-numbering for a GT_HWINTRINSIC tree
+     void fgValueNumberHWIntrinsic(GenTreeHWIntrinsic* tree);
+diff --git a/src/coreclr/jit/gentree.cpp b/src/coreclr/jit/gentree.cpp
+index f5fa3381dea2ff0ed10e989315cee887a6fddf76..11778b4d55fbb639a7110208e4b996c86956cad6 100644
+--- a/src/coreclr/jit/gentree.cpp
++++ b/src/coreclr/jit/gentree.cpp
+@@ -22925,16 +22925,16 @@ void GenTreeArrAddr::ParseArrayAddress(Compiler* comp, GenTree** pArr, ValueNum*
+ // IsArrayAddr: Is "this" an expression for an array address?
+ //
+ // Recognizes the following patterns:
+-//    this: ARR_ADDR or INDEX_ADDR
+-//    this: ADD(ARR_ADDR or INDEX_ADDR, CONST)
++//    this: ARR_ADDR
++//    this: ADD(ARR_ADDR, CONST)
+ //
+ // Arguments:
+-//    pElemTypeEq - [out] parameter for the type of the elements, see EncodeElemType
++//    pArrAddr - [out] parameter for the found ARR_ADDR node
+ //
+ // Return Value:
+ //    Whether "this" matches the pattern denoted above.
+ //
+-bool GenTree::IsArrayAddr(CORINFO_CLASS_HANDLE* pElemTypeEq)
++bool GenTree::IsArrayAddr(GenTreeArrAddr** pArrAddr)
+ {
+     GenTree* addr = this;
+     if (addr->OperIs(GT_ADD) && addr->AsOp()->gtGetOp2()->IsCnsIntOrI())
+@@ -22944,16 +22944,7 @@ bool GenTree::IsArrayAddr(CORINFO_CLASS_HANDLE* pElemTypeEq)
+ 
+     if (addr->OperIs(GT_ARR_ADDR))
+     {
+-        GenTreeArrAddr* arrAddr = addr->AsArrAddr();
+-        *pElemTypeEq            = Compiler::EncodeElemType(arrAddr->GetElemType(), arrAddr->GetElemClassHandle());
+-        return true;
+-    }
+-    if (addr->OperIs(GT_INDEX_ADDR))
+-    {
+-        GenTreeIndexAddr*    indexAddr = addr->AsIndexAddr();
+-        var_types            elemType  = indexAddr->gtElemType;
+-        CORINFO_CLASS_HANDLE elemClass = (elemType == TYP_STRUCT) ? indexAddr->gtStructElemClass : NO_CLASS_HANDLE;
+-        *pElemTypeEq                   = Compiler::EncodeElemType(elemType, elemClass);
++        *pArrAddr = addr->AsArrAddr();
+         return true;
+     }
+ 
+diff --git a/src/coreclr/jit/gentree.h b/src/coreclr/jit/gentree.h
+index 877faec412b1475d13bd040b39ae63cea9609d9b..040ba399867f72fe8defb17b0cc9691fdc0a41a7 100644
+--- a/src/coreclr/jit/gentree.h
++++ b/src/coreclr/jit/gentree.h
+@@ -2149,7 +2149,7 @@ public:
+ 
+     bool IsFieldAddr(Compiler* comp, GenTree** pBaseAddr, FieldSeq** pFldSeq, ssize_t* pOffset);
+ 
+-    bool IsArrayAddr(CORINFO_CLASS_HANDLE* pElemTypeEq);
++    bool IsArrayAddr(GenTreeArrAddr** pArrAddr);
+ 
+     bool SupportsSettingZeroFlag();
+ 
+diff --git a/src/coreclr/jit/gtlist.h b/src/coreclr/jit/gtlist.h
+index 1f53238acff6941a51e71008227faebc6f7a8ba8..fb65917aa334ad63d556a1d0c948b2b619442cba 100644
+--- a/src/coreclr/jit/gtlist.h
++++ b/src/coreclr/jit/gtlist.h
+@@ -177,7 +177,7 @@ GTNODE(COMMA            , GenTreeOp          ,0,1,GTK_BINOP|DBK_NOTLIR)
+ GTNODE(QMARK            , GenTreeQmark       ,0,1,GTK_BINOP|GTK_EXOP|DBK_NOTLIR)
+ GTNODE(COLON            , GenTreeColon       ,0,1,GTK_BINOP|DBK_NOTLIR)
+ 
+-GTNODE(INDEX_ADDR       , GenTreeIndexAddr   ,0,1,GTK_BINOP|GTK_EXOP)   // Address of SZ-array-element.
++GTNODE(INDEX_ADDR       , GenTreeIndexAddr   ,0,0,GTK_BINOP|GTK_EXOP)   // Address of SZ-array-element.
+ GTNODE(LEA              , GenTreeAddrMode    ,0,0,GTK_BINOP|GTK_EXOP|DBK_NOTHIR)
+ 
+ #if !defined(TARGET_64BIT)
+diff --git a/src/coreclr/jit/morph.cpp b/src/coreclr/jit/morph.cpp
+index ade0bbb2a62617039ce19f0314db25afab1f1e2f..75bcce6d26c84040398af3c75a6c8d3922da151e 100644
+--- a/src/coreclr/jit/morph.cpp
++++ b/src/coreclr/jit/morph.cpp
+@@ -3107,24 +3107,11 @@ GenTree* Compiler::fgMorphIndexAddr(GenTreeIndexAddr* indexAddr)
+     //
+     // This expansion explicitly exposes the bounds check and the address calculation to the optimizer, which allows
+     // for more straightforward bounds-check removal, CSE, etc.
+-    //
+-#ifdef TARGET_INTERP
+-    // One instruction of the interpreter checks the index, computes the address and loads or stores the element. There
+-    // is none for the characters of a string, for an index of the native size and for an array that can be in the
+-    // frame.
+-    const bool expand = !indexAddr->IsBoundsChecked() || !genActualTypeIsInt(indexAddr->Index()) ||
+-                        (indexAddr->gtElemOffset != OFFSETOF__CORINFO_Array__data) ||
+-                        !indexAddr->Arr()->TypeIs(TYP_REF);
+-#else
+-    const bool expand = !opts.MinOpts();
+-#endif // TARGET_INTERP
+-
+-    if (!expand)
++    if (opts.MinOpts())
+     {
+         indexAddr->Arr()   = fgMorphTree(indexAddr->Arr());
+         indexAddr->Index() = fgMorphTree(indexAddr->Index());
+-        // Morph can remove side effects of the operands when it optimizes.
+-        gtUpdateNodeSideEffects(indexAddr);
++        indexAddr->AddAllEffectsFlags(indexAddr->Arr(), indexAddr->Index());
+ 
+         return indexAddr;
+     }
+diff --git a/src/coreclr/jit/optcse.cpp b/src/coreclr/jit/optcse.cpp
+index ac72b0c2af96b7ae1d5b60d3717ad689e4ce879a..844fb57a385a1781feb02a6ca6a466a83b77d2eb 100644
+--- a/src/coreclr/jit/optcse.cpp
++++ b/src/coreclr/jit/optcse.cpp
+@@ -2158,7 +2158,6 @@ bool CSE_HeuristicCommon::CanConsiderTree(GenTree* tree, bool isReturn)
+ #endif // FEATURE_MASKED_HW_INTRINSICS
+             break;
+ 
+-        case GT_INDEX_ADDR:
+         case GT_ARR_ELEM:
+         case GT_ARR_LENGTH:
+         case GT_MDARR_LENGTH:
+diff --git a/src/coreclr/jit/optimizer.cpp b/src/coreclr/jit/optimizer.cpp
+index 46363084a04e5e352448dd89a2832277ba7ed6f6..73e4cb53efb9a722dcbad6feb77b0585e3cdb86b 100644
+--- a/src/coreclr/jit/optimizer.cpp
++++ b/src/coreclr/jit/optimizer.cpp
+@@ -5406,15 +5406,17 @@ void Compiler::optComputeLoopSideEffectsOfBlock(BasicBlock* blk, FlowGraphNatura
+                     }
+                     else
+                     {
+-                        CORINFO_CLASS_HANDLE elemTypeEq = NO_CLASS_HANDLE;
+-                        GenTree*             baseAddr   = nullptr;
+-                        FieldSeq*            fldSeq     = nullptr;
+-                        ssize_t              offset     = 0;
++                        GenTreeArrAddr* arrAddr  = nullptr;
++                        GenTree*        baseAddr = nullptr;
++                        FieldSeq*       fldSeq   = nullptr;
++                        ssize_t         offset   = 0;
+ 
+-                        if (addr->IsArrayAddr(&elemTypeEq))
++                        if (addr->IsArrayAddr(&arrAddr))
+                         {
+                             // We will not collect "fldSeq" -- any modification to an S[], at
+                             // any field of "S", will lose all information about the array type.
++                            CORINFO_CLASS_HANDLE elemTypeEq =
++                                EncodeElemType(arrAddr->GetElemType(), arrAddr->GetElemClassHandle());
+                             AddModifiedElemTypeAllContainingLoops(mostNestedLoop, elemTypeEq);
+                             // Conservatively assume byrefs may alias this array element
+                             memoryHavoc |= memoryKindSet(ByrefExposed);
+@@ -5443,10 +5445,9 @@ void Compiler::optComputeLoopSideEffectsOfBlock(BasicBlock* blk, FlowGraphNatura
+ 
+                 // Is it an addr of an array index expression?
+                 case GT_ARR_ADDR:
+-                case GT_INDEX_ADDR:
+                 {
+-                    CORINFO_CLASS_HANDLE elemTypeEq = NO_CLASS_HANDLE;
+-                    tree->IsArrayAddr(&elemTypeEq);
++                    CORINFO_CLASS_HANDLE elemTypeEq =
++                        EncodeElemType(tree->AsArrAddr()->GetElemType(), tree->AsArrAddr()->GetElemClassHandle());
+                     ValueNum elemTypeEqVN = vnStore->VNForHandle(ssize_t(elemTypeEq), GTF_ICON_CLASS_HDL);
+ 
+                     // Label this with a "dummy" PtrToArrElem so that we pick it up when looking at the ASG.
+diff --git a/src/coreclr/jit/valuenum.cpp b/src/coreclr/jit/valuenum.cpp
+index 186705f57440c8b223d9412aa504a7befc6908e0..041d5ab8f9f118e02fd5b6b290e518e4e315b31c 100644
+--- a/src/coreclr/jit/valuenum.cpp
++++ b/src/coreclr/jit/valuenum.cpp
+@@ -11763,7 +11763,7 @@ static genTreeOps genTreeOpsIllegalAsVNFunc[] = {GT_IND, // When we do heap memo
+                                                  GT_STORE_LCL_FLD, GT_STORE_LCL_VARS, GT_STOREIND, GT_STORE_BLK,
+                                                  // These need special semantics:
+                                                  GT_COMMA, // == second argument (but with exception(s) from first).
+-                                                 GT_ARR_ADDR, GT_INDEX_ADDR, GT_BOUNDS_CHECK,
++                                                 GT_ARR_ADDR, GT_BOUNDS_CHECK,
+                                                  GT_BLK,      // May reference heap memory.
+                                                  GT_INIT_VAL, // Not strictly a pass-through.
+                                                  GT_MDARR_LENGTH,
+@@ -14306,10 +14306,6 @@ void Compiler::fgValueNumberTree(GenTree* tree)
+                         fgValueNumberArrIndexAddr(tree->AsArrAddr());
+                         break;
+ 
+-                    case GT_INDEX_ADDR:
+-                        fgValueNumberIndexAddr(tree->AsIndexAddr());
+-                        break;
+-
+                     case GT_MDARR_LENGTH:
+                     case GT_MDARR_LOWER_BOUND:
+                     {
+@@ -14723,47 +14719,6 @@ void Compiler::fgValueNumberArrIndexAddr(GenTreeArrAddr* arrAddr)
+     arrAddr->gtVNPair       = vnStore->VNPWithExc(arrAddrVNP, vnStore->VNPExceptionSet(arrAddr->Addr()->gtVNPair));
+ }
+ 
+-//------------------------------------------------------------------------
+-// fgValueNumberIndexAddr: Number the INDEX_ADDR tree of an array element using VNF_PtrToArrElem.
+-//
+-// Arguments:
+-//    indexAddr - The GT_INDEX_ADDR tree to number
+-//
+-// Notes:
+-//    Only for a target that doesn't expand these nodes, see fgMorphIndexAddr.
+-//
+-void Compiler::fgValueNumberIndexAddr(GenTreeIndexAddr* indexAddr)
+-{
+-    ValueNumPair arrVNP;
+-    ValueNumPair arrVNPx;
+-    ValueNumPair inxVNP;
+-    ValueNumPair inxVNPx;
+-    vnStore->VNPUnpackExc(indexAddr->Arr()->gtVNPair, &arrVNP, &arrVNPx);
+-    vnStore->VNPUnpackExc(indexAddr->Index()->gtVNPair, &inxVNP, &inxVNPx);
+-
+-    ValueNumPair excSet = vnStore->VNPExcSetUnion(arrVNPx, inxVNPx);
+-    if ((indexAddr->gtFlags & GTF_INX_ADDR_NONNULL) == 0)
+-    {
+-        excSet = vnStore->VNPExcSetUnion(excSet, vnStore->VNPExcSetSingleton(
+-                                                     vnStore->VNPairForFunc(TYP_REF, VNF_NullPtrExc, arrVNP)));
+-    }
+-    if (indexAddr->IsBoundsChecked())
+-    {
+-        ValueNumPair lengthVNP = vnStore->VNPairForFunc(TYP_INT, VNFunc(GT_ARR_LENGTH), arrVNP);
+-        excSet                 = vnStore->VNPExcSetUnion(excSet, vnStore->VNPExcSetSingleton(
+-                                                     vnStore->VNPairForFuncNoFolding(TYP_REF, VNF_IndexOutOfRangeExc,
+-                                                                                                     inxVNP, lengthVNP)));
+-    }
+-
+-    CORINFO_CLASS_HANDLE elemTypeEq = NO_CLASS_HANDLE;
+-    indexAddr->IsArrayAddr(&elemTypeEq);
+-    ValueNum elemTypeEqVN = vnStore->VNForHandle(ssize_t(elemTypeEq), GTF_ICON_CLASS_HDL);
+-    ValueNum inxVN        = vnStore->VNForCast(inxVNP.GetLiberal(), TYP_I_IMPL, TYP_INT, /* srcIsUnsigned */ true);
+-    ValueNum addrVN       = vnStore->VNForFunc(TYP_BYREF, VNF_PtrToArrElem, elemTypeEqVN, arrVNP.GetLiberal(), inxVN,
+-                                               vnStore->VNForIntPtrCon(0));
+-    indexAddr->gtVNPair   = vnStore->VNPWithExc(ValueNumPair(addrVN, addrVN), excSet);
+-}
+-
+ #ifdef FEATURE_HW_INTRINSICS
+ void Compiler::fgValueNumberHWIntrinsic(GenTreeHWIntrinsic* tree)
+ {
+@@ -16804,10 +16759,6 @@ void Compiler::fgValueNumberAddExceptionSet(GenTree* tree)
+                 fgValueNumberAddExceptionSetForBoundsCheck(tree);
+                 break;
+ 
+-            case GT_INDEX_ADDR:
+-                // Done in fgValueNumberIndexAddr.
+-                break;
+-
+             case GT_LCLHEAP:
+                 // It is not necessary to model the StackOverflow exception for GT_LCLHEAP
+                 break;

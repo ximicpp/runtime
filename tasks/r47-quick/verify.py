@@ -107,6 +107,24 @@ for t, s, _, code, *_ in failed:
     elif jit in (0, 100):
         new.append((t, s, "also without the optimizer" if old not in (0, 100) else "only with the optimizer"))
 say(f"{len(jobs)} runs in {time.time() - began:.0f} s, {len(failed)} fail, {len(new)} of them pass with the regular JIT and are not known, only with the optimizer: {[x[:2] for x in new if x[2].startswith('only')]}")
+# Is a collectible assembly only released late (exceptionstacktrace in B), or never? Alone and four at once, with the list of the methods as in the first pass
+csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
+(work / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
+subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{work / 'ul.dll'}", f"@{work / 'refs.rsp'}", str(here / "ul.cs")], check=True, env=clean)
+
+
+def unload(k):
+    q = subprocess.run([str(root / "corerun.exe"), str(work / "ul.dll"), "20"], env={**clean, **SETTINGS["B"], "DOTNET_JitStdOutFile": str(work / f"ul{k}.txt"), "DOTNET_JitDisasmSummary": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+    return q.returncode, q.stdout
+
+
+ends = [unload(0)]
+with ThreadPoolExecutor(4) as pool:
+    ends += pool.map(unload, range(1, 5))
+for code, text in ends:
+    say(f"ul.dll 20 in B: exit code {code}, {' | '.join(text.splitlines()[-3:])[:400]}")
+    if "never released 0" not in text:
+        wrong.append("an assembly is never released")
 with open(out / "results.tsv", "w", encoding="utf-8") as f:
     f.writelines("\t".join(map(str, r)) + "\n" for r in results)
 optimized = sum(r[4] for r in results if r[1] in ("A", "B", "X", "Y"))

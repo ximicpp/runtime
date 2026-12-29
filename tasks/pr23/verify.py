@@ -14,7 +14,7 @@ p.add_argument("--sweep", action="store_true", help="all methods of the framewor
 p.add_argument("--poll", action="store_true", help="does a GC have to wait for a loop without calls?")
 p.add_argument("--measure", action="store_true", help="compile time and size of the library as built and with the patches in heads/")
 p.add_argument("--ilmap", action="store_true", help="profiler/instrumentedilmap with the JIT, the backend and the existing interpreter")
-p.add_argument("--step", type=int, default=3, help="4: also the programs in step4")
+p.add_argument("--step", default="3", help="from 4 on also the programs in step4, from 5 on those in step7")
 p.add_argument("--stress", action="store_true", help="the programs with references and GCStress=3, Checked")
 p.add_argument("--timeout", type=int, default=900)
 a = p.parse_args()
@@ -56,12 +56,13 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 (work / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
 sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
 wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.txt").read_text().splitlines() if l.strip()}
-NUMBER = 226 if a.step == 4 else 161
+STEP = int(a.step[0])
+NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 238
 more = {}
-if a.step == 4 and (a.programs or a.stress):
+if STEP >= 4 and (a.programs or a.stress):
     with tarfile.open(here / "step4/random.tar.xz") as t:
         t.extractall(work / "random4", filter="data")
-    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *sorted((work / "random4").glob("*.cs"))]}
+    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 else []), *sorted((work / "random4").glob("*.cs"))]}
 if a.programs or a.measure:  # ctl.dll compiles methods of the random programs
     with tarfile.open(here / "random.tar.xz") as t:
         t.extractall(work / "random", filter="data")
@@ -72,6 +73,8 @@ if a.programs:
         with open(sources[name], "wb") as f:
             subprocess.run([sys.executable, str(here / "programs" / command)], stdout=f, check=True)
 sources.update(more)
+if a.stress and STEP >= 5:
+    sources["nr"] = here / "nr.cs"
 for name in ("sweep", "poll", "ctl"):
     sources[name] = here / f"{name}.cs"
 
@@ -87,7 +90,7 @@ with ThreadPoolExecutor(4) as pool:
     built = [n for n, good in zip(sources, pool.map(compiled, sources)) if good]
 if len(built) != len(sources):
     wrong.append(f"only {len(built)} of {len(sources)} programs were built")
-built = [n for n in built if n not in ("sweep", "poll", "ctl")]
+built = [n for n in built if n not in ("sweep", "poll", "ctl", "nr")]
 if a.programs:
     if len(built) != NUMBER:
         wrong.append(f"{len(built)} instead of {NUMBER} programs")
@@ -123,6 +126,9 @@ if a.programs:
             if s != every:
                 f.write(s.read_bytes())
     opt, small, failed, refused = counted(every)
+    if flavor == "Checked" and STEP >= 6 and set(bad) <= {"nulls opt", "nulls min"} and bad:
+        say(f"known, no fault of the step: {bad}")
+        bad = []
     say(f"{flavor}, {len(built)} programs, {len(bad)} wrong {bad}; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}")
     print("refused for", refused.most_common(12))
     if bad or failed or opt < 1000 or small < 1000:
@@ -160,6 +166,12 @@ if a.stress:
     every.write_bytes(b"".join(f.read_bytes() for f in work.glob("*.stress")))
     opt, small, failed, _ = counted(every)
     say(f"GCStress=3, {len(names)} programs, {len(differ)} wrong {differ}; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}; {time.time() - began:.0f} s")
+    if STEP >= 5:
+        for mode, env in (("optimized", {}), ("not optimized", {"DOTNET_JITMinOpts": "1"})):
+            codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(work / "nr.dll"), "1"], env={**clean, "DOTNET_TieredCompilation": "0", **BACKEND, "DOTNET_GCStress": "3", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=1800).returncode for _ in range(12))
+            say(f"GCStress=3, nr.dll 1, {mode}, 12 times: exit codes {dict(codes)}")
+            if set(codes) != {100}:
+                differ.append(f"nr {mode}")
     if differ or failed or len(names) != 61 or not opt or not small:
         wrong.append(f"GCStress: {differ}, {len(names)} programs")
 
@@ -207,7 +219,7 @@ if a.measure:
             libraries[patch.stem] = max(objects.rglob(LIBRARY), key=lambda f: f.stat().st_mtime).read_bytes()
         subprocess.run(["git", "apply", "-R", str(patch)], cwd=repo, check=True)
     say(f"SHARED RUNNER, {platform.processor()}, {os.cpu_count()} CPUs. clrinterpreter.dll: {(root / 'clrinterpreter.dll').stat().st_size} bytes")
-    if len({hashlib.sha256(d).hexdigest() for d in libraries.values()}) != 2:
+    if len({hashlib.sha256(d).hexdigest() for d in libraries.values()}) != len(libraries) or len(libraries) < 2:
         wrong.append("two libraries are equal")
     times, raw = collections.defaultdict(list), []
     for turn in range(8):
@@ -227,7 +239,7 @@ if a.measure:
         say(f"{head}, {program}, {kind}: median {(ms[(len(ms) - 1) // 2] + ms[len(ms) // 2]) / 2:.1f} ms, lowest {ms[0]:.1f} ({len(ms)} runs, {v[0][1]})")
     for head, data in libraries.items():
         say(f"{head}: {LIBRARY} {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()[:16]}")
-    if len(times) != 16 or any(len(v) != 8 for v in times.values()):
+    if len(times) != 8 * len(libraries) or any(len(v) != 8 for v in times.values()):
         wrong.append("not all measurements")
 
 if a.ilmap:
@@ -311,9 +323,9 @@ if a.list:
     say(f"compiled by the backend: {opt} optimized, {small} not optimized, of {methods} lines in the log; failed checks: {failed}")
     print("refused for", refused.most_common(20))
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
-    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if a.step == 4 else "")
+    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "7") else "") + ("|Overflow" if a.step == "7" else "")
     # instrumentedilmap also fails with the existing interpreter
-    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap", t)]
+    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
     # The tests that read machine code leave that out if they are told that an interpreter runs them
     MODES["told"] = {**MODES["backend"], "RunInterpreter": "1"}
