@@ -40,7 +40,7 @@ def run(name, settings):
 
 
 OPTIMIZED = {"InterpMode": "1", "Interpreter": "*", "InterpTieredCompilation": "2", "InterpTieringThreshold": "1"}
-libraries = {"94adc5303": (root / LIBRARY).read_bytes()}
+libraries = {"repaired": (root / LIBRARY).read_bytes()}
 objects, script, patch = repo / f"artifacts/obj/coreclr/windows.{arch}.{flavor}", repo / "artifacts/library.cmd", here / "old/263a2925b.patch"
 script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" {LIBRARY[:-4]}\n')
 subprocess.run(["git", "apply", str(patch)], cwd=repo, check=True)
@@ -68,9 +68,9 @@ for head, data in libraries.items():
         for x, y in different[:3]:
             print(f"   JIT {y[:200]}\n   now {x[:200]}")
         whole = code == 100 and len(text) == len(reference[name]) and made > 5
-        if head == "94adc5303" and (different or not whole) or head != "94adc5303" and not different and whole:
+        if head == "repaired" and (different or not whole) or head != "repaired" and not different and whole:
             bad.append(f"{head} {name}")
-(root / LIBRARY).write_bytes(libraries["94adc5303"])
+(root / LIBRARY).write_bytes(libraries["repaired"])
 BASE = {"InterpMode": "0x1"}
 SETTINGS = {"regular JIT": {}, "InterpTieredCompilation=0": {**BASE, "InterpTieredCompilation": "0"}, "X, optimized before the first call": {**BASE, "InterpTieredCompilation": "2", "InterpTieringThreshold": "1"},
             "Y, in the background, threshold 1": {**BASE, "InterpTieredCompilation": "1", "InterpTieringThreshold": "1"}}
