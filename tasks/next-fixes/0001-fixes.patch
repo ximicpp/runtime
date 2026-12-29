@@ -1,0 +1,3062 @@
+diff --git a/src/coreclr/interpreter/compiler.cpp b/src/coreclr/interpreter/compiler.cpp
+index e7399338e151f4603c6edb63745b023e79203221..f100e9a6dfe1482782f7f4a5bd38235c39cc230e 100644
+--- a/src/coreclr/interpreter/compiler.cpp
++++ b/src/coreclr/interpreter/compiler.cpp
+@@ -1870,27 +1870,41 @@ void InterpCompiler::BuildEHInfo()
+ 
+     INTERP_DUMP("EH info:\n");
+ 
+-    unsigned int nativeEHCount = 0;
++    // The runtime expects the clauses of a try region with multiple catch / filter handlers to be contiguous. In the IL,
++    // the clauses of a try that is nested in one of these handlers can be between them, so move each clause next to the
++    // previous clause of the same try region. The order of other clauses doesn't change.
++    TArray<CORINFO_EH_CLAUSE, MemPoolAllocator> clauses(GetMemPoolAllocator(IMK_EHClause));
+     for (unsigned int i = 0; i < getEHcount(m_methodInfo); i++)
+     {
+         CORINFO_EH_CLAUSE clause;
+-
+         getEHinfo(m_methodInfo, i, &clause);
+-        if (m_ppOffsetToBB[clause.TryOffset] != NULL)
++
++        if (m_ppOffsetToBB[clause.TryOffset] == NULL)
++        {
++            INTERP_DUMP("  Unreachable try region at IL offset %x\n", clause.TryOffset);
++            continue;
++        }
++
++        int32_t index = clauses.GetSize();
++        for (int32_t j = clauses.GetSize() - 1; j >= 0; j--)
+         {
+-            nativeEHCount++;
++            const CORINFO_EH_CLAUSE& other = clauses.GetUnderlyingArray()[j];
++            if ((other.TryOffset == clause.TryOffset) && (other.TryLength == clause.TryLength))
++            {
++                index = j + 1;
++                break;
++            }
+         }
++        clauses.InsertAt(index, clause);
+     }
+ 
+-    if (nativeEHCount == 0)
++    if (clauses.GetSize() == 0)
+     {
+         INTERP_DUMP("  None\n");
+         return;
+     }
+ 
+-    m_compHnd->setEHcount(nativeEHCount);
+-
+-    unsigned int nativeEHIndex = 0;
++    m_compHnd->setEHcount(clauses.GetSize());
+ 
+ #ifdef DEBUG
+     INTERP_DUMP("   BB overlapping EH clause counts:\n");
+@@ -1903,19 +1917,11 @@ void InterpCompiler::BuildEHInfo()
+     }
+ #endif
+ 
+-    for (unsigned int i = 0; i < getEHcount(m_methodInfo); i++)
++    for (int32_t i = 0; i < clauses.GetSize(); i++)
+     {
+-        CORINFO_EH_CLAUSE clause;
++        CORINFO_EH_CLAUSE clause = clauses.Get(i);
+         CORINFO_EH_CLAUSE nativeClause;
+ 
+-        getEHinfo(m_methodInfo, i, &clause);
+-
+-        if (m_ppOffsetToBB[clause.TryOffset] == NULL)
+-        {
+-            INTERP_DUMP("  Unreachable try region at IL offset %x\n", clause.TryOffset);
+-            continue;
+-        }
+-
+         int32_t tryStartNativeOffset;
+         int32_t tryEndNativeOffset;
+         GetNativeRangeForClause(clause.TryOffset, clause.TryOffset + clause.TryLength, &tryStartNativeOffset, &tryEndNativeOffset);
+@@ -1953,7 +1959,7 @@ void InterpCompiler::BuildEHInfo()
+         lastTryILOffset = clause.TryOffset;
+         lastTryILLength = clause.TryLength;
+ 
+-        m_compHnd->setEHinfo(nativeEHIndex++, &nativeClause);
++        m_compHnd->setEHinfo(i, &nativeClause);
+ 
+         INTERP_DUMP("  try [IR_%04x(%x), IR_%04x(%x)) ", tryStartNativeOffset, clause.TryOffset, tryEndNativeOffset, clause.TryOffset + clause.TryLength);
+         if (clause.Flags == CORINFO_EH_CLAUSE_FILTER)
+@@ -2550,12 +2556,18 @@ void InterpCompiler::CreateILVars()
+         if (hasThisPointerShadowCopyAsParamIndex)
+         {
+             assert(interpType == InterpTypeO);
+-            assert(!hasParamArg); // We don't support both a param arg and a this pointer shadow copy
+-            m_paramArgIndex = m_numILVars; // The param arg is stored after the IL locals in the m_pVars array
+-            INTERP_DUMP("Set m_paramArgIndex to %d for hasThisPointerShadowCopyAsParamIndex\n", m_paramArgIndex);
++            // The incoming this pointer is stored after the IL locals and the param arg in the m_pVars array.
++            // Only synchronized methods can have both of them.
++            m_shadowThisVar = m_numILVars + hasParamArg;
++            if (!hasParamArg)
++            {
++                // The this pointer is the generic context, if the method has one
++                m_paramArgIndex = m_shadowThisVar;
++                INTERP_DUMP("Set m_paramArgIndex to %d for hasThisPointerShadowCopyAsParamIndex\n", m_paramArgIndex);
++            }
+         }
+ 
+-        int thisVar = hasThisPointerShadowCopyAsParamIndex ? m_paramArgIndex : 0;
++        int thisVar = hasThisPointerShadowCopyAsParamIndex ? m_shadowThisVar : 0;
+         CreateNextLocalVar(thisVar, argClass, interpType, &offset);
+         INTERP_DUMP("alloc this var(var %d) to offset %d\n", thisVar, m_pVars[thisVar].offset);
+         argIndexOffset++;
+@@ -2570,7 +2582,7 @@ void InterpCompiler::CreateILVars()
+ 
+     if (hasContinuationArg)
+     {
+-        m_continuationArgIndex = (hasParamArg || hasThisPointerShadowCopyAsParamIndex) ? m_numILVars + 1 : m_numILVars;
++        m_continuationArgIndex = m_numILVars + hasParamArg + hasThisPointerShadowCopyAsParamIndex;
+         CreateNextLocalVar(m_continuationArgIndex, NULL, InterpTypeO, &offset);
+         INTERP_DUMP("alloc continuation var(var %d) to offset %d\n", m_continuationArgIndex, m_pVars[m_continuationArgIndex].offset);
+     }
+@@ -2629,7 +2641,7 @@ void InterpCompiler::CreateILVars()
+         // This is the allocation of memory space for the shadow copy of the this pointer, operations like starg 0, and ldarga 0 will operate on this copy
+         CORINFO_CLASS_HANDLE argClass = m_compHnd->getMethodClass(m_methodInfo->ftn);
+         CreateNextLocalVar(0, argClass, InterpTypeO, &offset);
+-        m_shadowThisVar = index;
++        assert(index == m_shadowThisVar);
+         INTERP_DUMP("alloc shadow this var (var %d) to offset %d\n", m_shadowThisVar, m_pVars[0].offset);
+         index++; // We need to account for the shadow copy in the variable index
+     }
+@@ -12106,9 +12118,9 @@ retry_emit:
+         // value of the this pointer during the execution of the method. We do that by operating on a
+         // local copy of the this pointer instead of the original this pointer for most operations.
+ 
+-        // When this mitigation is enabled, the param arg is the actual input this pointer,
++        // When this mitigation is enabled, m_shadowThisVar is the actual input this pointer,
+         // and the arg 0 is the local copy of the this pointer.
+-        pMovInst->SetSVar(getParamArgIndex());
++        pMovInst->SetSVar(m_shadowThisVar);
+         pMovInst->SetDVar(0);
+         pMovInst->ilOffset = pFirstIns->ilOffset; // Match the IL offset of the first real instruction
+     }
+diff --git a/src/coreclr/vm/arm64/asmhelpers.S b/src/coreclr/vm/arm64/asmhelpers.S
+index 134d2a3e79819225498f1120bd233bbe0201af13..ae2cb933aa3427d33972062f25940a2efabd97fc 100644
+--- a/src/coreclr/vm/arm64/asmhelpers.S
++++ b/src/coreclr/vm/arm64/asmhelpers.S
+@@ -1216,19 +1216,48 @@ LEAF_ENTRY Load_D7_AtOffset
+     SwiftLoad_AtOffset d7
+ LEAF_END Load_D7_AtOffset
+ 
+-LEAF_ENTRY Load_Stack_AtOffset
++.macro Load_Stack_AtOffset_Prolog
+     ldr x12, [x10], #8       // Load offset|structSize|stackOffset
+     and w11, w12, #0xFFFF    // Extract offset (lower 16 bits)
+-    ldr x13, [x9, x11]       // Load 8 bytes from [x9 + offset]
+     lsr x14, x12, #32        // Extract stackOffset (upper 32 bits)
+     add x14, sp, x14         // Calculate stack destination
+-    str x13, [x14]           // Store to native stack
++.endm
++
++.macro Load_Stack_AtOffset_Epilog_Common
+     ubfx x12, x12, #16, #16  // Extract structSize (bits 16-31)
+     add x9, x9, x12          // Advance x9 by structSize (no-op if zero)
+     ldr x11, [x10], #8
+     EPILOG_BRANCH_REG x11
++.endm
++
++LEAF_ENTRY Load_Stack_AtOffset
++    Load_Stack_AtOffset_Prolog
++    ldr x13, [x9, x11]       // Load 8 bytes from [x9 + offset]
++    str x13, [x14]           // Store to native stack
++    Load_Stack_AtOffset_Epilog_Common
+ LEAF_END Load_Stack_AtOffset
+ 
++LEAF_ENTRY Load_Stack_4B_AtOffset
++    Load_Stack_AtOffset_Prolog
++    ldr w13, [x9, x11]       // Load 4 bytes from [x9 + offset]
++    str w13, [x14]
++    Load_Stack_AtOffset_Epilog_Common
++LEAF_END Load_Stack_4B_AtOffset
++
++LEAF_ENTRY Load_Stack_2B_AtOffset
++    Load_Stack_AtOffset_Prolog
++    ldrh w13, [x9, x11]      // Load 2 bytes from [x9 + offset]
++    strh w13, [x14]
++    Load_Stack_AtOffset_Epilog_Common
++LEAF_END Load_Stack_2B_AtOffset
++
++LEAF_ENTRY Load_Stack_1B_AtOffset
++    Load_Stack_AtOffset_Prolog
++    ldrb w13, [x9, x11]      // Load 1 byte from [x9 + offset]
++    strb w13, [x14]
++    Load_Stack_AtOffset_Epilog_Common
++LEAF_END Load_Stack_1B_AtOffset
++
+ .macro Store_Stack_AtOffset_Prolog
+     ldr x12, [x10], #8       // Load offset|structSize|stackOffset
+     and w11, w12, #0xFFFF    // Extract offset (lower 16 bits)
+@@ -1272,78 +1301,112 @@ LEAF_ENTRY Store_Stack_1B_AtOffset
+     Store_Stack_AtOffset_Epilog_Common
+ LEAF_END Store_Stack_1B_AtOffset
+ 
+-.macro SwiftStore_AtOffset reg
+-    ldr x12, [x10], #8       // Load offset|struct_size
++// Stores exactly the size of the element. A store of the whole register could overwrite the slot behind the struct.
++.macro SwiftStore_AtOffset_Prolog
++    ldr x12, [x10], #8       // Load offset|struct_size|element_size
+     and w11, w12, #0xFFFF    // Extract offset (lower 16 bits)
+-    str \reg, [x9, x11]      // Store to [x9 + offset]
+-    lsr x12, x12, #16        // Shift to get struct_size
++    add x11, x9, x11         // x9 + offset
++.endm
++
++.macro SwiftStore_AtOffset_Epilog
++    ubfx x12, x12, #16, #16  // Extract struct_size (bits 16-31)
+     add x9, x9, x12          // Advance x9 by struct_size (no-op if zero)
+     ldr x11, [x10], #8
+     br x11
+ .endm
+ 
++.macro SwiftStoreGP_AtOffset reg
++    SwiftStore_AtOffset_Prolog
++    tbnz x12, #35, 8f        // The element size is in the bits 32-35
++    tbnz x12, #34, 4f
++    tbnz x12, #33, 2f
++    strb w\reg, [x11]
++    b 1f
++2:
++    strh w\reg, [x11]
++    b 1f
++4:
++    str w\reg, [x11]
++    b 1f
++8:
++    str x\reg, [x11]
++1:
++    SwiftStore_AtOffset_Epilog
++.endm
++
++.macro SwiftStoreFP_AtOffset reg
++    SwiftStore_AtOffset_Prolog
++    tbnz x12, #35, 8f        // The element size is in the bits 32-35
++    str s\reg, [x11]
++    b 1f
++8:
++    str d\reg, [x11]
++1:
++    SwiftStore_AtOffset_Epilog
++.endm
++
+ LEAF_ENTRY Store_X0_AtOffset
+-    SwiftStore_AtOffset x0
++    SwiftStoreGP_AtOffset 0
+ LEAF_END Store_X0_AtOffset
+ 
+ LEAF_ENTRY Store_X1_AtOffset
+-    SwiftStore_AtOffset x1
++    SwiftStoreGP_AtOffset 1
+ LEAF_END Store_X1_AtOffset
+ 
+ LEAF_ENTRY Store_X2_AtOffset
+-    SwiftStore_AtOffset x2
++    SwiftStoreGP_AtOffset 2
+ LEAF_END Store_X2_AtOffset
+ 
+ LEAF_ENTRY Store_X3_AtOffset
+-    SwiftStore_AtOffset x3
++    SwiftStoreGP_AtOffset 3
+ LEAF_END Store_X3_AtOffset
+ 
+ LEAF_ENTRY Store_X4_AtOffset
+-    SwiftStore_AtOffset x4
++    SwiftStoreGP_AtOffset 4
+ LEAF_END Store_X4_AtOffset
+ 
+ LEAF_ENTRY Store_X5_AtOffset
+-    SwiftStore_AtOffset x5
++    SwiftStoreGP_AtOffset 5
+ LEAF_END Store_X5_AtOffset
+ 
+ LEAF_ENTRY Store_X6_AtOffset
+-    SwiftStore_AtOffset x6
++    SwiftStoreGP_AtOffset 6
+ LEAF_END Store_X6_AtOffset
+ 
+ LEAF_ENTRY Store_X7_AtOffset
+-    SwiftStore_AtOffset x7
++    SwiftStoreGP_AtOffset 7
+ LEAF_END Store_X7_AtOffset
+ 
+ LEAF_ENTRY Store_D0_AtOffset
+-    SwiftStore_AtOffset d0
++    SwiftStoreFP_AtOffset 0
+ LEAF_END Store_D0_AtOffset
+ 
+ LEAF_ENTRY Store_D1_AtOffset
+-    SwiftStore_AtOffset d1
++    SwiftStoreFP_AtOffset 1
+ LEAF_END Store_D1_AtOffset
+ 
+ LEAF_ENTRY Store_D2_AtOffset
+-    SwiftStore_AtOffset d2
++    SwiftStoreFP_AtOffset 2
+ LEAF_END Store_D2_AtOffset
+ 
+ LEAF_ENTRY Store_D3_AtOffset
+-    SwiftStore_AtOffset d3
++    SwiftStoreFP_AtOffset 3
+ LEAF_END Store_D3_AtOffset
+ 
+ LEAF_ENTRY Store_D4_AtOffset
+-    SwiftStore_AtOffset d4
++    SwiftStoreFP_AtOffset 4
+ LEAF_END Store_D4_AtOffset
+ 
+ LEAF_ENTRY Store_D5_AtOffset
+-    SwiftStore_AtOffset d5
++    SwiftStoreFP_AtOffset 5
+ LEAF_END Store_D5_AtOffset
+ 
+ LEAF_ENTRY Store_D6_AtOffset
+-    SwiftStore_AtOffset d6
++    SwiftStoreFP_AtOffset 6
+ LEAF_END Store_D6_AtOffset
+ 
+ LEAF_ENTRY Store_D7_AtOffset
+-    SwiftStore_AtOffset d7
++    SwiftStoreFP_AtOffset 7
+ LEAF_END Store_D7_AtOffset
+ 
+ #endif // TARGET_APPLE
+diff --git a/src/coreclr/vm/callstubgenerator.cpp b/src/coreclr/vm/callstubgenerator.cpp
+index 647c157ae974eb5cc725ec453ff8542b00edc00f..71bb53c1edba06e8902665b6e5a6acf9a812bb3d 100644
+--- a/src/coreclr/vm/callstubgenerator.cpp
++++ b/src/coreclr/vm/callstubgenerator.cpp
+@@ -309,6 +309,9 @@ extern "C" void Load_D5_AtOffset();
+ extern "C" void Load_D6_AtOffset();
+ extern "C" void Load_D7_AtOffset();
+ extern "C" void Load_Stack_AtOffset();
++extern "C" void Load_Stack_1B_AtOffset();
++extern "C" void Load_Stack_2B_AtOffset();
++extern "C" void Load_Stack_4B_AtOffset();
+ extern "C" void Store_Stack_AtOffset();
+ extern "C" void Store_Stack_1B_AtOffset();
+ extern "C" void Store_Stack_2B_AtOffset();
+@@ -1364,6 +1367,25 @@ PCODE CallStubGenerator::GetSwiftIndirectResultRoutine()
+     return m_interpreterToNative ? (PCODE)Load_SwiftIndirectResult : (PCODE)Store_SwiftIndirectResult;
+ }
+ 
++static uint8_t GetSwiftLoweredElementSize(CorInfoType type)
++{
++    switch (type)
++    {
++        case CORINFO_TYPE_BYTE:
++        case CORINFO_TYPE_UBYTE:
++            return 1;
++        case CORINFO_TYPE_SHORT:
++        case CORINFO_TYPE_USHORT:
++            return 2;
++        case CORINFO_TYPE_INT:
++        case CORINFO_TYPE_UINT:
++        case CORINFO_TYPE_FLOAT:
++            return 4;
++        default:
++            return 8;
++    }
++}
++
+ PCODE CallStubGenerator::GetSwiftLoadGPAtOffsetRoutine(int regIndex)
+ {
+     static PCODE routines[] = {
+@@ -1807,11 +1829,21 @@ CallStubHeader *CallStubGenerator::GenerateCallStub(MethodDesc *pMD, AllocMemTra
+     PCODE *pRoutines = (PCODE*)alloca(tempStorageSize);
+     memset(pRoutines, 0, tempStorageSize);
+ 
+-    ComputeCallStub(sig, pRoutines, pMD);
++    MethodDesc *pCallConvMD = pMD;
++    if (pMD->IsPInvoke() && (!interpreterToNative || ((PInvokeMethodDesc*)pMD)->MarshalingRequired()))
++    {
++        // This is a call of the IL stub of the P/Invoke, not of the native method. The stub is called like any other
++        // managed method. Only the call inside the stub uses the calling convention of the native method.
++        pCallConvMD = NULL;
++    }
++    ComputeCallStub(sig, pRoutines, pCallConvMD);
+ 
+     LoaderAllocator *pLoaderAllocator = pMD->GetLoaderAllocator();
+-    S_SIZE_T finalStubSize(sizeof(CallStubHeader) + m_routineIndex * sizeof(PCODE));
+-    void *pHeaderStorage = pamTracker->Track(pLoaderAllocator->GetHighFrequencyHeap()->AllocMem(finalStubSize));
++    size_t finalStubSize = sizeof(CallStubHeader) + m_routineIndex * sizeof(PCODE);
++    // DynamicMethodDesc::TryDestroy frees the stub of a dynamic method. Loader heaps aren't made for that.
++    void *pHeaderStorage = (interpreterToNative && pMD->IsLCGMethod())
++        ? new BYTE[finalStubSize]
++        : pamTracker->Track(pLoaderAllocator->GetHighFrequencyHeap()->AllocMem(S_SIZE_T(finalStubSize)));
+ #if defined(TARGET_APPLE) && defined(TARGET_ARM64)
+     bool hasSwiftError = m_isSwiftCallConv && m_hasSwiftError;
+     bool hasSwiftReturnLowering = m_isSwiftCallConv && m_hasSwiftReturnLowering && !m_interpreterToNative;
+@@ -3451,7 +3483,8 @@ void CallStubGenerator::RewriteSignatureForSwiftLowering(MetaSig &sig, SigBuilde
+                             (uint16_t)lowering.offsets[i],
+                             isLast ? (uint16_t)structSize : (uint16_t)0,
+                             isFloat,
+-                            true
++                            true,
++                            GetSwiftLoweredElementSize(lowering.loweredElements[i])
+                         };
+                     }
+                     continue;
+@@ -3539,8 +3572,12 @@ void CallStubGenerator::EmitSwiftLoweredElementRoutine(SwiftLoweringElement &ele
+         pRoutines[m_routineIndex++] = m_interpreterToNative
+             ? GetSwiftLoadFPAtOffsetRoutine(regIndex)
+             : GetSwiftStoreFPAtOffsetRoutine(regIndex);
+-        // Pack offset (lower 16 bits) and structSize (bits 16-31)
++        // Pack offset (lower 16 bits), structSize (bits 16-31), and for a store the size of the element (bits 32-35)
+         PCODE packedData = (PCODE)elem.offset | ((PCODE)elem.structSize << 16);
++        if (!m_interpreterToNative)
++        {
++            packedData |= (PCODE)elem.size << 32;
++        }
+         pRoutines[m_routineIndex++] = packedData;
+ #if LOG_COMPUTE_CALL_STUB
+         LOG2((LF2_INTERPRETER, LL_INFO10000, "Swift lowered element %s FP reg: offset=%d, structSize=%d, reg=d%d\n",
+@@ -3553,8 +3590,12 @@ void CallStubGenerator::EmitSwiftLoweredElementRoutine(SwiftLoweringElement &ele
+         pRoutines[m_routineIndex++] = m_interpreterToNative
+             ? GetSwiftLoadGPAtOffsetRoutine(regIndex)
+             : GetSwiftStoreGPAtOffsetRoutine(regIndex);
+-        // Pack offset (lower 16 bits) and structSize (bits 16-31)
++        // Pack offset (lower 16 bits), structSize (bits 16-31), and for a store the size of the element (bits 32-35)
+         PCODE packedData = (PCODE)elem.offset | ((PCODE)elem.structSize << 16);
++        if (!m_interpreterToNative)
++        {
++            packedData |= (PCODE)elem.size << 32;
++        }
+         pRoutines[m_routineIndex++] = packedData;
+ #if LOG_COMPUTE_CALL_STUB
+         LOG2((LF2_INTERPRETER, LL_INFO10000, "Swift lowered element %s GP reg: offset=%d, structSize=%d, reg=x%d\n",
+@@ -3564,28 +3605,21 @@ void CallStubGenerator::EmitSwiftLoweredElementRoutine(SwiftLoweringElement &ele
+     else
+     {
+         // Spilled to stack
+-        if (m_interpreterToNative)
+-        {
+-            pRoutines[m_routineIndex++] = (PCODE)Load_Stack_AtOffset;
+-        }
+-        else
++        // The arguments are packed on the native stack, so each one has to be copied with its own size
++        switch (argLocDesc.m_byteStackSize)
+         {
+-            int stackSize = argLocDesc.m_byteStackSize;
+-            switch (stackSize)
+-            {
+-                case 1:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_1B_AtOffset;
+-                    break;
+-                case 2:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_2B_AtOffset;
+-                    break;
+-                case 4:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_4B_AtOffset;
+-                    break;
+-                default:
+-                    pRoutines[m_routineIndex++] = (PCODE)Store_Stack_AtOffset;
+-                    break;
+-            }
++            case 1:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_1B_AtOffset : (PCODE)Store_Stack_1B_AtOffset;
++                break;
++            case 2:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_2B_AtOffset : (PCODE)Store_Stack_2B_AtOffset;
++                break;
++            case 4:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_4B_AtOffset : (PCODE)Store_Stack_4B_AtOffset;
++                break;
++            default:
++                pRoutines[m_routineIndex++] = m_interpreterToNative ? (PCODE)Load_Stack_AtOffset : (PCODE)Store_Stack_AtOffset;
++                break;
+         }
+         // Pack offset (lower 16 bits), structSize (bits 16-31), and stackOffset (bits 32-63)
+         PCODE packedData = (PCODE)elem.offset |
+@@ -3610,7 +3644,8 @@ void CallStubGenerator::EmitSwiftReturnLoweringRoutines(PCODE *pRoutines)
+         uint32_t offset = m_swiftReturnLowering.offsets[i];
+ 
+         _ASSERTE(offset <= 0xFFFF && "Swift return offset must fit in 16 bits");
+-        PCODE packedOffset = (PCODE)(offset & 0xFFFF);
++        // Pack offset (lower 16 bits) and the size of the element (bits 32-35)
++        PCODE packedOffset = (PCODE)(offset & 0xFFFF) | ((PCODE)GetSwiftLoweredElementSize(elemType) << 32);
+ 
+         bool isFloat = (elemType == CORINFO_TYPE_FLOAT || elemType == CORINFO_TYPE_DOUBLE);
+ 
+diff --git a/src/coreclr/vm/callstubgenerator.h b/src/coreclr/vm/callstubgenerator.h
+index 887d9836f65f323780d39436fd2a3ec794e43c8a..f013491bbdd60ba6a70142aca794c2f445535b32 100644
+--- a/src/coreclr/vm/callstubgenerator.h
++++ b/src/coreclr/vm/callstubgenerator.h
+@@ -227,6 +227,7 @@ class CallStubGenerator
+         uint16_t structSize;    // If non-zero, this is the last element, advance x9 by this amount
+         bool isFloat;           // True if this element goes in FP register
+         bool isLowered;         // True if this is part of a lowered struct
++        uint8_t size;           // Size of the element in bytes
+     };
+ 
+     void RewriteSignatureForSwiftLowering(MetaSig &sig, SigBuilder &swiftSigBuilder, CQuickArray<SwiftLoweringElement> &swiftLoweringInfo, int &swiftIndirectResultCount);
+diff --git a/src/coreclr/vm/dynamicmethod.cpp b/src/coreclr/vm/dynamicmethod.cpp
+index 2635114df4146f7cfd2a28de50c00967bfc33b13..f64941f113b9830b3875e55c3177dab715c27a3c 100644
+--- a/src/coreclr/vm/dynamicmethod.cpp
++++ b/src/coreclr/vm/dynamicmethod.cpp
+@@ -889,6 +889,17 @@ bool DynamicMethodDesc::TryDestroy()
+         return false;
+     }
+ 
++#ifdef FEATURE_INTERPRETER
++    // The call stub contains the signature and the code address of this method
++    if (InterpreterCalliCookie pCallStub = GetCalliCookie())
++    {
++        m_codeData->CalliCookie = NULL;
++#ifndef FEATURE_PORTABLE_ENTRYPOINTS
++        delete[] (BYTE*)pCallStub;
++#endif
++    }
++#endif // FEATURE_INTERPRETER
++
+     // See ModuleHandle_GetDynamicMethod() for allocation of these DynamicMethodDesc members.
+     // Free the member field memory here prior to storage reclamation below.
+     delete[] m_pszMethodName;
+diff --git a/src/coreclr/vm/eetwain.cpp b/src/coreclr/vm/eetwain.cpp
+index efc20b3988cbab47c0f0b637198f36bb5ca5ed4b..65086d41645766f99dd54c01eac834b9c8cc238e 100644
+--- a/src/coreclr/vm/eetwain.cpp
++++ b/src/coreclr/vm/eetwain.cpp
+@@ -2025,6 +2025,15 @@ void InterpreterCodeManager::ResumeAfterCatch(CONTEXT *pContext, size_t targetSS
+ {
+     TADDR resumeSP = GetSP(pContext);
+     TADDR resumeIP = GetIP(pContext);
++
++    // The C++ exception thrown below unwinds the native frames up to the InterpExecMethod that runs the target frame. Holders
++    // in these frames can switch the GC mode, so a GC can run before the InterpExecMethod gets the exception. The frames of the
++    // interpreted methods called by the target frame are dead and the catch funclet has reused their part of the interpreter
++    // stack, so they must not be reported any more. Make the target frame the topmost one, at the address where it resumes.
++    Frame *pFrame = GetThread()->GetFrame();
++    _ASSERTE((pFrame != FRAME_TOP) && (pFrame->GetFrameIdentifier() == FrameIdentifier::InterpreterFrame));
++    ((InterpreterFrame*)pFrame)->SetResumeAfterCatchFrame((InterpMethodContextFrame*)resumeSP, (const int32_t*)resumeIP);
++
+     ThrowResumeAfterCatchException(resumeSP, resumeIP);
+ }
+ 
+@@ -2332,13 +2341,7 @@ bool InterpreterCodeManager::EnumGcRefs(PREGDISPLAY     pContext,
+             methodName, curOffs));
+     }
+ 
+-    if (pCodeInfo->GetJitManager()->IsFilterFunclet(pCodeInfo))
+-    {
+-        // Filters are the only funclet that run during the 1st pass, and must have
+-        // both the leaf and the parent frame reported.  In order to avoid double
+-        // reporting of the untracked variables, do not report them for the filter.
+-        flags |= NoReportUntracked;
+-    }
++    // The untracked slots of a filter are reported too: it runs in its own data stack frame, not in the frame of its parent.
+ 
+     bool reportScratchSlots;
+ 
+diff --git a/src/coreclr/vm/excep.cpp b/src/coreclr/vm/excep.cpp
+index 69c00634cea647dd6257fcf9fab2bcdd1138d45c..57d8a68bb5193bcfd786b98cb24f3048c41afc7f 100644
+--- a/src/coreclr/vm/excep.cpp
++++ b/src/coreclr/vm/excep.cpp
+@@ -6594,7 +6594,10 @@ VOID DECLSPEC_NORETURN UnwindAndContinueRethrowHelperAfterCatch(Frame* pEntryFra
+ #ifdef FEATURE_INTERPRETER
+             if ((pEntryFrame != FRAME_TOP) && (pEntryFrame->GetFrameIdentifier() == FrameIdentifier::InterpreterFrame))
+             {
+-                ((InterpreterFrame*)pEntryFrame)->SetIsFaulting(true);
++                // The IP of the topmost interpreted frame is the address of the instruction that throws, but a return
++                // address if the target of a call could not be prepared.
++                InterpreterFrame* pInterpreterFrame = (InterpreterFrame*)pEntryFrame;
++                pInterpreterFrame->SetIsFaulting(!pInterpreterFrame->IsPreparingCall());
+             }
+ #endif // FEATURE_INTERPRETER
+             DispatchManagedException(orThrowable);
+diff --git a/src/coreclr/vm/frames.cpp b/src/coreclr/vm/frames.cpp
+index 1ebf43c91f6a83425e6f9b859c873d5806ce5bbc..5c1069352603ca581de9f31880e2e7f1c2d286ba 100644
+--- a/src/coreclr/vm/frames.cpp
++++ b/src/coreclr/vm/frames.cpp
+@@ -1829,6 +1829,34 @@ PTR_InterpMethodContextFrame InterpreterFrame::GetTopInterpMethodContextFrame()
+     return pFrame;
+ }
+ 
++#ifndef DACCESS_COMPILE
++void InterpreterFrame::SetResumeAfterCatchFrame(InterpMethodContextFrame* pResumeFrame, const int32_t* resumeIP)
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++        MODE_COOPERATIVE;
++        PRECONDITION(CheckPointer(pResumeFrame));
++        PRECONDITION(CheckPointer(resumeIP));
++    }
++    CONTRACTL_END;
++
++    InterpMethodContextFrame* pFrame = GetTopInterpMethodContextFrame();
++    while (pFrame != pResumeFrame)
++    {
++        // The resume frame has to belong to this InterpreterFrame
++        _ASSERTE(pFrame != NULL);
++        pFrame->ip = NULL;
++        pFrame = pFrame->pParent;
++    }
++
++    pResumeFrame->ip = resumeIP;
++    m_pTopInterpMethodContextFrame = pResumeFrame;
++    m_isFaulting = false;
++}
++#endif // DACCESS_COMPILE
++
+ void InterpreterFrame::SetContextToInterpMethodContextFrame(T_CONTEXT * pContext)
+ {
+     PTR_InterpMethodContextFrame pFrame = GetTopInterpMethodContextFrame();
+diff --git a/src/coreclr/vm/frames.h b/src/coreclr/vm/frames.h
+index 075fdf93b94f91e11a80875aa32d5c071639c2d0..184bd2fca167cb77777f72aba020aac73b8600b4 100644
+--- a/src/coreclr/vm/frames.h
++++ b/src/coreclr/vm/frames.h
+@@ -2288,7 +2288,8 @@ public:
+     InterpreterFrame(TransitionBlock* pTransitionBlock, InterpMethodContextFrame* pContextFrame)
+         : FramedMethodFrame(FrameIdentifier::InterpreterFrame, pTransitionBlock, NULL),
+         m_pTopInterpMethodContextFrame(pContextFrame),
+-        m_isFaulting(false)
++        m_isFaulting(false),
++        m_isPreparingCall(false)
+ #if defined(HOST_AMD64) && defined(HOST_WINDOWS)
+         , m_SSP(0)
+ #endif
+@@ -2303,6 +2304,9 @@ public:
+         m_pTopInterpMethodContextFrame = pTopInterpMethodContextFrame;
+     }
+ 
++    // Make the frame that the execution resumes in after a catch the topmost one. The frames that it called are gone.
++    void SetResumeAfterCatchFrame(InterpMethodContextFrame* pResumeFrame, const int32_t* resumeIP);
++
+ #endif // DACCESS_COMPILE
+ 
+     BOOL NeedsUpdateRegDisplay_Impl()
+@@ -2355,6 +2359,18 @@ public:
+         m_isFaulting = isFaulting;
+     }
+ 
++    void SetIsPreparingCall(bool isPreparingCall)
++    {
++        LIMITED_METHOD_CONTRACT;
++        m_isPreparingCall = isPreparingCall;
++    }
++
++    bool IsPreparingCall()
++    {
++        LIMITED_METHOD_CONTRACT;
++        return m_isPreparingCall;
++    }
++
+     Interception GetInterception_Impl()
+     {
+         LIMITED_METHOD_DAC_CONTRACT;
+@@ -2389,6 +2405,8 @@ private:
+     PTR_InterpMethodContextFrame m_pTopInterpMethodContextFrame;
+     // Set to true to indicate that the topmost interpreted frame has thrown an exception
+     bool m_isFaulting;
++    // Set to true while the target of a call from the topmost interpreted frame is prepared, see PrepareInterpreterCode
++    bool m_isPreparingCall;
+ #if defined(HOST_AMD64) && defined(HOST_WINDOWS)
+     // Saved SSP of the InterpExecMethod for resuming after catch into interpreter frames.
+     TADDR m_SSP;
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675b682946419a22167e9c79b27499ae60..e22e8e6e7d53889157672ca8a5b3e1b1dec2a7d2 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -349,6 +349,20 @@ void InvokeUnmanagedCalliWithTransition(PCODE ftn, InterpreterCalliCookie cookie
+     inlinedCallFrame.Pop();
+ }
+ 
++// Returns the object that keeps a dynamic method or a method of a collectible assembly alive. The caller of a method may have
++// dropped the last reference to it: INTOP_CALLDELEGATE replaces the delegate by its target object before the call.
++static OBJECTREF GetKeepAliveObject(MethodDesc *pMD)
++{
++    WRAPPER_NO_CONTRACT;
++
++    if (pMD->IsLCGMethod())
++    {
++        return pMD->AsDynamicMethodDesc()->GetLCGMethodResolver()->GetManagedResolver();
++    }
++
++    return (OBJECTREF)pMD->GetLoaderAllocator()->GetExposedObject();
++}
++
+ #ifndef TARGET_WASMARCH
+ #include "callstubgenerator.h"
+ 
+@@ -383,7 +397,11 @@ static CallStubHeader *UpdateCallStubForMethod(MethodDesc *pMD, PCODE target)
+     else
+     {
+         // We have lost the race for generating the header, use the one that was generated by another thread
+-        // and let the amTracker release the memory of the one we generated.
++        // and let the amTracker release the memory of the one we generated. It doesn't track the header of a dynamic method.
++        if (pMD->IsLCGMethod())
++        {
++            delete[] (BYTE*)header;
++        }
+         header = pMD->GetCalliCookie();
+     }
+ 
+@@ -434,9 +452,13 @@ static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE
+     CONTRACTL_END
+ 
+     CallStubHeader *pResult;
++    GCX_COOP();
++    OBJECTREF keepAlive = GetKeepAliveObject(pMD);
++    GCPROTECT_BEGIN(keepAlive);
+     GCX_PREEMP_REGION_BEGIN();
+     pResult = UpdateCallStubForMethod(pMD, target == (PCODE)NULL ? pMD->GetMultiCallableAddrOfCode(CORINFO_ACCESS_ANY) : target);
+     GCX_PREEMP_REGION_END();
++    GCPROTECT_END();
+     return pResult;
+ }
+ 
+@@ -1278,6 +1300,8 @@ void* DoGenericLookup(void* genericVarAsPtr, InterpGenericLookup* pLookup)
+     return result;
+ }
+ 
++static void DECLSPEC_NORETURN HandleInterpreterStackOverflow(InterpreterFrame* pInterpreterFrame);
++
+ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(ContinuationObject* cont, uint8_t* resultStorage, TransitionBlock* pTransitionBlock)
+ {
+     CONTRACTL
+@@ -1294,17 +1318,23 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+ 
+     // This construct ensures that the InterpreterFrame is always stored at a higher address than the
+     // InterpMethodContextFrame. This is important for the stack walking code.
++    // The same holds for the GCFrame. If the method catches an exception, all GC frames below its
++    // InterpMethodContextFrame are popped.
+     struct Frames
+     {
+         InterpMethodContextFrame interpMethodContextFrame = {0};
+         InterpreterFrame interpreterFrame;
++        GCFrame resultStorageFrame;
+ 
+-        Frames(TransitionBlock* pTransitionBlock)
+-        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame)
++        // resultStorage is an interior pointer into a managed continuation object, passed from DispatchContinuations
++        // in AsyncHelpers. We must report it to the GC so it gets updated if the object moves.
++        Frames(TransitionBlock* pTransitionBlock, uint8_t** pResultStorage)
++        : interpreterFrame(pTransitionBlock, &interpMethodContextFrame),
++          resultStorageFrame((OBJECTREF*)pResultStorage, 1, GC_CALL_INTERIOR)
+         {
+         }
+     }
+-    frames(pTransitionBlock);
++    frames(pTransitionBlock, &resultStorage);
+ 
+     CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
+     if (contRef == NULL)
+@@ -1317,12 +1347,21 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+ 
+     // All the incoming args and locals should be zeroed out, except for the continuation argument
+     InterpMethod *pMethod = pSuspendData->methodStartIP->Method;
+-    memset(sp, 0, pMethod->allocaSize);
+-    *(Object**)(sp + pSuspendData->continuationArgOffset) = OBJECTREFToObject(contRef);
+ 
+     frames.interpMethodContextFrame.startIp = pSuspendData->methodStartIP;
+     frames.interpMethodContextFrame.pStack = sp;
+ 
++    // Check the limit before writing to the frame, InterpExecMethod checks it too late for that
++    if (sp + pMethod->allocaSize > threadContext->pStackEnd)
++    {
++        frames.interpMethodContextFrame.ip = pSuspendData->methodStartIP->GetByteCodes();
++        HandleInterpreterStackOverflow(&frames.interpreterFrame);
++        UNREACHABLE();
++    }
++
++    memset(sp, 0, pMethod->allocaSize);
++    *(Object**)(sp + pSuspendData->continuationArgOffset) = OBJECTREFToObject(contRef);
++
+     // Figure out the exact sizes to work with, since we may be copying into a Task<T>
+     // and not only into another interpreter continuation
+     int32_t returnValueSize = pSuspendData->asyncMethodReturnTypePrimitiveSize;
+@@ -1339,10 +1378,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+ 
+     frames.interpMethodContextFrame.pRetVal = (int8_t*)returnValueLocation;
+ 
+-    // resultStorage is an interior pointer into a managed continuation object, passed from DispatchContinuations
+-    // in AsyncHelpers. We must report it to the GC so it gets updated if the object moves.
+-    GCPROTECT_BEGININTERIOR(resultStorage);
+-
+     InterpExecMethod(&frames.interpreterFrame, &frames.interpMethodContextFrame, threadContext);
+ 
+     if (frames.interpreterFrame.GetContinuation() == NULL)
+@@ -1368,8 +1403,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+         }
+     }
+ 
+-    GCPROTECT_END();
+-
+     contRef = (CONTINUATIONREF)frames.interpreterFrame.GetContinuation();
+     frames.interpreterFrame.Pop();
+ 
+@@ -1502,6 +1535,9 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+     pFrame->ip = ip;
+     pInterpreterFrame->SetTopInterpMethodContextFrame(pFrame);
+ 
++    // ip is already the return address of the call. This matters to an exception from the code below.
++    pInterpreterFrame->SetIsPreparingCall(true);
++
+ #ifdef FEATURE_PORTABLE_ENTRYPOINTS
+     // Resolve .override before compilation: if a MethodImpl has remapped
+     // targetMethod's vtable slot, switch to the overriding method so we
+@@ -1514,6 +1550,8 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+     }
+ #endif // FEATURE_PORTABLE_ENTRYPOINTS
+ 
++    OBJECTREF keepAlive = GetKeepAliveObject(targetMethod);
++    GCPROTECT_BEGIN(keepAlive);
+     {
+         GCX_PREEMP_REGION_BEGIN();
+         if (targetMethod->ShouldCallPrestub())
+@@ -1525,6 +1563,9 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+         }
+         GCX_PREEMP_REGION_END();
+     }
++    GCPROTECT_END();
++    pInterpreterFrame->SetIsPreparingCall(false);
++
+     InterpByteCodeStart* targetIp = targetMethod->GetInterpreterCode();
+ 
+     if (targetIp == NULL)
+@@ -1546,6 +1587,25 @@ static InterpByteCodeStart* PrepareInterpreterCode(MethodDesc* targetMethod, Int
+     return targetIp;
+ }
+ 
++// Does the part of a call that can trigger a GC in advance. The GC doesn't update references that were already copied
++// past the end of the caller's locals, so such arguments have to be read after this.
++static NOINLINE void PrepareMethodForCall(MethodDesc* targetMethod, InterpMethodContextFrame* pFrame, InterpreterFrame* pInterpreterFrame, const int32_t* ip)
++{
++    pFrame->ip = ip;
++
++    InterpByteCodeStart* targetIp;
++    if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
++    {
++        targetIp = PrepareInterpreterCode(targetMethod, pFrame, pInterpreterFrame, ip);
++    }
++#ifndef TARGET_WASMARCH
++    if (targetIp == NULL && targetMethod->GetCalliCookie() == NULL)
++    {
++        InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
++    }
++#endif // !TARGET_WASMARCH
++}
++
+ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFrame *pFrame, InterpThreadContext *pThreadContext, ExceptionClauseArgs *pExceptionClauseArgs)
+ {
+     CONTRACTL
+@@ -3623,7 +3683,6 @@ SWITCH_OPCODE:
+                     // from the argument list while preserving 16-byte alignment for V128 arguments.
+                     int32_t sizeOfArgsUpto16ByteAlignment = ip[4];
+                     int32_t targetArgsSize = ip[5];
+-                    ip += 6;
+ 
+                     DELEGATEREF delegateObj = (DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset);
+                     NULL_CHECK(delegateObj);
+@@ -3661,6 +3720,9 @@ SWITCH_OPCODE:
+                             targetMethod = NonVirtualEntry2MethodDesc(actualTarget);
+                         }
+ 
++                        // Not before the null checks above: they throw at ip.
++                        ip += 6;
++
+                         PTR_InterpByteCodeStart targetIp;
+                         if (!targetMethod->IsInterpreterCodeInitialized(targetIp))
+                         {
+@@ -3700,16 +3762,29 @@ SWITCH_OPCODE:
+                             _ASSERTE(pMethod->CheckIntegrity());
+                             stack = pFrame->pStack;
+                             ip = pFrame->startIp->GetByteCodes();
++
++                            if (UNLIKELY(stack + pMethod->allocaSize > pThreadContext->pStackEnd))
++                            {
++                                pFrame->ip = ip;
++                                HandleInterpreterStackOverflow(pInterpreterFrame);
++                                UNREACHABLE();
++                            }
+                             pThreadContext->pStackPointer = stack + pMethod->allocaSize;
+                             INTOP_NEXT;
+                         }
+-                        else if (isOpenVirtual)
++                        else if (isOpenVirtual && targetArgsSize == sizeOfArgsUpto16ByteAlignment)
+                         {
+-                            ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetArgsSize);
+-
++                            // The arguments of the target start right after the delegate. Don't move them: the GC still
++                            // uses their places in this frame, and compiled code can get the address of a struct there.
++                            // 16-byte aligned arguments would have to move, so the shuffle thunk below handles them.
++                            callArgsOffset += INTERP_STACK_SLOT_SIZE;
+                             goto CALL_INTERP_METHOD;
+                         }
+                     }
++                    else
++                    {
++                        ip += 6;
++                    }
+ 
+                     // Re-read the delegate from its slot: PrepareInterpreterCode above can trigger a GC.
+                     OBJECTREF targetMethodObj = ((DELEGATEREF)LOCAL_VAR_OBJREF(callArgsOffset))->GetTarget();
+@@ -4894,11 +4969,12 @@ do                                                                      \
+                         INTOP_NEXT;
+                     }
+ 
+-                    OBJECTREF executionContext = LOCAL_VAR_OBJREF(ip[4]);
+-                    OBJECTREF syncContext = LOCAL_VAR_OBJREF(ip[4] + INTERP_STACK_SLOT_SIZE);
+-
+                     InterpAsyncSuspendData *pAsyncSuspendData = (InterpAsyncSuspendData*)pMethod->pDataItems[ip[5]];
+                     MethodDesc *restoreContextsMethod = pAsyncSuspendData->restoreContextsOnSuspensionMethod;
++                    PrepareMethodForCall(restoreContextsMethod, pFrame, pInterpreterFrame, ip + 6);
++
++                    OBJECTREF executionContext = LOCAL_VAR_OBJREF(ip[4]);
++                    OBJECTREF syncContext = LOCAL_VAR_OBJREF(ip[4] + INTERP_STACK_SLOT_SIZE);
+ 
+                     returnOffset = ip[1];
+                     callArgsOffset = pMethod->allocaSize;
+@@ -4977,7 +5053,10 @@ do                                                                      \
+                             returnValueSize = sizeof(OBJECTREF);
+                     }
+ 
+-                    if (returnValueSize > 0)
++                    // Only clear a return value on the interpreter stack. Otherwise, pRetVal is the return buffer of a
++                    // compiled caller, which has to keep its old value in case this method throws after it is resumed.
++                    bool isOnInterpreterStack = (pThreadContext->pStackStart <= pFrame->pRetVal) && (pFrame->pRetVal < pThreadContext->pStackEnd);
++                    if (returnValueSize > 0 && isOnInterpreterStack)
+                     {
+                         if (returnValueSize > (int32_t)INTERP_STACK_SLOT_SIZE)
+                         {
+@@ -5156,6 +5235,7 @@ RESUME_AFTER_CATCH:
+         pThreadContext->pStackPointer = pFrame->pStack + pMethod->allocaSize;
+ 
+         pInterpreterFrame->SetIsFaulting(false);
++        pInterpreterFrame->SetIsPreparingCall(false);
+ 
+         // A tail call that threw before it was dispatched (e.g. on a null 'this') leaves the flag set, and the
+         // handlers that jump to the shared call path rely on it being clear.
+diff --git a/src/coreclr/vm/stackwalk.cpp b/src/coreclr/vm/stackwalk.cpp
+index fe480dc2564b3a2f8340aa65145206b374465b1c..63eaaff7123fe4c8b4aed291498f9f75103726c8 100644
+--- a/src/coreclr/vm/stackwalk.cpp
++++ b/src/coreclr/vm/stackwalk.cpp
+@@ -1643,6 +1643,7 @@ ProcessFuncletsForGCReporting:
+                     //       the reporting.
+                     //  1.5) If we see non-filter funclets while processing a filter funclet, then goto (1.4). Once we have reached the
+                     //       parent of the non-filter funclet, resume filter funclet processing as described in (1.3).
++                    //       If it is also the parent of the filter funclet, the processing of the filter funclet ends there.
+                     // 2) If another frame is enumerated, goto (1). Otherwise, stackwalk is complete.
+                     //
+                     // Note: When a flag is passed to the callback indicating that the funclet for a parent frame has already
+@@ -1853,7 +1854,7 @@ ProcessFuncletsForGCReporting:
+                                         // we've reached the parent so reset our state
+                                         m_fDidFuncletReportGCReferences = true;
+ 
+-                                        ResetGCRefReportingState(m_fProcessIntermediaryNonFilterFunclet);
++                                        ResetGCRefReportingStateAtFuncletParent();
+                                     }
+ 
+                                     m_sfParent.Clear();
+@@ -1955,7 +1956,7 @@ ProcessFuncletsForGCReporting:
+                                     }
+                                     m_crawl.fShouldParentToFuncletSkipReportingGCReferences = shouldSkipReporting;
+ 
+-                                    ResetGCRefReportingState(m_fProcessIntermediaryNonFilterFunclet);
++                                    ResetGCRefReportingStateAtFuncletParent();
+                                 }
+ 
+                                 m_sfParent.Clear();
+diff --git a/src/coreclr/vm/stackwalk.h b/src/coreclr/vm/stackwalk.h
+index e0d1f9ee3969aee1e1194684a4179ca31fe7d4fb..574d968613d9f67425ab7b660281a014c3e9f7f0 100644
+--- a/src/coreclr/vm/stackwalk.h
++++ b/src/coreclr/vm/stackwalk.h
+@@ -664,6 +664,17 @@ private:
+         m_fProcessIntermediaryNonFilterFunclet = false;
+     }
+ 
++    // Reset the state when the parent of a non-filter funclet has been reached.
++    void ResetGCRefReportingStateAtFuncletParent()
++    {
++        LIMITED_METHOD_CONTRACT;
++
++        // The parent of an intermediary funclet can also be the parent of the filter funclet that is being processed:
++        // a catch or finally handler threw the exception that the filter of the same method examines. Then the search
++        // for the parent of the filter funclet ends here too.
++        ResetGCRefReportingState(m_fProcessIntermediaryNonFilterFunclet && (m_sfIntermediaryFuncletParent != m_sfFuncletParent));
++    }
++
+     // Iteration state.
+     FrameState m_frameState;
+ 
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+index 7db0b753f2e1c2ae29b296d88c8f31b2039f4286..ba332b3506dad026e5ae4300b42d472f53b9ad16 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+@@ -355,7 +355,9 @@ internal partial class StackWalk_1 : IStackWalk
+                             IsExecutionAborted = gcFrame.IsInterrupted,
+                             IsParentOfFuncletStackFrame = gcFrame.ShouldParentToFuncletSkipReportingGCReferences,
+                             IsFunclet = isFunclet,
+-                            SuppressUntrackedSlots = isFunclet && _eman.IsFilterFunclet(cbh.Value),
++                            // Interpreted filters run in their own data stack frame, so the parent doesn't report their untracked slots.
++                            SuppressUntrackedSlots = isFunclet && _eman.IsFilterFunclet(cbh.Value)
++                                && !IsInterpreterCode(gcFrame.Frame.Context.InstructionPointer),
+                         };
+ 
+                         uint? relOffsetOverride = null;
+@@ -603,7 +605,7 @@ internal partial class StackWalk_1 : IStackWalk
+ 
+                                         // Set the parent frame so that the funclet skipping logic (below) can use it.
+                                         parentStackFrame = intermediaryFuncletParentStackFrame;
+-                                        skippingFunclet = false;
++                                        skipFuncletCallback = false;
+                                     }
+                                 }
+                             }
+@@ -702,8 +704,9 @@ internal partial class StackWalk_1 : IStackWalk
+ 
+                                         didFuncletReportGCReferences = true;
+ 
+-                                        /* ResetGCRefReportingState */
+-                                        if (!processIntermediaryNonFilterFunclet)
++                                        /* ResetGCRefReportingStateAtFuncletParent */
++                                        // The parent of an intermediary funclet can also be the parent of the filter funclet that is being processed.
++                                        if (!processIntermediaryNonFilterFunclet || intermediaryFuncletParentStackFrame == funcletParentStackFrame)
+                                         {
+                                             funcletParentStackFrame = TargetPointer.Null;
+                                             processNonFilterFunclet = false;
+@@ -768,8 +771,9 @@ internal partial class StackWalk_1 : IStackWalk
+                                         }
+                                         gcFrame.ShouldParentToFuncletSkipReportingGCReferences = shouldSkipReporting;
+ 
+-                                        /* ResetGCRefReportingState */
+-                                        if (!processIntermediaryNonFilterFunclet)
++                                        /* ResetGCRefReportingStateAtFuncletParent */
++                                        // The parent of an intermediary funclet can also be the parent of the filter funclet that is being processed.
++                                        if (!processIntermediaryNonFilterFunclet || intermediaryFuncletParentStackFrame == funcletParentStackFrame)
+                                         {
+                                             funcletParentStackFrame = TargetPointer.Null;
+                                             processNonFilterFunclet = false;
+diff --git a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
+index 4bd0a12fe6d1450769a289a52fc43b876cf335d6..4a2a15757c218e60fffb68c1995bb9e611de1e76 100644
+--- a/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
++++ b/src/native/managed/cdac/tests/StressTests/Debuggees/ExceptionHandling/Program.cs
+@@ -128,6 +128,83 @@ internal static class Program
+         GC.KeepAlive(outerRef);
+     }
+ 
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void FilterAfterThrowInCatchScenario()
++    {
++        object outerRef = new object();
++        try
++        {
++            ThrowHelper();
++        }
++        catch (InvalidOperationException)
++        {
++            object catchRef = new object();
++            // The filter and the handler that throws have the same parent, which is a funclet
++            try
++            {
++                try
++                {
++                    ThrowHelper();
++                }
++                catch (InvalidOperationException)
++                {
++                    throw new ArgumentException("filter-test");
++                }
++            }
++            catch (ArgumentException ex) when (FilterWithLargeAllocation())
++            {
++                GC.KeepAlive(ex);
++            }
++            GC.KeepAlive(catchRef);
++        }
++        GC.KeepAlive(outerRef);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void NestedFilterScenario()
++    {
++        object holder = new object();
++        try
++        {
++            ThrowHelper();
++        }
++        catch (InvalidOperationException) when (FilterAfterThrowInFinally())
++        {
++        }
++        GC.KeepAlive(holder);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static bool FilterAfterThrowInFinally()
++    {
++        object holder = new object();
++        try
++        {
++            try
++            {
++                ThrowHelper();
++            }
++            finally
++            {
++                throw new ArgumentException("filter-test");
++            }
++        }
++        catch (ArgumentException ex) when (FilterWithLargeAllocation())
++        {
++            GC.KeepAlive(ex);
++        }
++        GC.KeepAlive(holder);
++        return true;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static bool FilterWithLargeAllocation()
++    {
++        // The verification only runs in the slow allocation helper, which a small object usually doesn't reach
++        GC.KeepAlive(new byte[100_000]);
++        return true;
++    }
++
+     static int Main()
+     {
+         for (int i = 0; i < 2; i++)
+@@ -137,6 +214,8 @@ internal static class Program
+             NestedExceptionScenario();
+             FilterExceptionScenario();
+             RethrowScenario();
++            FilterAfterThrowInCatchScenario();
++            NestedFilterScenario();
+         }
+         return 100;
+     }
+diff --git a/src/tests/Interop/CMakeLists.txt b/src/tests/Interop/CMakeLists.txt
+index 619ab2e465b483d1300c725269c6ef4c5b890acf..459a47f0a69dac53e4dd1750a20756273e6e8278 100644
+--- a/src/tests/Interop/CMakeLists.txt
++++ b/src/tests/Interop/CMakeLists.txt
+@@ -105,5 +105,6 @@ if(CLR_CMAKE_TARGET_APPLE)
+ 	add_subdirectory(Swift/SwiftInvalidCallConv)
+ 	add_subdirectory(Swift/SwiftRetAbiStress)
+ 	add_subdirectory(Swift/SwiftSelfContext)
++	add_subdirectory(Swift/SwiftStructSizes)
+ 	add_subdirectory(Swift/SwiftInlineArray)
+ endif()
+diff --git a/src/tests/Interop/Swift/SwiftInterpretedStub/SwiftInterpretedStub.cs b/src/tests/Interop/Swift/SwiftInterpretedStub/SwiftInterpretedStub.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..37fb28a1f672ad4740135cf8165275a3cd3a2f0e
+--- /dev/null
++++ b/src/tests/Interop/Swift/SwiftInterpretedStub/SwiftInterpretedStub.cs
+@@ -0,0 +1,28 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Runtime.InteropServices.Swift;
++using TestLibrary;
++using Xunit;
++
++[PlatformSpecific(TestPlatforms.AnyApple)]
++public class SwiftInterpretedStub
++{
++    // Only the IL stub of this method is interpreted, DOTNET_Interpreter has its name
++    [UnmanagedCallConv(CallConvs = [typeof(CallConvSwift)])]
++    [DllImport("libSwiftErrorHandling.dylib", EntryPoint = "$s18SwiftErrorHandling018conditionallyThrowB004willE0s5Int32VAE_tKF")]
++    private static extern nint ConditionallyThrowError(int willThrow, ref SwiftError error);
++
++    [Fact]
++    public static unsafe void CalledByCompiledCode()
++    {
++        SwiftError error = default;
++        Assert.Equal(42, (int)ConditionallyThrowError(0, ref error));
++        Assert.True(error.Value == null);
++
++        ConditionallyThrowError(1, ref error);
++        Assert.True(error.Value != null);
++    }
++}
+diff --git a/src/tests/Interop/Swift/SwiftInterpretedStub/SwiftInterpretedStub.csproj b/src/tests/Interop/Swift/SwiftInterpretedStub/SwiftInterpretedStub.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b7643a51448a241008cb8804f052d1a23321d70
+--- /dev/null
++++ b/src/tests/Interop/Swift/SwiftInterpretedStub/SwiftInterpretedStub.csproj
+@@ -0,0 +1,19 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestTargetUnsupported, CLRTestEnvironmentVariable, NativeProjectReference -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="ConditionallyThrowError" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="SwiftInterpretedStub.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++    <NativeProjectReference Include="../SwiftErrorHandling/CMakeLists.txt" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/Interop/Swift/SwiftStructSizes/CMakeLists.txt b/src/tests/Interop/Swift/SwiftStructSizes/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..506bafcdf8f6d996dd100c2b5f58dae5f2e1a0f1
+--- /dev/null
++++ b/src/tests/Interop/Swift/SwiftStructSizes/CMakeLists.txt
+@@ -0,0 +1,6 @@
++project(SwiftStructSizes)
++include ("${CLR_INTEROP_TEST_ROOT}/Interop.cmake")
++
++add_library(SwiftStructSizes SHARED SwiftStructSizes.cpp)
++
++install(TARGETS SwiftStructSizes DESTINATION bin)
+diff --git a/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.cpp b/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6585efa1bd4ca92e002b14c3abe9a85eae8a5757
+--- /dev/null
++++ b/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.cpp
+@@ -0,0 +1,23 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++#include <stdint.h>
++#include <platformdefines.h>
++
++struct FourFloats
++{
++    float F0, F1, F2, F3;
++};
++
++// The struct is on the stack, packed, and nothing is between it and the frame pointer that the caller has saved
++extern "C" DLL_EXPORT __attribute__((swiftcall)) uintptr_t getSavedFramePointerOfCaller(
++    double, double, double, double, double, double, double, double, FourFloats s, int64_t x)
++{
++    if ((s.F0 != 1) || (s.F1 != 2) || (s.F2 != 3) || (s.F3 != 4) || (x != -1))
++    {
++        return 0;
++    }
++
++    uintptr_t* callerFrame = *(uintptr_t**)__builtin_frame_address(0);
++    return *callerFrame;
++}
+diff --git a/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.cs b/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a05fa3fc36bfcddf3883b0c48055ec44231d64d8
+--- /dev/null
++++ b/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.cs
+@@ -0,0 +1,111 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Runtime.InteropServices.Swift;
++using Xunit;
++
++// A call of a Swift function must not change any memory next to its arguments and its result.
++public unsafe class SwiftStructSizes
++{
++    struct FloatUShort { public float F0; public ushort F1; }
++    struct ByteFloat { public byte F0; public float F1; }
++    struct LongFloatUShort { public long F0; public float F1; public ushort F2; }
++    struct FourFloats { public float F0, F1, F2, F3; }
++
++    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvSwift) })]
++    static FloatUShort GetFloatUShort(long x) => new FloatUShort { F0 = x, F1 = (ushort)x };
++
++    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvSwift) })]
++    static ByteFloat GetByteFloat(long x) => new ByteFloat { F0 = (byte)x, F1 = x };
++
++    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvSwift) })]
++    static LongFloatUShort GetLongFloatUShort(long x) => new LongFloatUShort { F0 = x, F1 = x, F2 = (ushort)x };
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void Use<T>(ref T t) { }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static long Value(long x) => x;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void CheckArguments(long a, long b, ushort c)
++    {
++        Assert.Equal(0x1111111122222222, a);
++        Assert.Equal(0x3333333344444444, b);
++        Assert.Equal(38017, (int)c);
++    }
++
++    // A local that has its address taken has a place of its own, and can be right behind the result.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnFloatUShort(delegate* unmanaged[Swift]<long, FloatUShort> f)
++    {
++        long local = -1;
++        Use(ref local);
++        FloatUShort r = f(38017);
++        Assert.Equal(-1L, local);
++        Assert.Equal(38017f, r.F0);
++        Assert.Equal(38017, (int)r.F1);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnByteFloat(delegate* unmanaged[Swift]<long, ByteFloat> f)
++    {
++        long local = -1;
++        Use(ref local);
++        ByteFloat r = f(201);
++        Assert.Equal(-1L, local);
++        Assert.Equal(201, (int)r.F0);
++        Assert.Equal(201f, r.F1);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnLongFloatUShort(delegate* unmanaged[Swift]<long, LongFloatUShort> f)
++    {
++        long local = -1;
++        Use(ref local);
++        LongFloatUShort r = f(-7);
++        Assert.Equal(-1L, local);
++        Assert.Equal(-7L, r.F0);
++        Assert.Equal(-7f, r.F1);
++        Assert.Equal(65529, (int)r.F2);
++    }
++
++    // The first two arguments have their final values already when the Swift function returns
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void ReturnBetweenArguments(delegate* unmanaged[Swift]<long, LongFloatUShort> f)
++    {
++        CheckArguments(Value(0x1111111122222222), Value(0x3333333344444444), f(38017).F2);
++    }
++
++    [DllImport("SwiftStructSizes", EntryPoint = "getSavedFramePointerOfCaller")]
++    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvSwift) })]
++    static extern nuint GetSavedFramePointerOfCaller(
++        double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7, FourFloats s, long x);
++
++    [Fact]
++    public static void TestReturnValues()
++    {
++        for (int i = 0; i < 50; i++)
++        {
++            ReturnFloatUShort(&GetFloatUShort);
++            ReturnByteFloat(&GetByteFloat);
++            ReturnLongFloatUShort(&GetLongFloatUShort);
++            ReturnBetweenArguments(&GetLongFloatUShort);
++        }
++    }
++
++    [Fact]
++    public static void TestStructOnStack()
++    {
++        for (int i = 0; i < 50; i++)
++        {
++            nuint framePointer = GetSavedFramePointerOfCaller(
++                1, 2, 3, 4, 5, 6, 7, 8, new FourFloats { F0 = 1, F1 = 2, F2 = 3, F3 = 4 }, -1);
++            Assert.NotEqual((nuint)0, framePointer);
++            Assert.Equal((nuint)0, framePointer % 16);
++        }
++    }
++}
+diff --git a/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.csproj b/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..faa525b936b671daa676c7f188d238de7a0231fa
+--- /dev/null
++++ b/src/tests/Interop/Swift/SwiftStructSizes/SwiftStructSizes.csproj
+@@ -0,0 +1,14 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestTargetUnsupported, NativeProjectReference -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++    <NativeProjectReference Include="CMakeLists.txt" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/Regression/JitBlue/ExceptionsFromCalls/ExceptionsFromCalls.il b/src/tests/JIT/Regression/JitBlue/ExceptionsFromCalls/ExceptionsFromCalls.il
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d38f7e77e44a49a091d2d600445b831af996ec7
+--- /dev/null
++++ b/src/tests/JIT/Regression/JitBlue/ExceptionsFromCalls/ExceptionsFromCalls.il
+@@ -0,0 +1,452 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// A call can throw before the called method runs: its target can't be prepared, the delegate is null, or
++// the instance for an open delegate to a virtual method is null.
++// The exception belongs to the call, not to the instruction after it. Calls directly in front of a try region
++// and at the end of one show the difference.
++
++.assembly extern legacy library mscorlib {}
++.assembly extern xunit.core {}
++.assembly extern System.Console
++{
++  .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A )
++  .ver 4:0:0:0
++}
++.assembly ExceptionsFromCalls {}
++
++.class public auto ansi beforefieldinit ExceptionsFromCalls extends [mscorlib]System.Object
++{
++  // The method has no valid IL
++  .method private static void Invalid() cil managed noinlining
++  {
++    .maxstack  8
++    add
++    ret
++  }
++
++  // The constructor has no valid IL
++  .method private specialname rtspecialname instance void .ctor() cil managed noinlining
++  {
++    .maxstack  8
++    add
++    ret
++  }
++
++  .method private static void Nothing() cil managed noinlining
++  {
++    .maxstack  8
++    ret
++  }
++
++  .method private static int32 InvalidBeforeTry() cil managed noinlining
++  {
++    .maxstack  1
++    .locals init (int32 V_0)
++    .try
++    {
++      call       void ExceptionsFromCalls::Invalid()
++      .try
++      {
++        call       void ExceptionsFromCalls::Nothing()
++        ldc.i4.1
++        stloc.0
++        leave.s    INNER
++      }
++      catch [mscorlib]System.InvalidProgramException
++      {
++        pop
++        ldc.i4.2
++        stloc.0
++        leave.s    INNER
++      }
++      INNER:
++      leave.s    DONE
++    }
++    catch [mscorlib]System.InvalidProgramException
++    {
++      pop
++      ldc.i4.s   100
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  .method private static int32 InvalidAtEndOfTry() cil managed noinlining
++  {
++    .maxstack  1
++    .locals init (int32 V_0)
++    .try
++    {
++      call       void ExceptionsFromCalls::Invalid()
++      leave.s    DONE
++    }
++    catch [mscorlib]System.InvalidProgramException
++    {
++      pop
++      ldc.i4.s   100
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  .method private static int32 InvalidConstructorBeforeTry() cil managed noinlining
++  {
++    .maxstack  1
++    .locals init (int32 V_0)
++    .try
++    {
++      newobj     instance void ExceptionsFromCalls::.ctor()
++      pop
++      .try
++      {
++        call       void ExceptionsFromCalls::Nothing()
++        ldc.i4.1
++        stloc.0
++        leave.s    INNER
++      }
++      catch [mscorlib]System.InvalidProgramException
++      {
++        pop
++        ldc.i4.2
++        stloc.0
++        leave.s    INNER
++      }
++      INNER:
++      leave.s    DONE
++    }
++    catch [mscorlib]System.InvalidProgramException
++    {
++      pop
++      ldc.i4.s   100
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  // The filter must not run
++  .method private static int32 InvalidBeforeTryWithFilter() cil managed noinlining
++  {
++    .maxstack  2
++    .locals init (int32 V_0)
++    ldc.i4.s   100
++    stloc.0
++    .try
++    {
++      call       void ExceptionsFromCalls::Invalid()
++      .try
++      {
++        call       void ExceptionsFromCalls::Nothing()
++        leave.s    INNER
++      }
++      filter
++      {
++        pop
++        ldc.i4.2
++        stloc.0
++        ldc.i4.0
++        endfilter
++      }
++      {
++        pop
++        leave.s    INNER
++      }
++      INNER:
++      ldc.i4.1
++      stloc.0
++      leave.s    DONE
++    }
++    catch [mscorlib]System.InvalidProgramException
++    {
++      pop
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  // The finally must not run
++  .method private static int32 InvalidBeforeTryWithFinally() cil managed noinlining
++  {
++    .maxstack  1
++    .locals init (int32 V_0)
++    ldc.i4.s   100
++    stloc.0
++    .try
++    {
++      call       void ExceptionsFromCalls::Invalid()
++      .try
++      {
++        call       void ExceptionsFromCalls::Nothing()
++        leave.s    INNER
++      }
++      finally
++      {
++        ldc.i4.2
++        stloc.0
++        endfinally
++      }
++      INNER:
++      leave.s    DONE
++    }
++    catch [mscorlib]System.InvalidProgramException
++    {
++      pop
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  // The finally must run
++  .method private static int32 InvalidAtEndOfTryWithFinally() cil managed noinlining
++  {
++    .maxstack  1
++    .locals init (int32 V_0)
++    .try
++    {
++      .try
++      {
++        call       void ExceptionsFromCalls::Invalid()
++        leave.s    INNER
++      }
++      finally
++      {
++        ldc.i4.s   100
++        stloc.0
++        endfinally
++      }
++      INNER:
++      leave.s    DONE
++    }
++    catch [mscorlib]System.InvalidProgramException
++    {
++      pop
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  .method private static int32 NullDelegateBeforeTry(class [mscorlib]System.Action action) cil managed noinlining
++  {
++    .maxstack  1
++    .locals init (int32 V_0)
++    .try
++    {
++      ldarg.0
++      callvirt   instance void [mscorlib]System.Action::Invoke()
++      .try
++      {
++        call       void ExceptionsFromCalls::Nothing()
++        ldc.i4.1
++        stloc.0
++        leave.s    INNER
++      }
++      catch [mscorlib]System.NullReferenceException
++      {
++        pop
++        ldc.i4.2
++        stloc.0
++        leave.s    INNER
++      }
++      INNER:
++      leave.s    DONE
++    }
++    catch [mscorlib]System.NullReferenceException
++    {
++      pop
++      ldc.i4.s   100
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  .method private static int32 NullDelegateAtEndOfTry(class [mscorlib]System.Action action) cil managed noinlining
++  {
++    .maxstack  1
++    .locals init (int32 V_0)
++    .try
++    {
++      ldarg.0
++      callvirt   instance void [mscorlib]System.Action::Invoke()
++      leave.s    DONE
++    }
++    catch [mscorlib]System.NullReferenceException
++    {
++      pop
++      ldc.i4.s   100
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  .method private static int32 NullTargetBeforeTry(class [mscorlib]System.Func`2<object,string> func) cil managed noinlining
++  {
++    .maxstack  2
++    .locals init (int32 V_0)
++    .try
++    {
++      ldarg.0
++      ldnull
++      callvirt   instance !1 class [mscorlib]System.Func`2<object,string>::Invoke(!0)
++      pop
++      .try
++      {
++        call       void ExceptionsFromCalls::Nothing()
++        ldc.i4.1
++        stloc.0
++        leave.s    INNER
++      }
++      catch [mscorlib]System.NullReferenceException
++      {
++        pop
++        ldc.i4.2
++        stloc.0
++        leave.s    INNER
++      }
++      INNER:
++      leave.s    DONE
++    }
++    catch [mscorlib]System.NullReferenceException
++    {
++      pop
++      ldc.i4.s   100
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  .method private static int32 NullTargetAtEndOfTry(class [mscorlib]System.Func`2<object,string> func) cil managed noinlining
++  {
++    .maxstack  2
++    .locals init (int32 V_0)
++    .try
++    {
++      ldarg.0
++      ldnull
++      callvirt   instance !1 class [mscorlib]System.Func`2<object,string>::Invoke(!0)
++      pop
++      leave.s    DONE
++    }
++    catch [mscorlib]System.NullReferenceException
++    {
++      pop
++      ldc.i4.s   100
++      stloc.0
++      leave.s    DONE
++    }
++    DONE:
++    ldloc.0
++    ret
++  }
++
++  // Prints the results that are not 100. Returns 0 if there are none.
++  .method private static int32 Check(string name, int32 result) cil managed noinlining
++  {
++    .maxstack  2
++    ldarg.1
++    ldc.i4.s   100
++    beq.s      PASS
++    ldarg.0
++    call       void [System.Console]System.Console::Write(string)
++    ldstr      ": "
++    call       void [System.Console]System.Console::Write(string)
++    ldarg.1
++    call       void [System.Console]System.Console::WriteLine(int32)
++    ldc.i4.1
++    ret
++    PASS:
++    ldc.i4.0
++    ret
++  }
++
++  .method public static int32 Main() cil managed
++  {
++    .custom instance void [xunit.core]Xunit.FactAttribute::.ctor() = (
++        01 00 00 00
++    )
++    .entrypoint
++    .maxstack  5
++    .locals init (class [mscorlib]System.Func`2<object,string> V_0)
++    // An open delegate to object.ToString
++    ldtoken    class [mscorlib]System.Func`2<object,string>
++    call       class [mscorlib]System.Type [mscorlib]System.Type::GetTypeFromHandle(valuetype [mscorlib]System.RuntimeTypeHandle)
++    ldnull
++    ldtoken    [mscorlib]System.Object
++    call       class [mscorlib]System.Type [mscorlib]System.Type::GetTypeFromHandle(valuetype [mscorlib]System.RuntimeTypeHandle)
++    ldstr      "ToString"
++    ldsfld     class [mscorlib]System.Type[] [mscorlib]System.Type::EmptyTypes
++    call       instance class [mscorlib]System.Reflection.MethodInfo [mscorlib]System.Type::GetMethod(string, class [mscorlib]System.Type[])
++    call       class [mscorlib]System.Delegate [mscorlib]System.Delegate::CreateDelegate(class [mscorlib]System.Type, object, class [mscorlib]System.Reflection.MethodInfo)
++    castclass  class [mscorlib]System.Func`2<object,string>
++    stloc.0
++    ldstr      "InvalidBeforeTry"
++    call       int32 ExceptionsFromCalls::InvalidBeforeTry()
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    ldstr      "InvalidAtEndOfTry"
++    call       int32 ExceptionsFromCalls::InvalidAtEndOfTry()
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "InvalidConstructorBeforeTry"
++    call       int32 ExceptionsFromCalls::InvalidConstructorBeforeTry()
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "InvalidBeforeTryWithFilter"
++    call       int32 ExceptionsFromCalls::InvalidBeforeTryWithFilter()
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "InvalidBeforeTryWithFinally"
++    call       int32 ExceptionsFromCalls::InvalidBeforeTryWithFinally()
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "InvalidAtEndOfTryWithFinally"
++    call       int32 ExceptionsFromCalls::InvalidAtEndOfTryWithFinally()
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "NullDelegateBeforeTry"
++    ldnull
++    call       int32 ExceptionsFromCalls::NullDelegateBeforeTry(class [mscorlib]System.Action)
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "NullDelegateAtEndOfTry"
++    ldnull
++    call       int32 ExceptionsFromCalls::NullDelegateAtEndOfTry(class [mscorlib]System.Action)
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "NullTargetBeforeTry"
++    ldloc.0
++    call       int32 ExceptionsFromCalls::NullTargetBeforeTry(class [mscorlib]System.Func`2<object,string>)
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldstr      "NullTargetAtEndOfTry"
++    ldloc.0
++    call       int32 ExceptionsFromCalls::NullTargetAtEndOfTry(class [mscorlib]System.Func`2<object,string>)
++    call       int32 ExceptionsFromCalls::Check(string, int32)
++    add
++    ldc.i4.s   100
++    add
++    ret
++  }
++}
+diff --git a/src/tests/JIT/Regression/JitBlue/ExceptionsFromCalls/ExceptionsFromCalls.ilproj b/src/tests/JIT/Regression/JitBlue/ExceptionsFromCalls/ExceptionsFromCalls.ilproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..486ed226e1af8218b0ac192152cd41bdffc4aee8
+--- /dev/null
++++ b/src/tests/JIT/Regression/JitBlue/ExceptionsFromCalls/ExceptionsFromCalls.ilproj
+@@ -0,0 +1,14 @@
++<Project Sdk="Microsoft.NET.Sdk.IL">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- Invalid IL, and the interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="ExceptionsFromCalls.il" />
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="ExceptionsFromCalls:*" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_137662.cs b/src/tests/JIT/Regression_ro_2/Runtime_137662.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..668b7bfce3bf66897c34b732e0e221a101335cd6
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_137662.cs
+@@ -0,0 +1,57 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// The interpreter didn't report some temporaries of a filter to the GC.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class Runtime_137662
++{
++    private static WeakReference s_object;
++    private static bool s_isAlive;
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CreateObject()
++    {
++        object obj = new object();
++        s_object = new WeakReference(obj);
++        return obj;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Collect()
++    {
++        GC.Collect();
++        return 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static bool CheckObject(object obj, int x)
++    {
++        s_isAlive = s_object.IsAlive;
++        GC.KeepAlive(obj);
++        return true;
++    }
++
++    // The result of the conditional expression is live in several basic blocks of the filter.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CollectInFilter(bool flag)
++    {
++        try
++        {
++            throw new Exception();
++        }
++        catch (Exception) when (CheckObject(flag ? CreateObject() : null, Collect()))
++        {
++        }
++    }
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        CollectInFilter(true);
++        Assert.True(s_isAlive);
++    }
++}
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_137664.cs b/src/tests/JIT/Regression_ro_2/Runtime_137664.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cbdd584e2afe2339d34f5d11a78ce06d3b6800bc
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_137664.cs
+@@ -0,0 +1,50 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// A synchronized generic instance method needs both the this pointer for the monitor and the generic argument.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Threading;
++using Xunit;
++
++public class Runtime_137664
++{
++    private int _value = 42;
++
++    [MethodImpl(MethodImplOptions.Synchronized)]
++    private string Test<T>(T value, int x)
++    {
++        GC.Collect();
++        Assert.True(Monitor.IsEntered(this));
++        return typeof(T).Name + ":" + value + ":" + (_value + x);
++    }
++
++    [MethodImpl(MethodImplOptions.Synchronized)]
++    private string TestFilter<T>(T value)
++    {
++        try
++        {
++            throw new Exception();
++        }
++        catch (Exception) when (typeof(T) == typeof(string) && _value == 42)
++        {
++            return typeof(T).Name + ":" + value + ":" + _value;
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.Synchronized)]
++    private void Throw<T>(T value) => throw new InvalidOperationException(typeof(T).Name);
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        var obj = new Runtime_137664();
++        Assert.Equal("String:a:43", obj.Test("a", 1));
++        Assert.Equal("Version:1.2:44", obj.Test(new Version(1, 2), 2));
++        Assert.Equal("Int32:3:45", obj.Test(3, 3));
++        Assert.Equal("String:b:42", obj.TestFilter("b"));
++        Assert.Equal("String", Assert.Throws<InvalidOperationException>(() => obj.Throw("c")).Message);
++        Assert.False(Monitor.IsEntered(obj));
++    }
++}
+diff --git a/src/tests/JIT/Regression_ro_2/Runtime_139854.cs b/src/tests/JIT/Regression_ro_2/Runtime_139854.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f983806f2b7ea488b2d409d492832f6e368b036
+--- /dev/null
++++ b/src/tests/JIT/Regression_ro_2/Runtime_139854.cs
+@@ -0,0 +1,55 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// An exception thrown by a catch handler was caught by the next catch of the same try when it ran on the interpreter.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class Runtime_139854
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Throw() => throw new NullReferenceException();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int ThrowInCatchBeforeNestedTry()
++    {
++        int x = 0;
++        try
++        {
++            try
++            {
++                throw new InvalidOperationException();
++            }
++            catch (InvalidOperationException)
++            {
++                x = 1;
++                throw new Exception();
++            }
++            catch (Exception)
++            {
++                // Must not run. The nested try is needed to show the problem.
++                x = 2;
++                try
++                {
++                    Throw();
++                }
++                catch (NullReferenceException)
++                {
++                }
++            }
++        }
++        catch (Exception)
++        {
++            x += 10;
++        }
++        return x;
++    }
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        Assert.Equal(11, ThrowInCatchBeforeNestedTry());
++    }
++}
+diff --git a/src/tests/Regressions/coreclr/DelegateTargetLifetime/DelegateTargetLifetime.cs b/src/tests/Regressions/coreclr/DelegateTargetLifetime/DelegateTargetLifetime.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..64365174fd7a6c0f2fa2a16e44af633df7998fb1
+--- /dev/null
++++ b/src/tests/Regressions/coreclr/DelegateTargetLifetime/DelegateTargetLifetime.cs
+@@ -0,0 +1,87 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Reflection;
++using System.Reflection.Emit;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++// Interpreted code calls a method that can be collected, and nothing but the call keeps it alive.
++public class DelegateTargetLifetime
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static T CallDynamicMethod<T>(T value)
++    {
++        DynamicMethod method = new DynamicMethod("Identity", typeof(T), new[] { typeof(object), typeof(T) }, typeof(DelegateTargetLifetime).Module);
++        ILGenerator il = method.GetILGenerator();
++        il.Emit(OpCodes.Ldarg_1);
++        il.Emit(OpCodes.Ret);
++        // The delegate has a target, so that it calls the method without a shuffle thunk
++        return method.CreateDelegate<Func<T, T>>("target")(value);
++    }
++
++    private static void CallDynamicMethods<T>(T value)
++    {
++        for (int i = 0; i < 10; i++)
++        {
++            Assert.Equal(value, CallDynamicMethod(value));
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++    }
++
++    // The MethodDesc of a collected dynamic method is reused for the next one, which can have another signature
++    [Fact]
++    public static void DynamicMethodReuse()
++    {
++        CallDynamicMethods(1);
++        CallDynamicMethods(2.5);
++    }
++
++    private static TypeBuilder s_typeToResolve;
++
++    private static ModuleBuilder DefineCollectibleModule(string name) =>
++        AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(name), AssemblyBuilderAccess.RunAndCollect).DefineDynamicModule(name);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Func<int, int> CreateDelegateToCollectibleMethod()
++    {
++        s_typeToResolve = DefineCollectibleModule("Local").DefineType("Local", TypeAttributes.SequentialLayout, typeof(ValueType));
++
++        TypeBuilder type = DefineCollectibleModule("Target").DefineType("Target");
++        ILGenerator il = type.DefineMethod("Identity", MethodAttributes.Public | MethodAttributes.Static, typeof(int), new[] { typeof(object), typeof(int) }).GetILGenerator();
++        il.DeclareLocal(s_typeToResolve);
++        il.Emit(OpCodes.Ldarg_1);
++        il.Emit(OpCodes.Ret);
++        return type.CreateType().GetMethod("Identity").CreateDelegate<Func<int, int>>("target");
++    }
++
++    private static Assembly CollectAndResolveType(object sender, ResolveEventArgs args)
++    {
++        for (int i = 0; i < 10; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++
++        return s_typeToResolve.CreateType().Assembly;
++    }
++
++    // The type of the method's local is resolved during the call, before the method runs
++    [Fact]
++    public static void CollectibleMethod()
++    {
++        AppDomain.CurrentDomain.TypeResolve += CollectAndResolveType;
++        try
++        {
++            Assert.Equal(42, CreateDelegateToCollectibleMethod()(42));
++        }
++        finally
++        {
++            AppDomain.CurrentDomain.TypeResolve -= CollectAndResolveType;
++        }
++
++        Assert.True(s_typeToResolve.IsCreated());
++    }
++}
+diff --git a/src/tests/Regressions/coreclr/DelegateTargetLifetime/DelegateTargetLifetime.csproj b/src/tests/Regressions/coreclr/DelegateTargetLifetime/DelegateTargetLifetime.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..db6720e1f5ef9811dd17e4421c8999986fa9b6ae
+--- /dev/null
++++ b/src/tests/Regressions/coreclr/DelegateTargetLifetime/DelegateTargetLifetime.csproj
+@@ -0,0 +1,16 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- Precompiled methods are not interpreted -->
++    <CrossGenTest>false</CrossGenTest>
++    <!-- DynamicMethod needs a JIT or an interpreter -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++    <!-- Interpret this class only, so that the dynamic methods are compiled -->
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="DelegateTargetLifetime:*" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/async/gc-after-catch/gc-after-catch.cs b/src/tests/async/gc-after-catch/gc-after-catch.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d6218a9cbe230d9bb4cff3457fdb058f0b8d78cf
+--- /dev/null
++++ b/src/tests/async/gc-after-catch/gc-after-catch.cs
+@@ -0,0 +1,104 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Collections.Generic;
++using System.Runtime.CompilerServices;
++using System.Threading.Tasks;
++using Xunit;
++
++// An async method that was resumed catches an exception, and then a garbage collection moves the object that receives its
++// result. The interpreter lost track of that object when it left the catch handler.
++public class GCAfterCatch
++{
++    private static readonly List<object> s_survivors = new List<object>();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Throw() => throw new InvalidOperationException();
++
++    private static void MoveObjects()
++    {
++        for (int i = 0; i < 2000; i++)
++        {
++            byte[] array = new byte[40 + i % 90];
++            if (i % 50 == 0)
++            {
++                s_survivors.Add(array);
++            }
++        }
++        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
++
++        // Overwrite the memory in which the objects were before
++        for (int i = 0; i < 20000; i++)
++        {
++            Array.Fill(new long[4], -1);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task<string> GetString(int value)
++    {
++        await Task.Yield();
++        try
++        {
++            Throw();
++        }
++        catch (InvalidOperationException)
++        {
++            value++;
++        }
++        MoveObjects();
++        return "a" + value;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task<int> GetInt(int value)
++    {
++        await Task.Yield();
++        try
++        {
++            Throw();
++        }
++        catch (InvalidOperationException)
++        {
++            value++;
++        }
++        MoveObjects();
++        return value * 3;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task<(string, long, object)> GetStruct(int value)
++    {
++        await Task.Yield();
++        try
++        {
++            Throw();
++        }
++        catch (InvalidOperationException)
++        {
++            value++;
++        }
++        MoveObjects();
++        return ("b" + value, value, "c" + value);
++    }
++
++    private static async Task Run()
++    {
++        for (int i = 0; i < 20; i++)
++        {
++            for (int j = 0; j < 50; j++)
++            {
++                _ = new byte[100];
++            }
++            Assert.Equal("a" + (i + 1), await GetString(i));
++            Assert.Equal((i + 1) * 3, await GetInt(i));
++            Assert.Equal(("b" + (i + 1), i + 1L, (object)("c" + (i + 1))), await GetStruct(i));
++            s_survivors.Clear();
++        }
++    }
++
++    [ConditionalFact(typeof(TestLibrary.PlatformDetection), nameof(TestLibrary.PlatformDetection.IsMultithreadingSupported))]
++    [SkipOnCoreClr("Allocates too many objects for GC stress.", RuntimeTestModes.AnyGCStress)]
++    public static void TestEntryPoint() => Run().GetAwaiter().GetResult();
++}
+diff --git a/src/tests/async/gc-after-catch/gc-after-catch.csproj b/src/tests/async/gc-after-catch/gc-after-catch.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..197767e2c4e24917dd60892ae1f89574689bc97f
+--- /dev/null
++++ b/src/tests/async/gc-after-catch/gc-after-catch.csproj
+@@ -0,0 +1,5 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/async/gc-while-suspending/gc-while-suspending.cs b/src/tests/async/gc-while-suspending/gc-while-suspending.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..49020c6ffd41cb921720c32681ca8ea196f96627
+--- /dev/null
++++ b/src/tests/async/gc-while-suspending/gc-while-suspending.cs
+@@ -0,0 +1,90 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// When an async method suspends, the runtime gives the caller its execution context and synchronization context back.
++// The method that does this is prepared before its first call, and a GC can move the contexts then. The project sets
++// GCStress to get enough of them.
++
++using System;
++using System.Threading;
++using System.Threading.Tasks;
++using TestLibrary;
++using Xunit;
++
++public class GCWhileSuspending
++{
++    private static readonly AsyncLocal<int> s_local = new AsyncLocal<int>();
++    private static volatile bool s_done;
++
++    private class PostingContext : SynchronizationContext
++    {
++        public override void Post(SendOrPostCallback callback, object state)
++        {
++            ThreadPool.QueueUserWorkItem(_ =>
++            {
++                SetSynchronizationContext(this);
++                try
++                {
++                    callback(state);
++                }
++                finally
++                {
++                    SetSynchronizationContext(null);
++                }
++            });
++        }
++    }
++
++    [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
++    public static void TestEntryPoint()
++    {
++        // One of these objects dies after each GC, so that the next GC moves everything that was allocated later.
++        object[] objects = new object[2_000];
++        for (int i = 0; i < objects.Length; i++)
++        {
++            objects[i] = new object();
++        }
++
++        var thread = new Thread(() =>
++        {
++            int collections = 0;
++            int i = 0;
++            while (!s_done && i < objects.Length)
++            {
++                if (collections != GC.CollectionCount(0))
++                {
++                    collections = GC.CollectionCount(0);
++                    objects[i++] = null;
++                }
++            }
++        });
++        thread.Start();
++
++        try
++        {
++            SetContexts().GetAwaiter().GetResult();
++        }
++        finally
++        {
++            s_done = true;
++            thread.Join();
++        }
++    }
++
++    private static async Task SetContexts()
++    {
++        var context = new PostingContext();
++        SynchronizationContext.SetSynchronizationContext(context);
++        s_local.Value = 1;
++
++        await Suspend();
++
++        Assert.Same(context, SynchronizationContext.Current);
++        Assert.Equal(1, s_local.Value);
++    }
++
++    private static async Task Suspend()
++    {
++        await Task.Yield();
++    }
++}
+diff --git a/src/tests/async/gc-while-suspending/gc-while-suspending.csproj b/src/tests/async/gc-while-suspending/gc-while-suspending.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..27e4180d33d3f7fa0c0801bd29004855bfee76ef
+--- /dev/null
++++ b/src/tests/async/gc-while-suspending/gc-while-suspending.csproj
+@@ -0,0 +1,11 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++
++    <CLRTestEnvironmentVariable Include="DOTNET_GCStress" Value="3" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/async/throw-after-suspend/throw-after-suspend.cs b/src/tests/async/throw-after-suspend/throw-after-suspend.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8b10186f1b4ad15acfeee650fc51e2311788d842
+--- /dev/null
++++ b/src/tests/async/throw-after-suspend/throw-after-suspend.cs
+@@ -0,0 +1,97 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Threading.Tasks;
++using Xunit;
++
++// A compiled method awaits an interpreted one that suspends and then throws. The result variable has to keep its old value.
++// The interpreter cleared the return buffer when it suspended.
++public class ThrowAfterSuspend
++{
++    private struct Large { public long A, B, C, D; }
++
++    private struct LargeWithReferences { public string A, B, C; }
++
++    // Smaller than a stack slot of the interpreter. Returned through a buffer on Windows x64
++    private struct ThreeBytes { public byte A, B, C; }
++
++    // Returned through a buffer on Unix x64, because a field is not aligned
++    [StructLayout(LayoutKind.Sequential, Pack = 1)]
++    private struct Unaligned { public byte A; public int B; }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static async Task<T> InterpretedSuspendAndThrow<T>()
++    {
++        await Task.Yield();
++        throw new InvalidOperationException();
++    }
++
++    // This method has to be compiled. All cases are in it, because it is prepared before the first interpreted method.
++    [Fact]
++    public static async Task TestEntryPoint()
++    {
++        Large large = new Large { A = 1, B = 2, C = 3, D = 4 };
++        LargeWithReferences references = new LargeWithReferences { A = "a", B = "b", C = "c" };
++        ThreeBytes threeBytes = new ThreeBytes { A = 5, B = 6, C = 7 };
++        Unaligned unaligned = new Unaligned { A = 8, B = 9 };
++        int caught = 0;
++
++        try
++        {
++            large = await InterpretedSuspendAndThrow<Large>();
++        }
++        catch (InvalidOperationException)
++        {
++            caught++;
++        }
++
++        try
++        {
++            references = await InterpretedSuspendAndThrow<LargeWithReferences>();
++        }
++        catch (InvalidOperationException)
++        {
++            caught++;
++        }
++
++        try
++        {
++            threeBytes = await InterpretedSuspendAndThrow<ThreeBytes>();
++        }
++        catch (InvalidOperationException)
++        {
++            caught++;
++        }
++
++        try
++        {
++            unaligned = await InterpretedSuspendAndThrow<Unaligned>();
++        }
++        catch (InvalidOperationException)
++        {
++            caught++;
++        }
++
++        Assert.Equal(4, caught);
++        Assert.Equal((1L, 2L, 3L, 4L), Read(ref large));
++        Assert.Equal(("a", "b", "c"), Read(ref references));
++        Assert.Equal(((byte)5, (byte)6, (byte)7), Read(ref threeBytes));
++        Assert.Equal(((byte)8, 9), Read(ref unaligned));
++    }
++
++    // By reference, so that the variables are also in memory in optimized code. Only then are they the return buffers.
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static (long, long, long, long) Read(ref Large value) => (value.A, value.B, value.C, value.D);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static (string, string, string) Read(ref LargeWithReferences value) => (value.A, value.B, value.C);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static (byte, byte, byte) Read(ref ThreeBytes value) => (value.A, value.B, value.C);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static (byte, int) Read(ref Unaligned value) => (value.A, value.B);
++}
+diff --git a/src/tests/async/throw-after-suspend/throw-after-suspend.csproj b/src/tests/async/throw-after-suspend/throw-after-suspend.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..9031d1e9f639600450cba465a3727d2de6bf8dc2
+--- /dev/null
++++ b/src/tests/async/throw-after-suspend/throw-after-suspend.csproj
+@@ -0,0 +1,14 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- The interpreter only runs methods without precompiled code -->
++    <CrossGenTest>false</CrossGenTest>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="$(MSBuildProjectName).cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="InterpretedSuspendAndThrow" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..88360e44bd34b0e8887c65ea63865d1ec4f3bab6
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+@@ -0,0 +1,41 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class OpenVirtualDelegateGC
++{
++    private static object s_garbage;
++    private static object s_object;
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        var getObject = typeof(TargetBase).GetMethod("GetObject").CreateDelegate<GetObjectDelegate>();
++        for (int i = 0; i < 10; i++)
++        {
++            object result = CallTarget(getObject, new Target(), CreateStruct());
++            Assert.Same(s_object, result);
++        }
++    }
++
++    // DOTNET_Interpreter has this name
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CallTarget(GetObjectDelegate getObject, TargetBase target, LargeStruct largeStruct) =>
++        getObject(target, 1, largeStruct);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static LargeStruct CreateStruct()
++    {
++        // The GC moves the object to the place of the garbage before it
++        for (int i = 0; i < 100; i++)
++        {
++            s_garbage = new byte[100];
++        }
++
++        s_object = new byte[100];
++        return new LargeStruct { Object = s_object };
++    }
++}
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..06972a7c1d6e70d614c8afb3b230ff2baefafaf8
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+@@ -0,0 +1,18 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>true</Optimize>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="Call" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGC.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="OpenVirtualDelegateGCTarget.csproj" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6226f4a38841b8ba4b7783a39dd1fa5b73ac1b50
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+@@ -0,0 +1,31 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++
++// In its own assembly, because DOTNET_Interpreter applies to the whole assembly that has the method.
++// On Arm64 and Windows x64, compiled code gets the address of the struct in the frame of the interpreter.
++public struct LargeStruct
++{
++    public long Value1;
++    public long Value2;
++    public object Object;
++}
++
++public delegate object GetObjectDelegate(TargetBase target, int value, LargeStruct largeStruct);
++
++public abstract class TargetBase
++{
++    public abstract object GetObject(int value, LargeStruct largeStruct);
++}
++
++public class Target : TargetBase
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override object GetObject(int value, LargeStruct largeStruct)
++    {
++        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++        return largeStruct.Object;
++    }
++}
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f67d1cfa0d08c711f2eb28885ab9edb0dea0d8b
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+@@ -0,0 +1,9 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGCTarget.cs" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
+index 9d000fa2856d0c0d1671fb7be28956cce9a2801d..da40b746f0b3998b2bfb1e7b93bc272e919d593d 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
+@@ -108,6 +108,22 @@ namespace TestStackOverflow
+             InfiniteRecursionA2();
+         }
+ 
++        static Func<int, int> s_delegateRecursion;
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        static int InfiniteDelegateRecursion(int depth)
++        {
++            // The addition prevents a tail call
++            return s_delegateRecursion(depth + 1) + 1;
++        }
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        static void DelegateTest()
++        {
++            s_delegateRecursion = InfiniteDelegateRecursion;
++            s_delegateRecursion(0);
++        }
++
+         [MethodImpl(MethodImplOptions.NoInlining)]
+         static void Test(bool smallframe)
+         {
+@@ -141,6 +157,12 @@ namespace TestStackOverflow
+             // Ensure that the OS doesn't generate core dump for this intentionally crashing process
+             Utilities.DisableOSCoreDump();
+ 
++            if (args[0] == "delegate")
++            {
++                DelegateTest();
++                return;
++            }
++
+             bool smallframe = (args[0] == "smallframe");
+             if (args[1] == "secondary")
+             {
+diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+index 3d98d9c0218aa589b554fc13de3c3af16a3ecb0e..1ca2de409aa528d781300c0bf30ef83bfb9f3c82 100644
+--- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
++++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
+@@ -245,6 +245,31 @@ namespace TestStackOverflow
+             }
+         }
+ 
++        [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
++        [ActiveIssue("Specific to CoreCLR", typeof(TestLibrary.Utilities), nameof(TestLibrary.Utilities.IsNativeAot))]
++        [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
++        [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
++        [Fact]
++        public static void TestStackOverflowDelegateMainThread()
++        {
++            TestStackOverflow("stackoverflow", ["delegate"], out List<string> lines);
++
++            if (!lines[lines.Count - 1].EndsWith(".Main(System.String[])"))
++            {
++                throw new Exception("Missing \"Main\" method frame at the last line");
++            }
++
++            if (!lines.Exists(elem => elem.EndsWith("at TestStackOverflow.Program.DelegateTest()")))
++            {
++                throw new Exception("Missing \"DelegateTest\" method frame");
++            }
++
++            if (!lines.Exists(elem => elem.EndsWith("at TestStackOverflow.Program.InfiniteDelegateRecursion(Int32)")))
++            {
++                throw new Exception("Missing \"InfiniteDelegateRecursion\" method frame");
++            }
++        }
++
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/84911", typeof(PlatformDetection), nameof(PlatformDetection.IsWindows), nameof(PlatformDetection.IsX86Process))]
+         [ActiveIssue("https://github.com/dotnet/runtime/issues/110173", typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindows), nameof(PlatformDetection.IsX64Process))]
+         [SkipOnCoreClr("Fails in many GC stress jobs. See https://github.com/dotnet/runtime/issues/46279.", RuntimeTestModes.AnyGCStress)]
+diff --git a/src/tests/baseservices/exceptions/unittests/CollectAfterCatch.cs b/src/tests/baseservices/exceptions/unittests/CollectAfterCatch.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..814fc2f440a194bb32d13c73f719c4086ee14535
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/CollectAfterCatch.cs
+@@ -0,0 +1,102 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// The runtime throws an exception for a call, and a method further up catches it while another thread collects garbage. In
++// interpreted code, the native frames of the call are unwound after the catch. A GC during that time must not report the
++// frames between the call and the catch, because the code of the catch has reused their stack.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Text;
++using System.Threading;
++using TestLibrary;
++using Xunit;
++
++public static class CollectAfterCatch
++{
++    // Fewer with GC stress, which makes them very slow
++    private static readonly int s_iterations = TestLibrary.CoreClrConfigurationDetection.IsGCStress ? 50 : 1000;
++
++    private static volatile bool s_stop;
++
++    [DllImport("CollectAfterCatchNoSuchLibrary")]
++    private static extern int NoSuchLibrary(StringBuilder text, string value);
++
++    [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
++    public static void MissingNativeLibrary() => Run<DllNotFoundException>(static s => NoSuchLibrary(new StringBuilder(s), s));
++
++    private static void Run<TException>(Func<string, int> call) where TException : Exception
++    {
++        s_stop = false;
++        Thread collector = new Thread(Collect) { IsBackground = true };
++        collector.Start();
++        try
++        {
++            for (int i = 0; i < s_iterations; i++)
++            {
++                string text = "text" + i;
++                object[] kept = { text, new object() };
++                Assert.Equal(typeof(TException).Name.Length + i % 16, CallAndCatch<TException>(call, text, i));
++                Assert.Equal("text" + i, text);
++                Assert.Same(text, kept[0]);
++                Assert.Equal(typeof(object), kept[1].GetType());
++            }
++        }
++        finally
++        {
++            s_stop = true;
++            collector.Join();
++        }
++    }
++
++    private static void Collect()
++    {
++        object[] kept = new object[256];
++        for (int i = 0; !s_stop; i++)
++        {
++            kept[i % kept.Length] = new byte[100 + i % 1000];
++            if (i % 200 == 0)
++            {
++                GC.Collect(i % 600 == 0 ? 1 : 0);
++            }
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int CallAndCatch<TException>(Func<string, int> call, string text, int i) where TException : Exception
++    {
++        int[] numbers = new int[i % 16];
++        try
++        {
++            return Outer(call, text);
++        }
++        catch (TException e)
++        {
++            return Use(e.GetType().Name, new string('a', i % 64), numbers, i, i * 2L, text);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Outer(Func<string, int> call, string text)
++    {
++        string[] texts = { text, text + "!" };
++        return Inner(call, texts[1], texts) + texts.Length;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Inner(Func<string, int> call, string text, object kept)
++    {
++        object box = text.Length;
++        return call(text) + (int)box + kept.GetHashCode();
++    }
++
++    // Overwrites the interpreter stack of the methods that the exception went through
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static int Use(string name, string text, int[] numbers, int i, long l, string value)
++    {
++        long a = l + 1, b = l ^ 0x1234567, c = a * b, d = c + i;
++        string s = string.Concat(text, value, d.ToString());
++        return s.Length > 0 ? name.Length + numbers.Length : 0;
++    }
++}
+diff --git a/src/tests/baseservices/exceptions/unittests/CollectAfterCatch.csproj b/src/tests/baseservices/exceptions/unittests/CollectAfterCatch.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f07512bbcd58249014fe320493fca7314022f3f
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/CollectAfterCatch.csproj
+@@ -0,0 +1,6 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <ItemGroup>
++    <Compile Include="CollectAfterCatch.cs" />
++    <ProjectReference Include="$(TestLibraryProjectPath)" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/exceptions/unittests/CollectInFilter.cs b/src/tests/baseservices/exceptions/unittests/CollectInFilter.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f6a5a01528202fd9ed4ef345fd3d9cba184ad06
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/CollectInFilter.cs
+@@ -0,0 +1,218 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++// A GC in an exception filter, while a catch or finally handler of the same method has thrown the exception.
++// The handler and the filter have the same parent then.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class CollectInFilter
++{
++    [Fact]
++    public static void ParentIsHandler()
++    {
++        for (int i = 0; i < 20; i++)
++        {
++            CatchInCatch(i);
++            FinallyInCatch(i);
++            FinallyInFinally(i);
++        }
++    }
++
++    [Fact]
++    public static void CalledFromFilter()
++    {
++        for (int i = 0; i < 20; i++)
++        {
++            FilterCalls(CatchInTry, i);
++            FilterCalls(FinallyInTry, i);
++            FilterCalls(CatchInCatch, i);
++            FilterCalls(FinallyInCatch, i);
++            FilterCalls(FinallyInFinally, i);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchInCatch(int value)
++    {
++        try
++        {
++            Throw();
++        }
++        catch
++        {
++            object o = Allocate(value);
++            try
++            {
++                try
++                {
++                    Throw();
++                }
++                catch
++                {
++                    Check(o, value);
++                    Throw();
++                }
++            }
++            catch when (Collect())
++            {
++                Check(o, value);
++            }
++            Check(o, value);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FinallyInCatch(int value)
++    {
++        try
++        {
++            Throw();
++        }
++        catch
++        {
++            object o = Allocate(value);
++            try
++            {
++                try
++                {
++                    Throw();
++                }
++                finally
++                {
++                    Check(o, value);
++                    Throw();
++                }
++            }
++            catch when (Collect())
++            {
++                Check(o, value);
++            }
++            Check(o, value);
++        }
++    }
++
++    // No exception is thrown before the outer finally here
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FinallyInFinally(int value)
++    {
++        object o = Allocate(value);
++        try
++        {
++            Check(o, value);
++        }
++        finally
++        {
++            try
++            {
++                try
++                {
++                    Check(o, value);
++                }
++                finally
++                {
++                    Throw();
++                }
++            }
++            catch when (Collect())
++            {
++                Check(o, value);
++            }
++            Check(o, value);
++        }
++        Check(o, value);
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void CatchInTry(int value)
++    {
++        object o = Allocate(value);
++        try
++        {
++            try
++            {
++                Throw();
++            }
++            catch
++            {
++                Throw();
++            }
++        }
++        catch when (Collect())
++        {
++            Check(o, value);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FinallyInTry(int value)
++    {
++        object o = Allocate(value);
++        try
++        {
++            try
++            {
++                Throw();
++            }
++            finally
++            {
++                Throw();
++            }
++        }
++        catch when (Collect())
++        {
++            Check(o, value);
++        }
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void FilterCalls(Action<int> action, int value)
++    {
++        object o = Allocate(value + 1);
++        try
++        {
++            Throw();
++        }
++        catch when (Call(action, value))
++        {
++            Check(o, value + 1);
++        }
++        Check(o, value + 1);
++    }
++
++    private static bool Call(Action<int> action, int value)
++    {
++        action(value);
++        return true;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Throw() => throw new Exception();
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object Allocate(int value)
++    {
++        // Garbage in front of the object, so that the GC moves the object
++        for (int i = 0; i < 100; i++)
++            GC.KeepAlive(new int[10]);
++        return new int[] { value, value + 1 };
++    }
++
++    private static bool Collect()
++    {
++        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
++        Allocate(-1);
++        return true;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Check(object o, int value)
++    {
++        int[] array = (int[])o;
++        Assert.Equal(2, array.Length);
++        Assert.Equal(value, array[0]);
++        Assert.Equal(value + 1, array[1]);
++    }
++}
+diff --git a/src/tests/baseservices/exceptions/unittests/CollectInFilter.csproj b/src/tests/baseservices/exceptions/unittests/CollectInFilter.csproj
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4471307a6509d8f7cb6219874aa94bcf6744cbb
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/CollectInFilter.csproj
+@@ -0,0 +1,5 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <ItemGroup>
++    <Compile Include="CollectInFilter.cs" />
++  </ItemGroup>
++</Project>

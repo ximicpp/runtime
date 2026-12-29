@@ -1,1 +1,12 @@
-[{"task": "next17-variants-2", "arch": "x64", "os": "windows-2022"}]
+[
+ {
+  "task": "next-fixes",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "next-fixes",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ }
+]
