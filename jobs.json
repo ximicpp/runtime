@@ -1,7 +1,8 @@
-[{"task":"next18s-compile-x64","arch":"x64","os":"windows-2022"},
- {"task":"next18s-compile-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"repair-check-2","arch":"x64","os":"windows-2022"},
- {"task":"repair-check-2","arch":"arm64","os":"windows-11-arm"},
- {"task":"read-once-18s","arch":"x64","os":"windows-2022"},
- {"task":"read-once-18s-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"vector-time","arch":"x64","os":"windows-2022"}]
+[{"task":"next18s-release","arch":"x64","os":"windows-2022"},
+ {"task":"next18s-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18s-quick-release","arch":"x64","os":"windows-2022"},
+ {"task":"next18s-quick-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18s-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next18s-checked","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18s-quick-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next18s-quick-checked","arch":"arm64","os":"windows-11-arm"}]
