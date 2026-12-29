@@ -1,17 +1,27 @@
 [
  {
-  "task": "gc-cards-release",
+  "task": "corerun5-checked",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "gc-cards-release",
-  "arch": "arm64",
-  "os": "windows-11-arm"
+  "task": "corerun5-release",
+  "arch": "x64",
+  "os": "windows-2022"
  },
  {
-  "task": "gc-cards-release",
+  "task": "corerun5-compile-debug",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "corerun5-compile-x86",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "corerun5-compile-arm64",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "windows-11-arm"
  }
 ]
