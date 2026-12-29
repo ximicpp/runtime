@@ -1,7 +1,10 @@
-[{"task":"pr6a-release","arch":"x64","os":"windows-2022"},
- {"task":"pr6a-checked","arch":"x64","os":"windows-2022"},
- {"task":"pr6a-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr6a-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr6a-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"pr6a-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr6a-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"pr6b-measure","arch":"x64","os":"windows-2022"},
+ {"task":"pr6b-release","arch":"x64","os":"windows-2022"},
+ {"task":"pr6b-checked","arch":"x64","os":"windows-2022"},
+ {"task":"pr6b-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"pr6b-checked","arch":"arm64","os":"windows-11-arm"},
+ {"task":"pr6b-list-1","arch":"x64","os":"windows-2022"},
+ {"task":"pr6b-list-2","arch":"x64","os":"windows-2022"},
+ {"task":"pr6b-plain-checked-x64","arch":"x64","os":"windows-2022"},
+ {"task":"pr6b-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
+ {"task":"pr6b-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
