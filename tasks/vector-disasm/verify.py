@@ -37,7 +37,7 @@ def reads(code):
         first = operands.split(",")[0].strip()
         for k in re.finditer(r"(\w+) ptr \[([^\]]+)\]", operands):
             store = first.startswith(k[0]) and op.lstrip("v") in WRITES
-            if store or op == "lea" or op.startswith("prefetch") or k[1] not in SIZES or re.search(r"\b(rsp|rbp|gs|rip)\b|\?", k[2]):
+            if store or op in ("lea", "nop") or op.startswith("prefetch") or "@" in k[2] or k[1] not in SIZES or re.search(r"\b(rsp|rbp|gs|rip)\b|\?", k[2]):
                 continue
             offset, base = 0, k[2]
             if t := re.search(r"([+-])([0-9A-F]+)h?$", base):

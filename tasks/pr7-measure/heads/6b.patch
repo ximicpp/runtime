@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index 908058465a9fdc9b7578ab5a341cf11032bb516b..967f87815099839179e0773b715c7fb687556c46 100644
+index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..967f87815099839179e0773b715c7fb687556c46 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -291,7 +291,6 @@ void InterpCodeGen::ContainOperands(GenTree* node)
@@ -57,7 +57,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..967f87815099839179e0773b715c7fb6
      ClassLayout* layout = node->GetLayout();
      int32_t      size   = (int32_t)layout->GetSize();
      int32_t      offset;
-@@ -1029,196 +1002,6 @@ void InterpCodeGen::EmitStructStore(
+@@ -1029,197 +1002,6 @@ void InterpCodeGen::EmitStructStore(
      }
  }
  
@@ -244,6 +244,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..967f87815099839179e0773b715c7fb6
 -        Emit(indexOffset);
 -        return;
 -    }
+-    static_assert((INTOP_STELEM_R8 - INTOP_STELEM_I1) == (INTOP_LDELEM_R8 - INTOP_LDELEM_I1));
 -    int32_t srcOffset = UseValue(node->Data(), genActualType(node));
 -    Emit(op - INTOP_LDELEM_I1 + INTOP_STELEM_I1);
 -    Emit(arrayOffset);
@@ -254,10 +255,38 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..967f87815099839179e0773b715c7fb6
  //------------------------------------------------------------------------
  // EmitBinary: Emit an arithmetic operation, a logical operation or a shift.
  //
+@@ -1492,18 +1274,6 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+             Emit(0);
+             return;
+         }
+-        if ((helperNum == CORINFO_HELP_ARRADDR_ST) && genActualTypeIsInt(call->gtArgs.GetArgByIndex(1)->GetNode()))
+-        {
+-            // The instruction does the same as the helper, but its index is an int.
+-            int32_t arrayOffset = UseValue(call->gtArgs.GetArgByIndex(0)->GetNode(), TYP_REF);
+-            int32_t indexOffset = UseValue(call->gtArgs.GetArgByIndex(1)->GetNode(), TYP_INT);
+-            int32_t srcOffset   = UseValue(call->gtArgs.GetArgByIndex(2)->GetNode(), TYP_REF);
+-            Emit(INTOP_STELEM_REF);
+-            Emit(arrayOffset);
+-            Emit(indexOffset);
+-            Emit(srcOffset);
+-            return;
+-        }
+ 
+         CORINFO_CONST_LOOKUP helper;
+         method = NO_METHOD_HANDLE;
 diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
-index 39817913a777f13eedb3c110ce1c49e443ae4af1..13ec6e9bcfb44771a05b79e2cd8f1b00bd954915 100644
+index b364f53202125beebbdafc94c4366e948c7ed745..13ec6e9bcfb44771a05b79e2cd8f1b00bd954915 100644
 --- a/src/coreclr/jit/codegeninterp.h
 +++ b/src/coreclr/jit/codegeninterp.h
+@@ -97,7 +97,7 @@ class InterpCodeGen
+ 
+     BasicBlock* m_currentBB = nullptr;
+ 
+-    SideEffectSet m_scratchSideEffects; // used only to contain operands
++    SideEffectSet m_scratchSideEffects; // used only in ContainAddress
+ 
+     void Emit(int32_t value)
+     {
 @@ -164,11 +164,6 @@ class InterpCodeGen
      void    EmitIndir(GenTreeIndir* node);
      bool    IsCheckedByNext(GenTreeIndir* nullCheck);
@@ -352,6 +381,26 @@ index 1f53238acff6941a51e71008227faebc6f7a8ba8..fb65917aa334ad63d556a1d0c948b2b6
  GTNODE(LEA              , GenTreeAddrMode    ,0,0,GTK_BINOP|GTK_EXOP|DBK_NOTHIR)
  
  #if !defined(TARGET_64BIT)
+diff --git a/src/coreclr/jit/importer.cpp b/src/coreclr/jit/importer.cpp
+index 4dbd1c0506ec824bb947ae4c084788a01cff9e83..d97a6f4e781f773ae4006f5a461d9cc96afd464a 100644
+--- a/src/coreclr/jit/importer.cpp
++++ b/src/coreclr/jit/importer.cpp
+@@ -7627,15 +7627,6 @@ void Compiler::impImportBlockCode(BasicBlock* block)
+                 // Else call a helper function to do the store
+                 impPopStack(3);
+ 
+-#ifdef TARGET_INTERP
+-                // The interpreter has an instruction that does the same as the helper. Its index is an int.
+-                if (genActualTypeIsInt(index))
+-                {
+-                    op1 = gtNewHelperCallNode(CORINFO_HELP_ARRADDR_ST, TYP_VOID, array, index, value);
+-                    goto SPILL_APPEND;
+-                }
+-#endif // TARGET_INTERP
+-
+                 // The CLI Spec allows an array to be indexed by either an int32 or a native int.
+                 // The array helper takes a native int for array length.
+                 // So if we have an int, explicitly extend it to be a native int.
 diff --git a/src/coreclr/jit/morph.cpp b/src/coreclr/jit/morph.cpp
 index ade0bbb2a62617039ce19f0314db25afab1f1e2f..75bcce6d26c84040398af3c75a6c8d3922da151e 100644
 --- a/src/coreclr/jit/morph.cpp

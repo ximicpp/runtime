@@ -31,7 +31,7 @@ index 200a478b4602fbddd7fa803d65542f97bc2c652d..10cb0929806e41e443d05fb52607fa3b
  typedef class CInterpreterJitInfo* COMP_HANDLE;
  #else
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de0676d617f38 100644
+index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de0676d617f38 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -26,62 +26,13 @@ void Compiler::genInterpCode(void** methodCodePtr, uint32_t* methodCodeSize)
@@ -490,7 +490,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
      }
      for (int i = firstReference; i < m_references.Height(); i++)
      {
-@@ -622,199 +464,13 @@ void InterpCodeGen::EmitNode(GenTree* node)
+@@ -622,197 +464,11 @@ void InterpCodeGen::EmitNode(GenTree* node)
      }
  }
  
@@ -498,7 +498,8 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 -// EmitMove: Copy bytes from one place of the frame to another.
 -//
 -void InterpCodeGen::EmitMove(unsigned size, int32_t dstOffset, int32_t srcOffset)
--{
++void InterpCodeGen::EmitMove(var_types type, int32_t dstOffset, int32_t srcOffset)
+ {
 -    if ((size == 4) || (size == 8))
 -    {
 -        Emit((size == 8) ? INTOP_MOV_8 : INTOP_MOV_4);
@@ -507,8 +508,9 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 -        return;
 -    }
 -    Emit(INTOP_MOV_VT);
--    Emit(dstOffset);
--    Emit(srcOffset);
++    Emit((genTypeSize(StackType(type)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4);
+     Emit(dstOffset);
+     Emit(srcOffset);
 -    Emit((int32_t)size);
 -}
 -
@@ -563,8 +565,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 -// EmitExtendedMove: Copy a value within the frame and extend a small integer to a whole int.
 -//
 -void InterpCodeGen::EmitExtendedMove(var_types type, unsigned size, int32_t dstOffset, int32_t srcOffset)
-+void InterpCodeGen::EmitMove(var_types type, int32_t dstOffset, int32_t srcOffset)
- {
+-{
 -    int32_t op;
 -    switch (type)
 -    {
@@ -585,11 +586,10 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 -            return;
 -    }
 -    Emit(op);
-+    Emit((genTypeSize(StackType(type)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4);
-     Emit(dstOffset);
-     Emit(srcOffset);
- }
- 
+-    Emit(dstOffset);
+-    Emit(srcOffset);
+-}
+-
 -//------------------------------------------------------------------------
 -// EmitLocalStore: Write a local or a part of it.
 -//
@@ -687,11 +687,9 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 -        addr     = addr->gtGetOp1();
 -    }
 -    return UseValue(addr, TYP_I_IMPL);
--}
--
+ }
+ 
  //------------------------------------------------------------------------
- // IsCheckedByNext: Is the next instruction a load or a store that makes the same null check?
- //
 @@ -829,7 +485,7 @@ bool InterpCodeGen::IsCheckedByNext(GenTreeIndir* nullCheck)
      {
          next = next->gtNext;
@@ -701,21 +699,27 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
      {
          return false;
      }
-@@ -854,369 +510,67 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+@@ -854,370 +510,67 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
          return;
      }
  
 -    if (node->Addr()->OperIs(GT_INDEX_ADDR) && node->Addr()->isContained())
--    {
++    GenTree* addr   = node->Addr();
++    int32_t  offset = 0;
++    if (addr->OperIs(GT_ADD) && addr->isContained())
+     {
 -        EmitElementAccess(node);
 -        return;
--    }
++        offset = (int32_t)addr->gtGetOp2()->AsIntCon()->IconValue();
++        addr   = addr->gtGetOp1();
+     }
 -
 -    int32_t offset;
 -    int32_t addrOffset = UseAddress(node, &offset);
--
--    if (node->OperIs(GT_NULLCHECK))
--    {
++    int32_t addrOffset = UseValue(addr, TYP_I_IMPL);
+ 
+     if (node->OperIs(GT_NULLCHECK))
+     {
 -        Emit(INTOP_NULLCHECK);
 -        Emit(addrOffset);
 -        return;
@@ -1010,18 +1014,9 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 -        Emit(indexOffset);
 -        Emit((int32_t)node->AsBlk()->Size());
 -        return;
-+    GenTree* addr   = node->Addr();
-+    int32_t  offset = 0;
-+    if (addr->OperIs(GT_ADD) && addr->isContained())
-+    {
-+        offset = (int32_t)addr->gtGetOp2()->AsIntCon()->IconValue();
-+        addr   = addr->gtGetOp1();
-     }
+-    }
 -    if (node->OperIs(GT_STORE_BLK))
-+    int32_t addrOffset = UseValue(addr, TYP_I_IMPL);
-+
-+    if (node->OperIs(GT_NULLCHECK))
-     {
+-    {
 -        ClassLayout* layout    = node->AsBlk()->GetLayout();
 -        int32_t      srcOffset = UseValue(node->Data(), TYP_STRUCT);
 -        if (layout->HasGCPtr() && layout->IsCustomLayout())
@@ -1086,6 +1081,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 +        }
          return;
      }
+-    static_assert((INTOP_STELEM_R8 - INTOP_STELEM_I1) == (INTOP_LDELEM_R8 - INTOP_LDELEM_I1));
 +
      int32_t srcOffset = UseValue(node->Data(), genActualType(node));
 -    Emit(op - INTOP_LDELEM_I1 + INTOP_STELEM_I1);
@@ -1104,7 +1100,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
  }
  
  //------------------------------------------------------------------------
-@@ -1373,403 +727,6 @@ bool InterpCodeGen::IsUnsignedOrUnordered(GenTree* relop)
+@@ -1374,415 +727,6 @@ bool InterpCodeGen::IsUnsignedOrUnordered(GenTree* relop)
      return isUnordered;
  }
  
@@ -1224,6 +1220,18 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
 -            Emit(srcOffset);
 -            Emit(0);
 -            Emit(0);
+-            return;
+-        }
+-        if ((helperNum == CORINFO_HELP_ARRADDR_ST) && genActualTypeIsInt(call->gtArgs.GetArgByIndex(1)->GetNode()))
+-        {
+-            // The instruction does the same as the helper, but its index is an int.
+-            int32_t arrayOffset = UseValue(call->gtArgs.GetArgByIndex(0)->GetNode(), TYP_REF);
+-            int32_t indexOffset = UseValue(call->gtArgs.GetArgByIndex(1)->GetNode(), TYP_INT);
+-            int32_t srcOffset   = UseValue(call->gtArgs.GetArgByIndex(2)->GetNode(), TYP_REF);
+-            Emit(INTOP_STELEM_REF);
+-            Emit(arrayOffset);
+-            Emit(indexOffset);
+-            Emit(srcOffset);
 -            return;
 -        }
 -
@@ -1508,7 +1516,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
  //------------------------------------------------------------------------
  // EmitCompare: Emit a comparison that produces 0 or 1.
  //
-@@ -1802,7 +759,8 @@ void InterpCodeGen::EmitCompare(GenTree* node)
+@@ -1815,7 +759,8 @@ void InterpCodeGen::EmitCompare(GenTree* node)
  
      if (isOpposite)
      {
@@ -1518,7 +1526,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
          Emit(INTOP_LDC_I4_0);
          Emit(zeroOffset);
          Emit(INTOP_CEQ_I4);
-@@ -1914,56 +872,33 @@ void InterpCodeGen::AssignVarOffsets()
+@@ -1927,56 +872,33 @@ void InterpCodeGen::AssignVarOffsets()
  
      m_varOffsetMap = new (comp, CMK_Codegen) unsigned[comp->lvaCount + 1];
      memset(m_varOffsetMap, -1, sizeof(unsigned) * (comp->lvaCount + 1));
@@ -1585,7 +1593,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
          {
              if (m_initLocalsSize == 0)
              {
-@@ -2014,7 +949,7 @@ void InterpCodeGen::EmitCode()
+@@ -2027,7 +949,7 @@ void InterpCodeGen::EmitCode()
  
      for (BasicBlock* const block : comp->Blocks())
      {
@@ -1594,7 +1602,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
          {
              Bailout("unsupported block kind");
          }
-@@ -2034,12 +969,6 @@ void InterpCodeGen::EmitCode()
+@@ -2047,12 +969,6 @@ void InterpCodeGen::EmitCode()
          }
          assert(m_values.Empty());
  
@@ -1607,7 +1615,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
          // The way out for a condition that is false and for the default case of a switch. It needs a branch too, unless
          // it falls through.
          BasicBlock* target = nullptr;
-@@ -2124,17 +1053,6 @@ void InterpCodeGen::PatchBranches()
+@@ -2137,17 +1053,6 @@ void InterpCodeGen::PatchBranches()
      }
  }
  
@@ -1625,7 +1633,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
  //------------------------------------------------------------------------
  // BuildOutput: Package the bytecode into the interpreter method-data format.
  //
-@@ -2150,15 +1068,14 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -2163,15 +1068,14 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
      int32_t  codeSlots     = CurInstrOffset();
      uint32_t codeSizeBytes = (uint32_t)codeSlots * sizeof(int32_t);
  
@@ -1644,7 +1652,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
  
      AllocMemChunk codeChunk = {};
      codeChunk.alignment     = sizeof(void*);
-@@ -2176,14 +1093,8 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -2189,14 +1093,8 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
      memset(base, 0, totalSize);
      memcpy(base + bytecodeOffset, m_code.Data(), codeSizeBytes);
  
@@ -1660,7 +1668,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
                       /* unmanagedCallersOnly */ false, /* publishSecretStubParam */ false, codeSlots);
  
      *(InterpMethod**)(base + headerOffset) = pMethod;
-@@ -2224,50 +1135,35 @@ void InterpCodeGen::BuildGCInfo()
+@@ -2237,50 +1135,35 @@ void InterpCodeGen::BuildGCInfo()
      for (unsigned lclNum = 0; lclNum < comp->lvaCount; lclNum++)
      {
          LclVarDsc* varDsc = comp->lvaGetDesc(lclNum);
@@ -1728,7 +1736,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
          }
      }
      gcInfoEncoder->FinalizeSlotIds();
-@@ -2286,7 +1182,7 @@ void InterpCodeGen::BuildGCInfo()
+@@ -2299,7 +1182,7 @@ void InterpCodeGen::BuildGCInfo()
          }
          ends[slot] = min(reference.endOffset + 1, codeLength);
      }
@@ -1737,7 +1745,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
      {
          if (ends[slot] != 0)
          {
-@@ -2308,20 +1204,13 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -2321,20 +1204,13 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
      JITDUMP("*************** In InterpCodeGen::CompileMethod()\n");
  
      // Everything that can bail out must run before BuildOutput allocates the method's memory.
@@ -1759,7 +1767,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
      {
          Bailout("hidden parameter");
      }
-@@ -2329,7 +1218,6 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -2342,7 +1218,6 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
      AssignVarOffsets();
      EmitCode();
      PatchBranches();
@@ -1768,7 +1776,7 @@ index 908058465a9fdc9b7578ab5a341cf11032bb516b..9014f5b285cf7e413153c5e85e5de067
  #ifdef DEBUG
      if (m_compiler->verbose)
 diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
-index 39817913a777f13eedb3c110ce1c49e443ae4af1..b9df73da748f005af5e20bf4b2c37a748abb2b5e 100644
+index b364f53202125beebbdafc94c4366e948c7ed745..b9df73da748f005af5e20bf4b2c37a748abb2b5e 100644
 --- a/src/coreclr/jit/codegeninterp.h
 +++ b/src/coreclr/jit/codegeninterp.h
 @@ -30,26 +30,18 @@ class InterpCodeGen
@@ -1833,6 +1841,15 @@ index 39817913a777f13eedb3c110ce1c49e443ae4af1..b9df73da748f005af5e20bf4b2c37a74
  
      ArrayStack<int32_t> m_code; // the bytecode in slots
  
+@@ -97,7 +78,7 @@ class InterpCodeGen
+ 
+     BasicBlock* m_currentBB = nullptr;
+ 
+-    SideEffectSet m_scratchSideEffects; // used only to contain operands
++    SideEffectSet m_scratchSideEffects; // used only in ContainAddress
+ 
+     void Emit(int32_t value)
+     {
 @@ -128,56 +109,25 @@ class InterpCodeGen
          return varTypeIsGC(type) ? TYP_I_IMPL : genActualType(type);
      }
@@ -2023,10 +2040,26 @@ index 1f53238acff6941a51e71008227faebc6f7a8ba8..fb65917aa334ad63d556a1d0c948b2b6
  
  #if !defined(TARGET_64BIT)
 diff --git a/src/coreclr/jit/importer.cpp b/src/coreclr/jit/importer.cpp
-index d97a6f4e781f773ae4006f5a461d9cc96afd464a..23505a45ad18e62adbf3e8662874a6426d7520a1 100644
+index 4dbd1c0506ec824bb947ae4c084788a01cff9e83..23505a45ad18e62adbf3e8662874a6426d7520a1 100644
 --- a/src/coreclr/jit/importer.cpp
 +++ b/src/coreclr/jit/importer.cpp
-@@ -12046,14 +12046,9 @@ bool Compiler::impReturnInstruction(int prefixFlags, OPCODE& opcode)
+@@ -7627,15 +7627,6 @@ void Compiler::impImportBlockCode(BasicBlock* block)
+                 // Else call a helper function to do the store
+                 impPopStack(3);
+ 
+-#ifdef TARGET_INTERP
+-                // The interpreter has an instruction that does the same as the helper. Its index is an int.
+-                if (genActualTypeIsInt(index))
+-                {
+-                    op1 = gtNewHelperCallNode(CORINFO_HELP_ARRADDR_ST, TYP_VOID, array, index, value);
+-                    goto SPILL_APPEND;
+-                }
+-#endif // TARGET_INTERP
+-
+                 // The CLI Spec allows an array to be indexed by either an int32 or a native int.
+                 // The array helper takes a native int for array length.
+                 // So if we have an int, explicitly extend it to be a native int.
+@@ -12055,14 +12046,9 @@ bool Compiler::impReturnInstruction(int prefixFlags, OPCODE& opcode)
      if (info.compRetBuffArg != BAD_VAR_NUM)
      {
          var_types retBuffType = lvaGetDesc(info.compRetBuffArg)->TypeGet();

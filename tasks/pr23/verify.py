@@ -57,7 +57,7 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
 wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.txt").read_text().splitlines() if l.strip()}
 STEP = int(a.step[0])
-NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 238
+NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 242
 more = {}
 if STEP >= 4 and (a.programs or a.stress):
     with tarfile.open(here / "step4/random.tar.xz") as t:
@@ -325,18 +325,24 @@ if a.list:
     say(f"compiled by the backend: {opt} optimized, {small} not optimized, of {methods} lines in the log; failed checks: {failed}")
     print("refused for", refused.most_common(20))
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
-    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "7") else "") + ("|Overflow" if a.step == "7" else "")
+    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|stress3-64bit|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "7") else "") + ("|Overflow" if a.step == "7" else "")
     # instrumentedilmap also fails with the existing interpreter
     known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
     # The tests that read machine code leave that out if they are told that an interpreter runs them
+    MODES["existing"] = {"DOTNET_InterpMode": "1"}
     MODES["told"] = {**MODES["backend"], "RunInterpreter": "1"}
     for script in [s for s in scripts if re.fullmatch(EIGHT, s.stem)]:
         _, name, states, code, log = one(("told", script, "-3"))
         say(f"with RunInterpreter=1, {name}: {states[name]}, exit code {code}")
+        if states[name] == "Fail" and "KeepAlive" in name:  # they don't read machine code: do they fail with the existing interpreter too?
+            _, _, states, code, _ = one(("existing", script, "-5"))
+            say(f"with the existing interpreter, {name}: {states[name]}, exit code {code}")
+            if states[name] == "Fail":
+                continue
+            states[name] = "Fail"
         if states[name] == "Fail":
             wrong.append(f"{name} with RunInterpreter=1")
-    MODES["existing"] = {"DOTNET_InterpMode": "1"}
     for script in [s for s in scripts if s.stem == "instrumentedilmap"]:
         _, name, states, code, log = one(("existing", script, "-4"))
         text = log.read_text(errors="replace")

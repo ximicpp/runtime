@@ -1094,10 +1094,10 @@ index 47b29bc2610f10e36cc05ee67a08f33385c3388c..fdfff91b0392c9c1da4ca5e3f899155a
  #error Unsupported target architecture
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..908058465a9fdc9b7578ab5a341cf11032bb516b
+index 0000000000000000000000000000000000000000..c56de908960a5d06bb2358c1db3bc25ffa6b02c9
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterp.cpp
-@@ -0,0 +1,2528 @@
+@@ -0,0 +1,2541 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -2312,6 +2312,7 @@ index 0000000000000000000000000000000000000000..908058465a9fdc9b7578ab5a341cf110
 +        Emit(indexOffset);
 +        return;
 +    }
++    static_assert((INTOP_STELEM_R8 - INTOP_STELEM_I1) == (INTOP_LDELEM_R8 - INTOP_LDELEM_I1));
 +    int32_t srcOffset = UseValue(node->Data(), genActualType(node));
 +    Emit(op - INTOP_LDELEM_I1 + INTOP_STELEM_I1);
 +    Emit(arrayOffset);
@@ -2589,6 +2590,18 @@ index 0000000000000000000000000000000000000000..908058465a9fdc9b7578ab5a341cf110
 +            Emit(srcOffset);
 +            Emit(0);
 +            Emit(0);
++            return;
++        }
++        if ((helperNum == CORINFO_HELP_ARRADDR_ST) && genActualTypeIsInt(call->gtArgs.GetArgByIndex(1)->GetNode()))
++        {
++            // The instruction does the same as the helper, but its index is an int.
++            int32_t arrayOffset = UseValue(call->gtArgs.GetArgByIndex(0)->GetNode(), TYP_REF);
++            int32_t indexOffset = UseValue(call->gtArgs.GetArgByIndex(1)->GetNode(), TYP_INT);
++            int32_t srcOffset   = UseValue(call->gtArgs.GetArgByIndex(2)->GetNode(), TYP_REF);
++            Emit(INTOP_STELEM_REF);
++            Emit(arrayOffset);
++            Emit(indexOffset);
++            Emit(srcOffset);
 +            return;
 +        }
 +
@@ -3628,7 +3641,7 @@ index 0000000000000000000000000000000000000000..908058465a9fdc9b7578ab5a341cf110
 +}
 diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..39817913a777f13eedb3c110ce1c49e443ae4af1
+index 0000000000000000000000000000000000000000..b364f53202125beebbdafc94c4366e948c7ed745
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterp.h
 @@ -0,0 +1,214 @@
@@ -3731,7 +3744,7 @@ index 0000000000000000000000000000000000000000..39817913a777f13eedb3c110ce1c49e4
 +
 +    BasicBlock* m_currentBB = nullptr;
 +
-+    SideEffectSet m_scratchSideEffects; // used only in ContainAddress
++    SideEffectSet m_scratchSideEffects; // used only to contain operands
 +
 +    void Emit(int32_t value)
 +    {
@@ -4832,10 +4845,26 @@ index 9b6125af104fd22f5be9628bab41648b4c6020f8..14c3519d609d0eedc13df09c27444747
      const bool isNativeAOT = IsTargetAbi(CORINFO_NATIVEAOT_ABI);
      if (isNativeAOT)
 diff --git a/src/coreclr/jit/importer.cpp b/src/coreclr/jit/importer.cpp
-index 23505a45ad18e62adbf3e8662874a6426d7520a1..d97a6f4e781f773ae4006f5a461d9cc96afd464a 100644
+index 23505a45ad18e62adbf3e8662874a6426d7520a1..4dbd1c0506ec824bb947ae4c084788a01cff9e83 100644
 --- a/src/coreclr/jit/importer.cpp
 +++ b/src/coreclr/jit/importer.cpp
-@@ -12046,9 +12046,14 @@ bool Compiler::impReturnInstruction(int prefixFlags, OPCODE& opcode)
+@@ -7627,6 +7627,15 @@ void Compiler::impImportBlockCode(BasicBlock* block)
+                 // Else call a helper function to do the store
+                 impPopStack(3);
+ 
++#ifdef TARGET_INTERP
++                // The interpreter has an instruction that does the same as the helper. Its index is an int.
++                if (genActualTypeIsInt(index))
++                {
++                    op1 = gtNewHelperCallNode(CORINFO_HELP_ARRADDR_ST, TYP_VOID, array, index, value);
++                    goto SPILL_APPEND;
++                }
++#endif // TARGET_INTERP
++
+                 // The CLI Spec allows an array to be indexed by either an int32 or a native int.
+                 // The array helper takes a native int for array length.
+                 // So if we have an int, explicitly extend it to be a native int.
+@@ -12046,9 +12055,14 @@ bool Compiler::impReturnInstruction(int prefixFlags, OPCODE& opcode)
      if (info.compRetBuffArg != BAD_VAR_NUM)
      {
          var_types retBuffType = lvaGetDesc(info.compRetBuffArg)->TypeGet();
