@@ -1,3 +1,2 @@
-[{"task":"pure8-asz-hang-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"r47-asz-hang","arch":"arm64","os":"windows-11-arm"},
- {"task":"pure8-asz-hang","arch":"x64","os":"windows-2022"}]
+[{"task":"pure8-asz-gc","arch":"arm64","os":"windows-11-arm"},
+ {"task":"r47-order","arch":"arm64","os":"windows-11-arm"}]

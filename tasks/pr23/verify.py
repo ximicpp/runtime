@@ -110,6 +110,8 @@ if a.programs:
     with ThreadPoolExecutor(4) as pool:
         for name, result in pool.map(start, built):
             code, text = result["jit"]
+            if name == "cbase":  # it needs memory at a fixed address
+                print("cbase with the JIT:", text.decode(errors="replace").replace("\n", " | "), flush=True)
             if code != 100:
                 print(f"{name}: the JIT itself ends with {code}")
                 bad.append(f"{name} jit")
