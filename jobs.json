@@ -1,12 +1,1 @@
-[
- {
-  "task": "generic-allocation",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "generic-allocation",
-  "arch": "x86",
-  "os": "windows-2022"
- }
-]
+[{"task":"rest6","arch":"x64","os":"windows-2022"},{"task":"rest6","arch":"arm64","os":"windows-11-arm"}]
