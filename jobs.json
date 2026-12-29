@@ -1,17 +1,37 @@
 [
  {
-  "task": "load-contexts-settings",
+  "task": "three-fixes",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "in-memory-settings",
+  "task": "three-fixes-stress-1",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "profile-instruction-sets",
+  "task": "three-fixes-stress-2",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "three-fixes-x86",
+  "arch": "x86",
+  "os": "windows-2022"
+ },
+ {
+  "task": "three-fixes",
   "arch": "arm64",
-  "os": "ubuntu-24.04-arm"
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "three-fixes-stress-1",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "three-fixes-stress-2",
+  "arch": "arm64",
+  "os": "windows-11-arm"
  }
 ]
