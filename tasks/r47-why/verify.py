@@ -7,6 +7,9 @@ for name in ("repo", "phase", "out", "core-root", "tests"):
 a = p.parse_args()
 here, out = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
+build = pathlib.Path(a.repo) / "artifacts/bin/coreclr/windows.x64.Release"
+for folder in (build, pathlib.Path(a.core_root)):  # dumpbin finds the names only with the pdb beside the library
+    shutil.copy2(build / "PDB/coreclr.pdb", folder / "coreclr.pdb")
 vswhere = r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
 studio = subprocess.run([vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True).stdout.strip()
 start = here / "start.cmd"

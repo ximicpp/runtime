@@ -31,6 +31,7 @@ def interp(m): return {'CORE_ROOT': ROOT, 'DOTNET_InterpMode': '1', 'DOTNET_Inte
 def program(name, m, *args, **k): return run([CORERUN, 'main.dll', *args], env=interp(m), cwd=J(W, name), **k)
 def ps(command): return run(['powershell', '-NoProfile', '-Command', command]) if WIN else ''
 
+FORGET = "Remove-Item 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\corerun.exe' -Recurse -ErrorAction SilentlyContinue; exit 0"  # -Remove alone is refused
 head('machine'); print(ps('Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors; (Get-CimInstance Win32_OperatingSystem).Version').strip())
 head('1. who makes the calls (InterpShapeCall<number>::Call = the new functions, CallJittedMethod... = the call stub, InterpExecMethod itself = 5 or fewer integers)')
 for m in ('1', '0'):
@@ -40,10 +41,10 @@ head('2. time per call')
 SET = [('as it is', ''), ('without Control Flow Guard', '-Disable CFG'), ('without the hardware shadow stack', '-Disable UserShadowStack'), ('without both', '-Disable CFG,UserShadowStack'), ('as it is, again', '')]
 tables = []
 for i, (name, x) in enumerate(SET):
-    if WIN: ps('Set-ProcessMitigation -Name corerun.exe -Remove' ); 
+    if WIN: ps(FORGET); 
     if x: ps('Set-ProcessMitigation -Name corerun.exe ' + x)
     state = program('stack', '1').strip(); s = program('speed', '1', out=f'speed-{i}.txt'); tables.append(dict(re.findall(r'^(.{34})\s*([\d.]+) ns', s, re.M))); print(f'{i}: {name}. {state}', flush=True)
-if WIN: ps('Set-ProcessMitigation -Name corerun.exe -Remove')
+if WIN: ps(FORGET)
 s = program('speed', '0', out='speed-unoptimized.txt'); tables.append(dict(re.findall(r'^(.{34})\s*([\d.]+) ns', s, re.M))); print('5: InterpTieredCompilation=0, as it is\n')
 print(f'{"ns per call":34}' + ''.join(f'{i:>8}' for i in range(len(tables))))
 for n in tables[0]: print(f'{n}' + ''.join(f'{t.get(n, "-"):>8}' for t in tables))
