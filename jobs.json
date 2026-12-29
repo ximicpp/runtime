@@ -1,12 +1,1 @@
-[
- {
-  "task": "next17w-callsites-hang-2",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "main-callsites-hang",
-  "arch": "x64",
-  "os": "windows-2022"
- }
-]
+[{"task":"prestub-c-merge","arch":"x64","os":"windows-2022"}]
