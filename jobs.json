@@ -1,12 +1,1 @@
-[
- {
-  "task": "three-fixes-moved",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "three-fixes-moved",
-  "arch": "arm64",
-  "os": "windows-11-arm"
- }
-]
+[{"task":"next47-why","arch":"x64","os":"windows-2022","prebuilt":"52476544464","build":"next47"}]
