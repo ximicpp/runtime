@@ -1,1 +1,12 @@
-[{"task":"prestub-d-merge","arch":"x64","os":"windows-2022"},{"task":"prestub-d-main","arch":"x64","os":"windows-2022"},{"task":"prestub-d-main","arch":"arm64","os":"windows-11-arm"}]
+[
+ {
+  "task": "generic-allocation",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "generic-allocation",
+  "arch": "x86",
+  "os": "windows-2022"
+ }
+]

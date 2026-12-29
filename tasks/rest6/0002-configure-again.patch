@@ -1,0 +1,9 @@
+diff --git a/src/coreclr/vm/wks/CMakeLists.txt b/src/coreclr/vm/wks/CMakeLists.txt
+index 312446b459ce6032761fad906e73bc02464a2f0a..4c53d661849756dc98ecdc9650fdca4d23a4f65a 100644
+--- a/src/coreclr/vm/wks/CMakeLists.txt
++++ b/src/coreclr/vm/wks/CMakeLists.txt
+@@ -59,3 +59,4 @@ if (CLR_CMAKE_HOST_WIN32)
+     link_natvis_sources_for_target(cee_wks INTERFACE ../vm.natvis)
+     link_natvis_sources_for_target(cee_wks_mergeable INTERFACE ../vm.natvis)
+ endif()
++# Generate the assembler constants again
