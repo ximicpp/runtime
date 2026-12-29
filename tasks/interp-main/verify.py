@@ -273,6 +273,8 @@ def run(name, dll, mode, extra={}, arguments=()):
     first = next((l.strip() for l in text.splitlines() if re.search(r"Assert failure|ASSERT FAILED|Assertion failed|interpjit: (error|cannot)", l)), "")
     if code != 100 and mode in (*CHECKED, "project") and not a.hunt and not a.late and not name.startswith("random-"):
         print(f"--- {name} {mode}, exit code {code}, end of the output:", *(l[:300] for l in text.splitlines()[-20:]), "---", sep="\n", flush=True)
+    for line in re.findall(r"^ALLOC .*", text, re.M):  # how long a test waited for the optimizer
+        print(f"{name} {mode} {line.strip()}", flush=True)
     if code == 100 and not extra:
         log.unlink()
     elif len(text) > 200000:

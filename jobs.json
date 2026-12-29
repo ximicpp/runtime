@@ -1,1 +1,17 @@
-[{"task":"pure3-varargs","arch":"x64","os":"windows-2022"},{"task":"pure3-varargs-release","arch":"arm64","os":"windows-11-arm"},{"task":"next17w-list-1","arch":"x64","os":"windows-2022"},{"task":"next17w-list-2","arch":"x64","os":"windows-2022"}]
+[
+ {
+  "task": "generic-allocation",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "generic-allocation",
+  "arch": "x86",
+  "os": "windows-2022"
+ },
+ {
+  "task": "prestub-b-merge",
+  "arch": "x64",
+  "os": "windows-2022"
+ }
+]
