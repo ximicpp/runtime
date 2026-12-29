@@ -1,11 +1,11 @@
 [
  {
-  "task": "next47-tests",
+  "task": "next47-speed",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "next47-speed",
+  "task": "next47-tests",
   "arch": "x64",
   "os": "windows-2022"
  }
