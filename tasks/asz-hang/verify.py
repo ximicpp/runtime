@@ -9,14 +9,14 @@ from evidence import Evidence, without_secrets
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
-p.add_argument("--main", action="store_true", help="a build without the optimizer")
+p.add_argument("--modes", default="first,jit")
 a = p.parse_args()
 root, tests = pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
 print(platform.platform(), platform.machine(), platform.processor(), os.cpu_count(), "CPUs", flush=True)
 products = pathlib.Path(a.repo).resolve() / "artifacts/bin/coreclr" / root.parents[1].name
-evidence = Evidence(out, [products, products / "PDB", root, root / "PDB"], dumps=2, reports=8)
+evidence = Evidence(out, [products, products / "PDB", root, root / "PDB"], dumps=3, reports=8)
 evidence.prepare()
 clean = without_secrets({k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))})
 clean.update(CORE_ROOT=str(root), CORE_LIBRARIES=str(root), DOTNET_DbgEnableMiniDump="0")
@@ -26,6 +26,7 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 dll = out / "asz.dll"
 subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{dll}", f"@{out / 'refs.rsp'}", str(pathlib.Path(__file__).resolve().parent.parent / "pure8/small/asz.cs")], check=True, env=clean)
 MODES = {"first": {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*", "DOTNET_InterpOneCompiler": "2", "DOTNET_InterpReportFallbacks": "1", "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "40000000", "DOTNET_InterpOSR": "0", "DOTNET_GCStress": "3"}, "jit": {"DOTNET_TieredCompilation": "0"}}
+MODES["own"] = {**MODES["first"], "DOTNET_InterpOneCompiler": "0"}  # the interpreter's own compiler makes the first version
 LIMIT = 120
 
 
@@ -49,7 +50,7 @@ def run(job):
 
 
 lines, bad, began = [], collections.Counter(), time.time()
-for mode, others, count in (("first", 0, 400), ("first", 8, 400), ("jit", 0, 400), ("jit", 8, 400)):
+for mode, others, count in [(m, o, 400) for m in a.modes.split(",") for o in (0, 8)]:
     loops = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(others)]
     seconds, codes = [], collections.Counter()
     with ThreadPoolExecutor(4) as pool:
@@ -58,7 +59,9 @@ for mode, others, count in (("first", 0, 400), ("first", 8, 400), ("jit", 0, 400
             seconds.append(s)
             if code != 100:
                 bad[f"{mode}, {others} loops"] += 1
-                print(f"{mode}, {others} loops {i}: {code}, {s:.0f} s", text[-1500:], flush=True)
+                where = "\"0 wrong\" was printed, so it stopped while the process ended" if "0 wrong" in text else "nothing was printed, so it stopped before the end of Main"
+                print(f"{mode}, {others} loops {i}: {code}, {s:.0f} s, {where}", text[-1500:], flush=True)
+                lines.append(f"{mode}, {others} loops {i}: {code}, {where}")
     for loop in loops:
         loop.kill()
     good = sorted(s for s in seconds if s < LIMIT)
