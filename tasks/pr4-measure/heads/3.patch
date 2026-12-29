@@ -1,0 +1,588 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 9014f5b285cf7e413153c5e85e5de0676d617f38..405ded5052564ff1842a663f1ab0c8e04596362a 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -72,7 +72,7 @@ void InterpCodeGen::EmitConstant(int32_t dstOffset, GenTree* node)
+     static const InterpOpcode ops[] = {INTOP_LDC_I4, INTOP_LDC_I8, INTOP_LDC_R4, INTOP_LDC_R8};
+     if ((value == 0) && node->OperIs(GT_CNS_INT))
+     {
+-        Emit(INTOP_LDC_I4_0 + TypeIndex(node->TypeGet()));
++        Emit(node->TypeIs(TYP_INT) ? INTOP_LDC_I4_0 : INTOP_LDC_I8_0);
+         Emit(dstOffset);
+         return;
+     }
+@@ -109,11 +109,12 @@ void InterpCodeGen::EmitBranchTarget(int32_t instrOffset, BasicBlock* target)
+ // TypeIndex: Get the position of a type in a group of instructions like INTOP_ADD_I4, _I8, _R4, _R8.
+ //
+ // Notes:
+-//   TODO-Interp: structs are not supported yet.
++//   A small integer is an int on the stack.
++//   TODO-Interp: references and structs are not supported yet.
+ //
+ unsigned InterpCodeGen::TypeIndex(var_types type)
+ {
+-    switch (StackType(type))
++    switch (genActualType(type))
+     {
+         case TYP_INT:
+             return 0;
+@@ -147,38 +148,6 @@ void InterpCodeGen::ContainOperands(GenTree* node)
+         }
+         return GenTree::VisitResult::Continue;
+     });
+-
+-    if (node->OperIs(GT_IND, GT_STOREIND, GT_NULLCHECK))
+-    {
+-        ContainAddress(node->AsIndir());
+-    }
+-}
+-
+-//------------------------------------------------------------------------
+-// ContainAddress: Make the addition of a constant part of the instruction that uses the sum as an address.
+-//
+-// Notes:
+-//   The instruction checks the address for null before it adds the constant. The JIT relies on that in a few places,
+-//   like the lengths of an array, where the addition is right in front of the load. For a field of an object it has its
+-//   own null check, see compMaxUncheckedOffsetForNullObject. For other addresses it adds none for any target.
+-//   The constant can also be the address of native memory and the other operand an index that is zero. Such a sum is
+-//   left alone. An address up to the limit of the VM is never valid, and an object is no index.
+-//
+-void InterpCodeGen::ContainAddress(GenTreeIndir* node)
+-{
+-    GenTree* addr = node->Addr();
+-    if (!addr->OperIs(GT_ADD) || addr->gtOverflow() || !addr->gtGetOp2()->OperIs(GT_CNS_INT))
+-    {
+-        return;
+-    }
+-
+-    const ssize_t maxOffset = (ssize_t)m_compiler->eeGetEEInfo()->maxUncheckedOffsetForNullObject;
+-    const ssize_t offset    = addr->gtGetOp2()->AsIntCon()->IconValue();
+-    if (((offset <= maxOffset) || addr->gtGetOp1()->TypeIs(TYP_REF)) && FitsIn<int32_t>(offset) &&
+-        m_scratchSideEffects.IsLirInvariantInRange(m_compiler, addr, node, GTF_ORDER_SIDEEFF))
+-    {
+-        addr->SetContained();
+-    }
+ }
+ 
+ //------------------------------------------------------------------------
+@@ -203,7 +172,7 @@ int32_t InterpCodeGen::DefineValue(GenTree* node)
+     GenTree* next   = node->gtNext;
+     bool     isHome = (next != nullptr) && next->OperIs(GT_STORE_LCL_VAR) && (next->AsLclVar()->Data() == node);
+     int32_t  offset = isHome ? GetVarOffset(next->AsLclVar()->GetLclNum()) : AllocTempVar();
+-    m_values.Push({node, offset, UINT_MAX});
++    m_values.Push({node, offset});
+     return offset;
+ }
+ 
+@@ -215,13 +184,12 @@ int32_t InterpCodeGen::DefineValue(GenTree* node)
+ //   type - the type that the instruction reads
+ //
+ // Notes:
+-//   The instruction decides how many bytes it reads, so an operand of another type is refused. References and native
+-//   integers count as one type.
++//   The instruction decides how many bytes it reads, so an operand of another type is refused.
+ //   A temporary stays reserved until the current node is done.
+ //
+ int32_t InterpCodeGen::UseValue(GenTree* node, var_types type)
+ {
+-    if (StackType(node->TypeGet()) != StackType(type))
++    if (genActualType(node) != type)
+     {
+         Bailout("operand of another type");
+     }
+@@ -245,20 +213,15 @@ int32_t InterpCodeGen::UseValue(GenTree* node, var_types type)
+     {
+         if (m_values.Top(i).node == node)
+         {
+-            Value value        = m_values.Top(i);
++            int32_t offset     = m_values.Top(i).offset;
+             m_values.TopRef(i) = m_values.Top();
+             m_values.Pop();
+-            assert(value.codeOffset != UINT_MAX);
+ 
+-            if (value.offset >= (int32_t)m_tempVarBase)
++            if (offset >= (int32_t)m_tempVarBase)
+             {
+-                m_usedTempVars.Push(value.offset);
+-                if (varTypeIsGC(node))
+-                {
+-                    m_references.Push({value.offset, value.codeOffset, UINT_MAX});
+-                }
++                m_usedTempVars.Push(offset);
+             }
+-            return value.offset;
++            return offset;
+         }
+     }
+ 
+@@ -275,8 +238,7 @@ void InterpCodeGen::EmitNode(GenTree* node)
+         return;
+     }
+ 
+-    int       firstReference = m_references.Height();
+-    var_types type           = genActualType(node);
++    var_types type = genActualType(node);
+     if (type != TYP_VOID)
+     {
+         // Refuses all nodes with a type that isn't supported yet, also stores and returns.
+@@ -285,45 +247,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+ 
+     switch (node->OperGet())
+     {
+-        case GT_LCL_VAR:
+-            // The address of this local is exposed, so the read has to stay at its place.
+-            if (!node->IsUnusedValue())
+-            {
+-                int32_t dstOffset = DefineValue(node);
+-                EmitMove(type, dstOffset, GetVarOffset(node->AsLclVar()->GetLclNum()));
+-            }
+-            break;
+-
+-        case GT_LCL_ADDR:
+-        {
+-            int32_t dstOffset = DefineValue(node);
+-            Emit(INTOP_LDLOCA);
+-            Emit(dstOffset);
+-            Emit(GetVarOffset(node->AsLclFld()->GetLclNum()) + (int32_t)node->AsLclFld()->GetLclOffs());
+-            break;
+-        }
+-
+-        case GT_IND:
+-        case GT_STOREIND:
+-        case GT_NULLCHECK:
+-            EmitIndir(node->AsIndir());
+-            break;
+-
+-        case GT_ARR_LENGTH:
+-        {
+-            int32_t srcOffset = UseValue(node->AsArrLen()->ArrRef(), TYP_REF);
+-            int32_t dstOffset = DefineValue(node);
+-            Emit(INTOP_LDIND_I4);
+-            Emit(dstOffset);
+-            Emit(srcOffset);
+-            Emit(node->AsArrLen()->ArrLenOffset());
+-            break;
+-        }
+-
+-        case GT_MEMORYBARRIER:
+-            Emit(INTOP_MEMBAR);
+-            break;
+-
+         case GT_ADD:
+         case GT_SUB:
+         case GT_MUL:
+@@ -365,7 +288,9 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             }
+             int32_t srcOffset = UseValue(node->gtGetOp1(), srcType);
+             int32_t dstOffset = DefineValue(node);
+-            EmitMove(type, dstOffset, srcOffset);
++            Emit((genTypeSize(type) == 8) ? INTOP_MOV_8 : INTOP_MOV_4);
++            Emit(dstOffset);
++            Emit(srcOffset);
+             break;
+         }
+ 
+@@ -385,12 +310,12 @@ void InterpCodeGen::EmitNode(GenTree* node)
+ 
+             // The slot of a small local holds an int. The JIT adds a cast to each store or to each load, so nothing is
+             // extended here, see lvNormalizeOnStore and lvNormalizeOnLoad.
+-            if (StackType(m_compiler->lvaGetDesc(node->AsLclVar())->TypeGet()) != StackType(type))
++            if (genActualType(m_compiler->lvaGetDesc(node->AsLclVar())) != type)
+             {
+                 Bailout("store of another type");
+             }
+ 
+-            if (data->OperIs(GT_CNS_INT, GT_CNS_DBL) && (StackType(data->TypeGet()) == StackType(type)))
++            if (data->OperIs(GT_CNS_INT, GT_CNS_DBL) && data->TypeIs(type))
+             {
+                 EmitConstant(dstOffset, data);
+                 break;
+@@ -399,7 +324,9 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             int32_t srcOffset = UseValue(data, type);
+             if (srcOffset != dstOffset)
+             {
+-                EmitMove(type, dstOffset, srcOffset);
++                Emit((genTypeSize(type) == 8) ? INTOP_MOV_8 : INTOP_MOV_4);
++                Emit(dstOffset);
++                Emit(srcOffset);
+             }
+             break;
+         }
+@@ -430,7 +357,12 @@ void InterpCodeGen::EmitNode(GenTree* node)
+ 
+         case GT_CNS_INT:
+         case GT_CNS_DBL:
+-            // Nothing uses the value.
++        case GT_LCL_VAR:
++            // Contained, unless nothing uses the value or the address of the local is exposed.
++            if (!node->IsUnusedValue())
++            {
++                Bailout("exposed local");
++            }
+             break;
+ 
+         case GT_IL_OFFSET:
+@@ -453,124 +385,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+     {
+         m_freeTempVars.Push(m_usedTempVars.Pop());
+     }
+-    for (int i = firstReference; i < m_references.Height(); i++)
+-    {
+-        m_references.BottomRef(i).endOffset = GetCodeOffset();
+-    }
+-    if (!m_values.Empty() && (m_values.Top().node == node))
+-    {
+-        // The slot holds an old value until then. No node leads to a GC after the instruction that writes its value.
+-        m_values.TopRef().codeOffset = GetCodeOffset();
+-    }
+-}
+-
+-void InterpCodeGen::EmitMove(var_types type, int32_t dstOffset, int32_t srcOffset)
+-{
+-    Emit((genTypeSize(StackType(type)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4);
+-    Emit(dstOffset);
+-    Emit(srcOffset);
+-}
+-
+-//------------------------------------------------------------------------
+-// IsCheckedByNext: Is the next instruction a load or a store that makes the same null check?
+-//
+-// Notes:
+-//   The JIT puts a null check in front of most accesses to a field, see compMaxUncheckedOffsetForNullObject. It can't
+-//   leave it out itself, because only here it is known that the offset is part of the access.
+-//
+-bool InterpCodeGen::IsCheckedByNext(GenTreeIndir* nullCheck)
+-{
+-    GenTree* next = nullCheck->gtNext;
+-    while ((next != nullptr) && next->isContained())
+-    {
+-        next = next->gtNext;
+-    }
+-    if ((next == nullptr) || !next->OperIs(GT_IND, GT_STOREIND))
+-    {
+-        return false;
+-    }
+-
+-    GenTree* addr     = nullCheck->Addr();
+-    GenTree* nextAddr = next->AsIndir()->Addr();
+-    if (nextAddr->OperIs(GT_ADD) && nextAddr->isContained())
+-    {
+-        nextAddr = nextAddr->gtGetOp1();
+-    }
+-    return addr->OperIs(GT_LCL_VAR) && nextAddr->OperIs(GT_LCL_VAR) && nextAddr->isContained() &&
+-           (addr->AsLclVar()->GetLclNum() == nextAddr->AsLclVar()->GetLclNum());
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitIndir: Emit a load, a store or a null check.
+-//
+-void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+-{
+-    if (node->OperIs(GT_NULLCHECK) && IsCheckedByNext(node))
+-    {
+-        return;
+-    }
+-
+-    GenTree* addr   = node->Addr();
+-    int32_t  offset = 0;
+-    if (addr->OperIs(GT_ADD) && addr->isContained())
+-    {
+-        offset = (int32_t)addr->gtGetOp2()->AsIntCon()->IconValue();
+-        addr   = addr->gtGetOp1();
+-    }
+-    int32_t addrOffset = UseValue(addr, TYP_I_IMPL);
+-
+-    if (node->OperIs(GT_NULLCHECK))
+-    {
+-        Emit(INTOP_NULLCHECK);
+-        Emit(addrOffset);
+-        return;
+-    }
+-
+-    int32_t op;
+-    switch (node->TypeGet())
+-    {
+-        case TYP_BYTE:
+-            op = INTOP_LDIND_I1;
+-            break;
+-        case TYP_UBYTE:
+-            op = INTOP_LDIND_U1;
+-            break;
+-        case TYP_SHORT:
+-            op = INTOP_LDIND_I2;
+-            break;
+-        case TYP_USHORT:
+-            op = INTOP_LDIND_U2;
+-            break;
+-        default:
+-            op = INTOP_LDIND_I4 + TypeIndex(node->TypeGet());
+-            break;
+-    }
+-
+-    if (node->OperIs(GT_IND))
+-    {
+-        int32_t dstOffset = DefineValue(node);
+-        Emit(op);
+-        Emit(dstOffset);
+-        Emit(addrOffset);
+-        Emit(offset);
+-        if (node->IsVolatile())
+-        {
+-            Emit(INTOP_MEMBAR);
+-        }
+-        return;
+-    }
+-
+-    int32_t srcOffset = UseValue(node->Data(), genActualType(node));
+-    if (node->IsVolatile())
+-    {
+-        Emit(INTOP_MEMBAR);
+-    }
+-    // The store of a reference has a write barrier. The stores are in the same order as the loads.
+-    static_assert((INTOP_STIND_R8 - INTOP_STIND_I1) == (INTOP_LDIND_R8 - INTOP_LDIND_I1));
+-    Emit(node->TypeIs(TYP_REF) ? INTOP_STIND_O : (op - INTOP_LDIND_I1 + INTOP_STIND_I1));
+-    Emit(addrOffset);
+-    Emit(srcOffset);
+-    Emit(offset);
+ }
+ 
+ //------------------------------------------------------------------------
+@@ -578,11 +392,11 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+ //
+ void InterpCodeGen::EmitBinary(GenTree* node)
+ {
+-    var_types type       = StackType(node->TypeGet());
++    var_types type       = node->TypeGet();
+     GenTree*  op2        = node->AsOp()->gtGetOp2();
+     int32_t   srcOffset1 = UseValue(node->AsOp()->gtGetOp1(), type);
+ 
+-    if (node->OperIs(GT_ADD) && !node->gtOverflow() && op2->OperIs(GT_CNS_INT) && (StackType(op2->TypeGet()) == type) &&
++    if (node->OperIs(GT_ADD) && !node->gtOverflow() && op2->OperIs(GT_CNS_INT) && op2->TypeIs(type) &&
+         FitsIn<int32_t>(op2->AsIntCon()->IconValue()))
+     {
+         int32_t dstOffset = DefineValue(node);
+@@ -815,8 +629,7 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
+     int32_t     src1       = UseValue(relop->AsOp()->gtGetOp1(), type);
+     int32_t     src2       = UseValue(relop->AsOp()->gtGetOp2(), type);
+ 
+-    // Poll for GC / thread abort before taking a backward (loop) branch. The operands can be references in
+-    // temporaries, see BuildGCInfo.
++    // Poll for GC / thread abort before taking a backward (loop) branch.
+     if (IsBackwardBranch(trueTarget))
+     {
+         Emit(INTOP_SAFEPOINT);
+@@ -884,7 +697,7 @@ void InterpCodeGen::AssignVarOffsets()
+             continue;
+         }
+ 
+-        if (!varTypeIsArithmetic(varDsc) && !varTypeIsGC(varDsc))
++        if (!varTypeIsArithmetic(varDsc))
+         {
+             Bailout("unsupported local type");
+         }
+@@ -894,11 +707,9 @@ void InterpCodeGen::AssignVarOffsets()
+ 
+         // IL locals are zero at the entry, see genCheckUseBlockInit. The JIT assigns its own temporaries before it
+         // reads them.
+-        // The GC info reports the slot of a reference for the whole method, so it is always zeroed.
+         // TODO-Interp: leave out the locals that are never read before a store, with liveness information that is up to
+         // date.
+-        if (!varDsc->lvIsParam &&
+-            (varTypeIsGC(varDsc) || (comp->info.compInitMem && !varDsc->lvIsTemp && !varDsc->lvHasExplicitInit)))
++        if (comp->info.compInitMem && !varDsc->lvIsParam && !varDsc->lvIsTemp && !varDsc->lvHasExplicitInit)
+         {
+             if (m_initLocalsSize == 0)
+             {
+@@ -1113,8 +924,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+ // BuildGCInfo: Report GC info for the method, as InterpCompiler::BuildGCInfo does.
+ //
+ // Notes:
+-//    The slots of references are reported for the whole method.
+-//    TODO-Interp: report them only as long as they are live.
++//    Locals with references are not supported yet, so there are no GC slots to report.
+ //
+ void InterpCodeGen::BuildGCInfo()
+ {
+@@ -1129,67 +939,7 @@ void InterpCodeGen::BuildGCInfo()
+     gcInfoEncoder->SetStackBaseRegister(0);
+     gcInfoEncoder->DefineInterruptibleRange(0, codeLength);
+     gcInfoEncoder->SetSizeOfStackOutgoingAndScratchArea(0);
+-
+-    // The slot of a local holds a valid reference during the whole method.
+-    // TODO-Interp: use the liveness information of the JIT, so that objects don't live longer than necessary.
+-    for (unsigned lclNum = 0; lclNum < comp->lvaCount; lclNum++)
+-    {
+-        LclVarDsc* varDsc = comp->lvaGetDesc(lclNum);
+-        if ((m_varOffsetMap[lclNum] != UINT_MAX) && varTypeIsGC(varDsc))
+-        {
+-            int flags = GC_SLOT_UNTRACKED;
+-            flags |= varDsc->TypeIs(TYP_BYREF) ? GC_SLOT_INTERIOR : 0;
+-            flags |= varDsc->lvPinned ? GC_SLOT_PINNED : 0;
+-            gcInfoEncoder->GetStackSlotId((int32_t)m_varOffsetMap[lclNum], (GcSlotFlags)flags, GC_FRAMEREG_REL);
+-        }
+-    }
+-
+-    // A temporary is live from the end of the instruction that writes it to the one that reads it. Instructions that
+-    // can lead to a GC set the address of the frame to the next instruction or leave it at their own, so the lifetimes
+-    // are not exact at both ends. Therefore these slots are reported conservatively, as in the existing interpreter,
+-    // see InterpGcSlotAllocator.
+-    const GcSlotId noSlot  = (GcSlotId)-1;
+-    GcSlotId*      slotIds = new (comp, CMK_GC) GcSlotId[m_tempVarCount + 1];
+-    uint32_t*      ends    = new (comp, CMK_GC) uint32_t[m_tempVarCount + 1]; // the end of the last lifetime
+-    for (unsigned i = 0; i < m_tempVarCount; i++)
+-    {
+-        slotIds[i] = noSlot;
+-        ends[i]    = 0;
+-    }
+-    for (int i = 0; i < m_references.Height(); i++)
+-    {
+-        const int32_t offset = m_references.BottomRef(i).offset;
+-        const int32_t slot   = (offset - (int32_t)m_tempVarBase) / INTERP_STACK_SLOT_SIZE;
+-        if (slotIds[slot] == noSlot)
+-        {
+-            slotIds[slot] = gcInfoEncoder->GetStackSlotId(offset, (GcSlotFlags)(GC_SLOT_INTERIOR | GC_SLOT_PINNED),
+-                                                          GC_FRAMEREG_REL);
+-        }
+-    }
+     gcInfoEncoder->FinalizeSlotIds();
+-
+-    for (int i = 0; i < m_references.Height(); i++)
+-    {
+-        const Reference& reference = m_references.BottomRef(i);
+-        const int32_t    slot      = (reference.offset - (int32_t)m_tempVarBase) / INTERP_STACK_SLOT_SIZE;
+-        if (reference.startOffset > ends[slot])
+-        {
+-            if (ends[slot] != 0)
+-            {
+-                gcInfoEncoder->SetSlotState(ends[slot], slotIds[slot], GC_SLOT_DEAD);
+-            }
+-            gcInfoEncoder->SetSlotState(reference.startOffset, slotIds[slot], GC_SLOT_LIVE);
+-        }
+-        ends[slot] = min(reference.endOffset + 1, codeLength);
+-    }
+-    for (unsigned slot = 0; slot < m_tempVarCount; slot++)
+-    {
+-        if (ends[slot] != 0)
+-        {
+-            gcInfoEncoder->SetSlotState(ends[slot], slotIds[slot], GC_SLOT_DEAD);
+-        }
+-    }
+-
+     gcInfoEncoder->Build();
+ 
+     // The encoder hands the GC info to the VM through ICorJitInfo::allocGCInfo.
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index b9df73da748f005af5e20bf4b2c37a748abb2b5e..305f5b76640bf6ceede4296c106ca625a3f4cb90 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -5,7 +5,6 @@
+ #define _CODEGENINTERP_H_
+ 
+ #include "intopsshared.h"
+-#include "sideeffects.h"
+ 
+ //------------------------------------------------------------------------
+ // InterpCodeGen: Translates a method's rationalized LIR into interpreter bytecode.
+@@ -35,15 +34,6 @@ class InterpCodeGen
+     {
+         GenTree* node;
+         int32_t  offset;
+-        uint32_t codeOffset; // of the end of the instruction that writes the value
+-    };
+-
+-    // The lifetime of a reference in a temporary, code offsets in bytes.
+-    struct Reference
+-    {
+-        int32_t  offset;
+-        uint32_t startOffset;
+-        uint32_t endOffset;
+     };
+ 
+     // The first instruction of an IL offset.
+@@ -63,10 +53,9 @@ class InterpCodeGen
+     unsigned  m_tempVarBase    = 0;       // byte offset where temporaries begin
+     unsigned  m_tempVarCount   = 0;       // number of temporaries
+ 
+-    ArrayStack<int32_t>   m_freeTempVars; // temporaries that hold no value
+-    ArrayStack<int32_t>   m_usedTempVars; // temporaries that are free after the current node
+-    ArrayStack<Value>     m_values;       // produced and not used yet
+-    ArrayStack<Reference> m_references;   // in temporaries, in the order of their last use
++    ArrayStack<int32_t> m_freeTempVars; // temporaries that hold no value
++    ArrayStack<int32_t> m_usedTempVars; // temporaries that are free after the current node
++    ArrayStack<Value>   m_values;       // produced and not used yet
+ 
+     ArrayStack<int32_t> m_code; // the bytecode in slots
+ 
+@@ -78,8 +67,6 @@ class InterpCodeGen
+ 
+     BasicBlock* m_currentBB = nullptr;
+ 
+-    SideEffectSet m_scratchSideEffects; // used only in ContainAddress
+-
+     void Emit(int32_t value)
+     {
+         m_code.Push(value);
+@@ -103,12 +90,6 @@ class InterpCodeGen
+         return m_bbOffsets[target->bbNum] >= 0;
+     }
+ 
+-    // The type of a value on the interpreter's stack: a small integer is an int, a reference a native integer.
+-    static var_types StackType(var_types type)
+-    {
+-        return varTypeIsGC(type) ? TYP_I_IMPL : genActualType(type);
+-    }
+-
+     int32_t  AllocTempVar();
+     uint32_t GetCodeOffset();
+     void     EmitConstant(int32_t dstOffset, GenTree* node);
+@@ -119,13 +100,9 @@ class InterpCodeGen
+     bool              IsUnsignedOrUnordered(GenTree* relop);
+ 
+     void    ContainOperands(GenTree* node);
+-    void    ContainAddress(GenTreeIndir* node);
+     int32_t DefineValue(GenTree* node);
+     int32_t UseValue(GenTree* node, var_types type);
+     void    EmitNode(GenTree* node);
+-    void    EmitMove(var_types type, int32_t dstOffset, int32_t srcOffset);
+-    void    EmitIndir(GenTreeIndir* node);
+-    bool    IsCheckedByNext(GenTreeIndir* nullCheck);
+     void    EmitBinary(GenTree* node);
+     void    EmitCast(GenTreeCast* cast);
+     void    EmitCompare(GenTree* node);
+@@ -146,7 +123,6 @@ public:
+         , m_freeTempVars(compiler->getAllocator(CMK_Codegen))
+         , m_usedTempVars(compiler->getAllocator(CMK_Codegen))
+         , m_values(compiler->getAllocator(CMK_Codegen))
+-        , m_references(compiler->getAllocator(CMK_GC))
+         , m_code(compiler->getAllocator(CMK_Codegen))
+         , m_branchRelocs(compiler->getAllocator(CMK_Codegen))
+         , m_ilOffsets(compiler->getAllocator(CMK_DebugInfo))
+diff --git a/src/coreclr/jit/compiler.cpp b/src/coreclr/jit/compiler.cpp
+index 04cbd447f9bfc3ef357d600c0876dfaa186c6ddd..50fb09b2ffb012e5c9f66728372f16c494b2f477 100644
+--- a/src/coreclr/jit/compiler.cpp
++++ b/src/coreclr/jit/compiler.cpp
+@@ -438,11 +438,6 @@ Compiler::Compiler(ArenaAllocator*       arena,
+ 
+     compMaxUncheckedOffsetForNullObject = eeInfo->maxUncheckedOffsetForNullObject;
+ 
+-#ifdef TARGET_INTERP
+-    // The interpreter only recognizes the address zero as null.
+-    compMaxUncheckedOffsetForNullObject = 0;
+-#endif
+-
+ #if defined(DEBUG) && defined(TARGET_WASMARCH)
+     // TODO-WASM: remove once we no longer need to use x86/arm collections for wasm replay
+     // if we are cross-replaying wasm, override compMaxUncheckedOffsetForNullObject
+@@ -3004,11 +2999,9 @@ void Compiler::compInitOptions(JitFlags* jitFlags)
+ #ifdef DEBUG
+ 
+     // Now, set compMaxUncheckedOffsetForNullObject for STRESS_NULL_OBJECT_CHECK
+-    // The stress mode only lowers the limit, a target can have none.
+     if (compStressCompile(STRESS_NULL_OBJECT_CHECK, 30))
+     {
+-        compMaxUncheckedOffsetForNullObject =
+-            min(compMaxUncheckedOffsetForNullObject, (size_t)JitConfig.JitMaxUncheckedOffset());
++        compMaxUncheckedOffsetForNullObject = (size_t)JitConfig.JitMaxUncheckedOffset();
+         if (verbose)
+         {
+             printf("STRESS_NULL_OBJECT_CHECK: compMaxUncheckedOffsetForNullObject=0x%zX\n",
