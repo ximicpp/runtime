@@ -1,0 +1,27 @@
+diff --git a/src/coreclr/vm/prestub.cpp b/src/coreclr/vm/prestub.cpp
+index 4dcdfdf39..73ac8fe16 100644
+--- a/src/coreclr/vm/prestub.cpp
++++ b/src/coreclr/vm/prestub.cpp
+@@ -2079,6 +2079,11 @@ static InterpThreadContext* GetInterpThreadContext()
+ void DebuggerTraceCall(void* returnAddr, void* thunkDataMaybe);
+ #endif
+ 
++#ifdef _MSC_VER
++#pragma warning(push)
++#pragma warning(disable:4714) // MSVC can't inline a function that handles exceptions
++#endif
++
+ FORCEINLINE static void* ExecuteInterpretedMethodBody(
+     TransitionBlock* pTransitionBlock,
+     TADDR byteCodeAddr,
+@@ -2216,6 +2221,10 @@ extern "C" void* STDCALL ExecuteInterpretedMethod(TransitionBlock* pTransitionBl
+     return ExecuteInterpretedMethodBody(pTransitionBlock, byteCodeAddr, retBuff, threadContext, sp);
+ }
+ 
++#ifdef _MSC_VER
++#pragma warning(pop)
++#endif
++
+ void ExecuteInterpretedMethodWithArgs(TADDR targetIp, int8_t* args, size_t argSize, void* retBuff, PCODE callerIp)
+ {
+     // targetIp must point to valid interpreter byte code. A NULL here means a caller failed to route a

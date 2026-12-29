@@ -1,0 +1,16 @@
+diff --git a/src/coreclr/vm/prestub.cpp b/src/coreclr/vm/prestub.cpp
+index 4dcdfdf39..f61d1b61d 100644
+--- a/src/coreclr/vm/prestub.cpp
++++ b/src/coreclr/vm/prestub.cpp
+@@ -2079,7 +2079,10 @@ static InterpThreadContext* GetInterpThreadContext()
+ void DebuggerTraceCall(void* returnAddr, void* thunkDataMaybe);
+ #endif
+ 
+-FORCEINLINE static void* ExecuteInterpretedMethodBody(
++#ifndef _MSC_VER // MSVC can't inline a function that handles exceptions (warning C4714)
++FORCEINLINE
++#endif
++static void* ExecuteInterpretedMethodBody(
+     TransitionBlock* pTransitionBlock,
+     TADDR byteCodeAddr,
+     void* retBuff,
