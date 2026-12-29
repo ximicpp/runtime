@@ -1,0 +1,134 @@
+diff --git a/src/coreclr/vm/interpcallshapes.inl b/src/coreclr/vm/interpcallshapes.inl
+index 23ae2322593..1aff1f8390a 100644
+--- a/src/coreclr/vm/interpcallshapes.inl
++++ b/src/coreclr/vm/interpcallshapes.inl
+@@ -366,8 +366,7 @@ struct InterpShapeCall<index, std::integer_sequence<int, I...>>
+         }
+         else
+         {
+-            const Result value = CallTarget(target, operands, stack, result);
+-            memcpy(result, &value, sizeof(value));
++            *(Result*)result = CallTarget(target, operands, stack, result);
+         }
+     }
+ };
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index cc77e959b9c..235d091c849 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -17,6 +17,14 @@
+ #include "gchelpers.inl"
+ #include "arraynative.inl"
+ 
++#ifdef _MSC_VER
++// common.h makes each memcpy a real call, also for 8 bytes
++#pragma intrinsic(memcpy)
++#ifdef HOST_AMD64
++#include <emmintrin.h>
++#endif // HOST_AMD64
++#endif // _MSC_VER
++
+ #ifdef TARGET_WASMARCH
+ extern "C" void SamplingProfiler_OnSamplepoint();
+ #endif
+@@ -1470,6 +1478,21 @@ template <typename THelper> static THelper GetPossiblyIndirectHelper(const Inter
+     return (THelper)addr;
+ }
+ 
++// The target of a call that optimized code makes without a stub
++template <typename THelper> static FORCEINLINE THelper GetCallTarget(const InterpMethod* pMethod, int32_t _data)
++{
++#ifdef _MSC_VER
++    // MSVC doesn't inline GetPossiblyIndirectHelper. The address is indirect if a profiler could replace the callee's code.
++    const InterpHelperData data = *(const InterpHelperData*)&_data;
++    if (LIKELY(data.accessType <= IAT_PVALUE))
++    {
++        void* addr = pMethod->pDataItems[data.addressDataItemIndex];
++        return (data.accessType == IAT_VALUE) ? (THelper)addr : *(THelper*)addr;
++    }
++#endif // _MSC_VER
++    return GetPossiblyIndirectHelper<THelper>(pMethod, _data);
++}
++
+ // Load a value into a general-purpose register. The compiler would copy neighbouring slots with a vector register, but it takes a
+ // processor many times as long to load 16 bytes that were just written as two slots.
+ template <typename T> static FORCEINLINE T LoadToRegister(const void* source)
+@@ -1484,6 +1507,15 @@ template <typename T> static FORCEINLINE T LoadToRegister(const void* source)
+ // Copy slots that can overlap
+ template <int Count> static FORCEINLINE void CopySlots(void* destination, const void* source)
+ {
++#ifdef _MSC_VER
++    // MSVC doesn't unroll the loops below
++    const int64_t first = MEMORY(const int64_t, source);
++    if constexpr (Count > 1)
++    {
++        CopySlots<Count - 1>((int64_t*)destination + 1, (const int64_t*)source + 1);
++    }
++    MEMORY(int64_t, destination) = first;
++#else
+     int64_t slots[Count];
+     for (int i = 0; i < Count; i++)
+     {
+@@ -1493,6 +1525,7 @@ template <int Count> static FORCEINLINE void CopySlots(void* destination, const
+     {
+         MEMORY(int64_t, (int64_t*)destination + i) = slots[i];
+     }
++#endif // _MSC_VER
+ }
+ 
+ // Copy a struct of 16 bytes that ends with 4 bytes of padding. The two stores that wrote it often had 8 and 4 bytes.
+@@ -1507,7 +1540,15 @@ static FORCEINLINE void CopySpan(void* destination, const void* source)
+ template <int size> static FORCEINLINE void CopyBytes(void* dst, const void* src)
+ {
+     static_assert((size % 16) == 0);
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) && defined(HOST_AMD64)
++    // MSVC may copy more than 16 bytes with rep movsb, which takes many cycles to start
++    const __m128i first = _mm_loadu_si128((const __m128i*)src);
++    if constexpr (size > 16)
++    {
++        CopyBytes<size - 16>((int8_t*)dst + 16, (const int8_t*)src + 16);
++    }
++    _mm_storeu_si128((__m128i*)dst, first);
++#elif defined(_MSC_VER)
+     struct { int8_t bytes[size]; } value;
+     memcpy(&value, src, size);
+     memcpy(dst, &value, size);
+diff --git a/src/coreclr/vm/interpexecjops.inl b/src/coreclr/vm/interpexecjops.inl
+index 5380094436f..211d4e5d4be 100644
+--- a/src/coreclr/vm/interpexecjops.inl
++++ b/src/coreclr/vm/interpexecjops.inl
+@@ -230,7 +230,7 @@
+                 }
+ #define J_HELPER(n) \
+                 J_HELPER_CASE(INTOP_J_HELPER_ ## n, 4, n, , J_HELPER_TARGET(HELPER)) \
+-                J_HELPER_CASE(INTOP_J_HELPER_IND_ ## n, 3, n, , GetPossiblyIndirectHelper<HELPER>(pMethod, ip[2]))
++                J_HELPER_CASE(INTOP_J_HELPER_IND_ ## n, 3, n, , GetCallTarget<HELPER>(pMethod, ip[2]))
+ #define J_THIS_HELPER(n) \
+                 J_HELPER_CASE(INTOP_J_THIS_HELPER_ ## n, 4, n, J_CHECK_THIS, J_HELPER_TARGET(HELPER))
+                 J_HELPER(0)
+@@ -336,7 +336,7 @@
+ #define J_CALL(op, n, next) \
+                 INTOP_CASE(op) \
+                 { \
+-                    PCODE target = GetPossiblyIndirectHelper<PCODE>(pMethod, ip[2]); \
++                    PCODE target = GetCallTarget<PCODE>(pMethod, ip[2]); \
+                     const int32_t* operands = ip; \
+                     ip += 4 + (n); \
+                     pFrame->ip = ip; \
+diff --git a/src/coreclr/vm/interpvectorops.inl b/src/coreclr/vm/interpvectorops.inl
+index 82e0e2a5834..6565eecb635 100644
+--- a/src/coreclr/vm/interpvectorops.inl
++++ b/src/coreclr/vm/interpvectorops.inl
+@@ -12,6 +12,11 @@
+ 
+ #include "interpvectorops.h"
+ 
++#ifdef _MSC_VER
++// common.h makes each memcpy a real call, but Load needs one for each element
++#pragma intrinsic(memcpy)
++#endif // _MSC_VER
++
+ namespace
+ {
+     using Op = InterpVectorOp;
