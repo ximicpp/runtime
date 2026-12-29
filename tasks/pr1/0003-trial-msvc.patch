@@ -1,0 +1,31 @@
+diff --git a/src/coreclr/jit/emit.h b/src/coreclr/jit/emit.h
+index ab3d47c907b..bb6c1744287 100644
+--- a/src/coreclr/jit/emit.h
++++ b/src/coreclr/jit/emit.h
+@@ -984,7 +984,7 @@ protected:
+ 
+         /* Use whatever bits are left over for small constants */
+ 
+-#if ID_EXTRA_BITS <= 0
++#if ID_EXTRA_BITS <= 1
+ #define ID_BIT_SMALL_CNS 30 // Not 32 or 31 here to avoid breaking the math below.
+ #else
+ #define ID_BIT_SMALL_CNS (32 - ID_EXTRA_BITS)
+diff --git a/src/coreclr/vm/prestub.cpp b/src/coreclr/vm/prestub.cpp
+index ab0c5186f4f..1fa7de5f16e 100644
+--- a/src/coreclr/vm/prestub.cpp
++++ b/src/coreclr/vm/prestub.cpp
+@@ -2077,7 +2077,12 @@ static InterpThreadContext* GetInterpThreadContext()
+ void DebuggerTraceCall(void* returnAddr, void* thunkDataMaybe);
+ #endif
+ 
+-FORCEINLINE static void* ExecuteInterpretedMethodBody(
++#ifdef _MSC_VER
++NOINLINE // MSVC does not inline functions with C++ try statements, and warns about FORCEINLINE
++#else
++FORCEINLINE
++#endif
++static void* ExecuteInterpretedMethodBody(
+     TransitionBlock* pTransitionBlock,
+     TADDR byteCodeAddr,
+     void* retBuff,
