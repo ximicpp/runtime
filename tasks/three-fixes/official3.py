@@ -12,6 +12,7 @@ for m in re.finditer(r'<TestEnvironment Include="([^"]+)"([^>]*?)/?>',proj):
     if c and "== 'true'" in c[1] and not (W and 'TargetsWindows' in c[1]): continue
     d={'TieredCompilation':'0',**dict(re.findall(r'(\w+)="([^"]*)"',re.sub(r'Condition="[^"]*"','',x)))}; S[n]={(k if k.startswith(('Running','Ilasm')) else 'DOTNET_'+k):v for k,v in d.items() if v}
 S['crossgen2']={'RunCrossGen2':'1'}; S['crossgen2_notc']={'RunCrossGen2':'1','DOTNET_TieredCompilation':'0'}; S['crossgen2_interp1']={'RunCrossGen2':'1','DOTNET_TieredCompilation':'0','DOTNET_InterpMode':'1'}
+S['gcstress0x4']={'DOTNET_TieredCompilation':'0','DOTNET_GCStress':'4'}
 for g in '348C': S[f'interp1_gcstress{g}']={'DOTNET_TieredCompilation':'0','DOTNET_InterpMode':'1','DOTNET_GCStress':g}; S[f'interp3_gcstress{g}']={'DOTNET_TieredCompilation':'0','DOTNET_InterpMode':'3','DOTNET_GCStress':g}
 if not T: T=[f'{p}/{os.path.basename(p)}{X}' for p in ('JIT/interpreter/InterpreterTester','baseservices/exceptions/unittests/CollectInFilter','JIT/Regression_ro_2/Runtime_137662')]
 bad=0

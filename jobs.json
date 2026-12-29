@@ -1,1 +1,26 @@
-[{"task":"next47-why","arch":"x64","os":"windows-2022","prebuilt":"52476544464","build":"next47"}]
+[
+ {
+  "task": "three-fixes-part-useful",
+  "arch": "x64",
+  "os": "windows-2022",
+  "prebuilt": "52475703404",
+  "build": "three-fixes"
+ },
+ {
+  "task": "collectible-complete",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "three-fixes-part-useful",
+  "arch": "arm64",
+  "os": "windows-11-arm",
+  "prebuilt": "52475703404",
+  "build": "three-fixes"
+ },
+ {
+  "task": "collectible-complete",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ }
+]
