@@ -985,5 +985,6 @@
   "prestub-d-merge": {"directory": "prestub-warning-d", "base": "10d846e1f2e40bbbc2a32660d3e3b30db82cf999", "release": "clr", "interpreter": false, "after": "RESULT: compiled", "program": ["run.py", "Release"]},
   "prestub-d-main": {"directory": "prestub-warning-d", "base": "5e71779b0bd6c7685e0af97f317718dc17684361", "release": "clr", "interpreter": false, "after": "RESULT: compiled", "program": ["run.py", "Release"]},
   "finalizer-wait-main": {"directory": "finalizer-wait", "source": "https://github.com/dotnet/runtimelab.git", "base": "3c7de488e776ff16bdca6f731cc8cb00dbe79210", "release": "clr", "interpreter": false, "after": "RESULT: complete", "program": ["run.py", "built"]},
-  "finalizer-wait-released": {"directory": "finalizer-wait", "source": "https://github.com/dotnet/runtimelab.git", "base": "3c7de488e776ff16bdca6f731cc8cb00dbe79210", "release": "clr", "interpreter": false, "after": "RESULT: complete", "program": ["run.py", "released"]}
+  "finalizer-wait-released": {"directory": "finalizer-wait", "source": "https://github.com/dotnet/runtimelab.git", "base": "3c7de488e776ff16bdca6f731cc8cb00dbe79210", "release": "clr", "interpreter": false, "after": "RESULT: complete", "program": ["run.py", "released"]},
+  "finalizer-wait-released-10": {"directory": "finalizer-wait-10", "source": "https://github.com/dotnet/runtimelab.git", "base": "3c7de488e776ff16bdca6f731cc8cb00dbe79210", "release": "clr", "interpreter": false, "after": "RESULT: complete", "program": ["run.py", "released"]}
 }

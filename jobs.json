@@ -1,11 +1,6 @@
 [
  {
-  "task": "finalizer-wait-released",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "finalizer-wait-main",
+  "task": "finalizer-wait-released-10",
   "arch": "x64",
   "os": "windows-2022"
  }
