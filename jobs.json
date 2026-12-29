@@ -1,1 +1,12 @@
-[{"task":"prestub-c-merge","arch":"x64","os":"windows-2022"}]
+[
+ {
+  "task": "finalizer-wait-released",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "finalizer-wait-main",
+  "arch": "x64",
+  "os": "windows-2022"
+ }
+]

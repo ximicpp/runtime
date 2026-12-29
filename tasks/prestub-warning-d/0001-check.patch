@@ -1,0 +1,16 @@
+diff --git a/src/coreclr/inc/check.h b/src/coreclr/inc/check.h
+index 826bb4659..a76564d8c 100644
+--- a/src/coreclr/inc/check.h
++++ b/src/coreclr/inc/check.h
+@@ -24,6 +24,11 @@ struct has_##Member : std::false_type {}; \
+ template<typename T> \
+ struct has_##Member<T, void_t<decltype(std::declval<T>().Member)>> : std::true_type {};
+ 
++#if defined(_MSC_VER) && defined(FEATURE_INTERPRETER)
++// The interpreter has FORCEINLINE functions that handle exceptions. MSVC never inlines such functions.
++#pragma warning(disable:4714)
++#endif // _MSC_VER && FEATURE_INTERPRETER
++
+ #ifdef _DEBUG
+ 
+ #ifdef _MSC_VER
