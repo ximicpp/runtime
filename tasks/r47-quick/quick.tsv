@@ -1175,7 +1175,6 @@ JIT/opt/Tailcall/EarlyFlowOptExample	X,Y
 JIT/opt/Tailcall/ImplicitByrefTailCallsAliasing	X,Y
 Regressions/coreclr/GitHub_135637/test135637	X,Y
 baseservices/TieredCompilation/BasicTestWithMcj	X,Y
-baseservices/TieredCompilation/BasicTestWithMcj	X,Y
 baseservices/TieredCompilation/BasicTest_DefaultMode	X,Y
 baseservices/TieredCompilation/BasicTest_QuickJitForLoopsOff	X,Y
 baseservices/TieredCompilation/BasicTest_QuickJitForLoopsOn	X,Y

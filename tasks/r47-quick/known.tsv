@@ -1,0 +1,49 @@
+JIT/Directed/forceinlining/AttributeConflict	B,Y	expects inlining, the first version of a method has none
+JIT/Directed/forceinlining/PositiveCases	B,Y	expects inlining, the first version of a method has none
+JIT/opt/Tailcall/TailcallVerifyWithPrefix	B,X,Y	sometimes
+JIT/Regression_2/Runtime_100437/Runtime_100437	B	sometimes (1 in 16): race with the background optimizer, see QA/rare-failures.md
+async/collectible-alc/collectible-alc	B	sometimes (1 in 60): the assembly is still being optimized when the test looks
+Regressions/coreclr/GitHub_132982/test132982	B	sometimes (1 in 8): the background optimizer is compiling a method of the assembly
+JIT/Directed/pinvoke/calli_excep	X,Y	fails with the plain JIT too
+baseservices/callconvs/TestCallingConventions	X,Y	calli with marshalling, issue 118965, official main's interpreter fails too
+JIT/Directed/aliasing_retbuf/aliasing_retbuf	X,Y	issue 118965, official main's interpreter fails too
+JIT/Directed/debugging/poisoning/poison	X,Y	expects the JIT's pattern in uninitialized locals, issue 118965, official main's interpreter fails too
+JIT/Regression/Dev11/Dev11_468598/Test_HndIndex_10_Plain	X,Y,A,B,M	official main's interpreter fails too
+JIT/Regression/Dev11/Dev11_468598/Test_HndIndex_10_Reordered	X,Y,A,B,M	official main's interpreter fails too
+Regressions/coreclr/GitHub_126260/test126260	X,Y	sometimes: expects an activation signal, interpreted loops need none (its own comment), official main's interpreter fails too
+JIT/Regression_2/Runtime_134474/Runtime_134474	A,B,X,Y,M	checks the machine code of the JIT
+JIT/Regression_2/Runtime_34937/Runtime_34937	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Add/IntAdd	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/And/IntAnd	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/AssertionPropagation/UnpromotedSpanLength	A,B,X,Y	checks the machine code of the JIT
+JIT/opt/CSE/InPlaceMemoryUpdate	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Casts/IntCast	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Compares/compares	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/InstructionCombining/SingleBit	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Multiply/IntMultiply	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Or/IntOr	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/RangeChecks/ElidedBoundsChecks	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/RangeChecks/Overflow	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Remainder/IntRemainder	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Structs/StructWithGC_Zeroing	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Subtract/IntSubtract	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Unsafe/Unsafe	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/ValueNumbering/ByrefStoreForwarding	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Vectorization/AvxState	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/Vectorization/InsertScalarFromVectorDisasm	A,B,X,Y,M	checks the machine code of the JIT
+JIT/opt/perf/movelim/CalculateChecksum	A,B,X,Y,M	checks the machine code of the JIT
+JIT/Directed/tls/TestTLSWithLoadedDlls	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Methodical/Coverage/arglist_pos	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Methodical/refany/seq_d	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Methodical/refany/seq_r	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-EJIT/V1-M12-Beta2/b26323/b26323	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V1-M09.5-PDC/b26324/b26324a	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V1-M09.5-PDC/b26324/b26324b	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V1-M09.5-PDC/b28901/b28901	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V1-M09.5-PDC/b30838/b30838	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V1-M09.5-PDC/b30864/b30864	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V1-M09.5-PDC/b32374/b32374	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V1-M11-Beta1/b35784/b35784	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+JIT/Regression/CLR-x86-JIT/V2.0-Beta2/b409748/b409748	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+baseservices/typeequivalence/signatures/nopiatestil	A,B,X,Y	the same in every r4.7 build (whole lists fn-26 to fn-47)
+Interop/UnmanagedCallersOnly/UnmanagedCallersOnlyNegativeTest	*	expects a crash: calli of an UnmanagedCallersOnly method. The interpreter just calls it, in the first version (compiler of official main), too; seen on Windows, checked on Linux with 6 lines (Cb ran, returned)

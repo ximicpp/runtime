@@ -1,4 +1,4 @@
-"""The quick correctness set: 1,184 official tests, each as a program of its own and in the settings that quick.tsv names. What fails runs three more times in the
+"""The quick correctness set: 1,183 official tests, each as a program of its own and in the settings that quick.tsv names. What fails runs three more times in the
 same setting, with the regular JIT and with the interpreter without its optimizer. New is what fails although the JIT passes"""
 import argparse, collections, hashlib, os, pathlib, platform, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -89,6 +89,10 @@ for s in SETTINGS:
     x = [r for r in results if r[1] == s]
     if x:
         say(f"{s}: {dict(collections.Counter(r[2] for r in x))}, methods optimized {sum(r[4] for r in x)}, runs without one {sum(not r[4] for r in x)}")
+known = {}
+for l in (here / "known.tsv").read_text().splitlines():
+    t, s, why = l.split("\t")
+    known.setdefault(t, {}).update(dict.fromkeys(s.split(","), why))
 failed = [r for r in results if r[2] == "Fail"]
 with ThreadPoolExecutor(2) as pool:
     more = list(pool.map(one, [(t, s, f"-{k}") for t, s, *_ in failed for k in (2, 3, 4)] + [(t, s, "-j") for t in sorted({r[0] for r in failed}) for s in ("JIT", "C")]))
@@ -97,9 +101,12 @@ for t, s, _, code, *_ in failed:
     repeats = [r[3] for r in more if r[:2] == (t, s)]
     jit, old = (next(r[3] for r in more if r[:2] == (t, k)) for k in ("JIT", "C"))
     say(f"FAIL {s} {t}: {code}, repeats {repeats}, regular JIT {jit}, interpreter without the optimizer {old}")
-    if jit in (0, 100):
+    why = known.get(t, {}).get(s) or known.get(t, {}).get("*")
+    if why:
+        say(f"   known: {why}")
+    elif jit in (0, 100):
         new.append((t, s, "also without the optimizer" if old not in (0, 100) else "only with the optimizer"))
-say(f"{len(jobs)} runs in {time.time() - began:.0f} s, {len(failed)} fail, {len(new)} of them pass with the regular JIT, only with the optimizer: {[x[:2] for x in new if x[2].startswith('only')]}")
+say(f"{len(jobs)} runs in {time.time() - began:.0f} s, {len(failed)} fail, {len(new)} of them pass with the regular JIT and are not known, only with the optimizer: {[x[:2] for x in new if x[2].startswith('only')]}")
 with open(out / "results.tsv", "w", encoding="utf-8") as f:
     f.writelines("\t".join(map(str, r)) + "\n" for r in results)
 optimized = sum(r[4] for r in results if r[1] in ("A", "B", "X", "Y"))

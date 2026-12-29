@@ -1,1 +1,12 @@
-[{"task":"pr3-measure-2","arch":"x64","os":"windows-2022"}]
+[{"task":"repair-check-release","arch":"x64","os":"windows-2022"},
+ {"task":"repair-check-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"repair-check-checked","arch":"x64","os":"windows-2022"},
+ {"task":"repair-check-checked","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18r-release","arch":"x64","os":"windows-2022"},
+ {"task":"next18r-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18r-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next18r-checked","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18r-quick-release","arch":"x64","os":"windows-2022"},
+ {"task":"next18r-quick-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18r-quick-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next18r-quick-checked","arch":"arm64","os":"windows-11-arm"}]
