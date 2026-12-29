@@ -4,6 +4,8 @@ import argparse, hashlib, os, pathlib, platform, re, shutil, subprocess, sys
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--only", default=".*")
+p.add_argument("--repeats", default="3")
 a = p.parse_args()
 here, repo, root, tests, kept = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve(), pathlib.Path(r"C:\main-root")
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -11,6 +13,8 @@ out.mkdir(parents=True, exist_ok=True)
 digest = lambda folder: hashlib.sha256((folder / "coreclr.dll").read_bytes()).hexdigest()[:16]
 if a.phase == "before":
     shutil.copytree(root, kept)
+    # Next to the build with the fixes, for jobs that keep their build
+    shutil.copytree(root, repo / "artifacts/bin/coreclr/main-root")
     print(f"RESULT: main is kept, coreclr.dll {digest(kept)}")
     sys.exit()
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", f"main {digest(kept)}, all {digest(root)}", flush=True)
@@ -38,7 +42,7 @@ def compiled(target, *arguments):
 compiled(managed / "MF/MFN.dll", "-target:library", here / "src/MFN.cs")
 compiled(managed / "MF/MF.dll", f"-r:{managed / 'MF/MFN.dll'}", here / "src/MF.cs")
 compiled(managed / "Runtime_137664/Runtime_137664.dll", here / "src/Main137664.cs", repo / "src/tests/JIT/Regression_ro_2/Runtime_137664.cs")
-lines, q = [], subprocess.Popen([sys.executable, "-u", str(here / "run.py"), "-j", str(os.cpu_count()), "-o", str(out / "out"), "--tests", str(managed), f"main={kept}", f"all={root}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+lines, q = [], subprocess.Popen([sys.executable, "-u", str(here / "run.py"), "-j", str(os.cpu_count()), "-r", a.repeats, "--only", a.only, "-o", str(out / "out"), "--tests", str(managed), f"main={kept}", f"all={root}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 for line in q.stdout:
     print(line, end="", flush=True)
     lines.append(line.rstrip())

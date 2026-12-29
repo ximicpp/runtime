@@ -183,7 +183,7 @@ jobs:
             C:\r\.dotnet
             !C:\r\artifacts\tests\coreclr\obj
           include-hidden-files: true
-          retention-days: 2
+          retention-days: 4
           compression-level: 3
       - name: Check with the fix
         timeout-minutes: 200
@@ -269,7 +269,7 @@ jobs:
         with:
           name: build-${{ matrix.job.keep }}-linux-${{ matrix.job.arch }}
           path: /home/runner/kept/build.tar.zst
-          retention-days: 2
+          retention-days: 4
           compression-level: 0
       - name: Check with the fix
         run: python3 run.py check-after $TASK

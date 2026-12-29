@@ -1,11 +1,6 @@
 [
  {
-  "task": "pr1-v4-list-1",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "pr1-v4-list-2",
+  "task": "backend-base-plain",
   "arch": "x64",
   "os": "windows-2022"
  }
