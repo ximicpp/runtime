@@ -128,7 +128,7 @@ if a.silent:
     last = (r.stdout.strip().splitlines() or ["no output"])[-1]
     print("=== silent.py", r.stdout[-6000:], "=== END", sep="\n", flush=True)
     print("SILENT:", last, flush=True)
-    if r.returncode or not re.match(r"\d+ runs, 0 different", last):
+    if r.returncode or not last.startswith("109 runs, 0 different"):
         early.append(f"silent.py: {last[:200]}")
 if early:
     result(f"these checks fail: {early}, {len(new)} of {count[2]} runs fail only here")

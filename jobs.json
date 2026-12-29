@@ -1,1 +1,3 @@
-[{"task":"read-once-18s-known","arch":"x64","os":"windows-2022"}]
+[{"task":"next18s-checked-arm64","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next18s-quick-checked-arm64","arch":"arm64","os":"windows-11-arm"},
+ {"task":"repair-check-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
