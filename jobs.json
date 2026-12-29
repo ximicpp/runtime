@@ -1,17 +1,12 @@
 [
  {
-  "task": "three-fixes",
-  "arch": "arm64",
-  "os": "macos-26"
+  "task": "three-fixes-moved",
+  "arch": "x64",
+  "os": "windows-2022"
  },
  {
-  "task": "three-fixes-stress-1",
+  "task": "three-fixes-moved",
   "arch": "arm64",
-  "os": "macos-26"
- },
- {
-  "task": "three-fixes-stress-2",
-  "arch": "arm64",
-  "os": "macos-26"
+  "os": "windows-11-arm"
  }
 ]
