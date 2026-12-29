@@ -5,6 +5,7 @@ import argparse, collections, hashlib, os, pathlib, platform, re, shutil, subpro
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--old", default="old")
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -41,7 +42,7 @@ def run(name, settings):
 
 OPTIMIZED = {"InterpMode": "1", "Interpreter": "*", "InterpTieredCompilation": "2", "InterpTieringThreshold": "1"}
 libraries = {"repaired": (root / LIBRARY).read_bytes()}
-objects, script, patch = repo / f"artifacts/obj/coreclr/windows.{arch}.{flavor}", repo / "artifacts/library.cmd", here / "old/263a2925b.patch"
+objects, script, patch = repo / f"artifacts/obj/coreclr/windows.{arch}.{flavor}", repo / "artifacts/library.cmd", here / a.old / "263a2925b.patch"
 script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" {LIBRARY[:-4]}\n')
 subprocess.run(["git", "apply", str(patch)], cwd=repo, check=True)
 r = subprocess.run(["cmd", "/d", "/c", str(script)], cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")

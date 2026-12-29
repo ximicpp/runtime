@@ -1,0 +1,154 @@
+diff --git a/src/coreclr/jit/arraylengths.cpp b/src/coreclr/jit/arraylengths.cpp
+index 30eec36dcb998bd0d0ec592e8c193ed1f2e4fb6f..cd2b32dd4f799a5ade28d6e719b2dc58b3e4f58b 100644
+--- a/src/coreclr/jit/arraylengths.cpp
++++ b/src/coreclr/jit/arraylengths.cpp
+@@ -32,11 +32,11 @@ class ArrayLengthRestorer
+         GenTreeArrLen* arrLength; // the value of the local with the length
+     };
+ 
+-    typedef JitHashTable<unsigned, JitSmallPrimitiveKeyFuncs<unsigned>, int> UseCounts;
++    typedef JitHashTable<uint64_t, JitLargePrimitiveKeyFuncs<uint64_t>, int> UseCounts;
+ 
+     Compiler*              m_compiler;
+     ArrayStack<Check>      m_checks;
+-    UseCounts              m_uses;   // the reads of the locals with a length that stay, by local number
++    UseCounts              m_uses;   // the uses of the locals with a length that stay
+     ArrayStack<Statement*> m_unused; // statements that hoisting leaves behind, they only name such a local
+ 
+ public:
+@@ -80,7 +80,7 @@ public:
+         for (int i = 0; i < m_unused.Height(); i++)
+         {
+             GenTree* const local = m_unused.Bottom(i)->GetRootNode();
+-            if (IsUnused(local))
++            if (m_uses[KeyOf(local)] == 0)
+             {
+                 local->gtBashToNOP();
+             }
+@@ -119,14 +119,12 @@ private:
+             return;
+         }
+         m_checks.Push({stmt, &check->gtOp2, array, value->AsArrLen()});
+-        m_uses.Set(length->AsLclVar()->GetLclNum(), 0, UseCounts::Overwrite);
++        m_uses.Set(KeyOf(length), 0, UseCounts::Overwrite);
+     }
+ 
+-    // Does nothing but the checks read this local? Its SSA numbers can't tell which store is still needed, because the
+-    // phases after the common subexpressions don't maintain them. So a single other read keeps all stores.
+-    bool IsUnused(GenTree* local)
++    static uint64_t KeyOf(GenTree* local)
+     {
+-        return m_uses[local->AsLclVarCommon()->GetLclNum()] == 0;
++        return ((uint64_t)local->AsLclVarCommon()->GetLclNum() << 32) | local->AsLclVarCommon()->GetSsaNum();
+     }
+ 
+     // The value that the only store of this SSA number writes, or null.
+@@ -193,8 +191,8 @@ private:
+             {
+                 for (GenTree* const node : stmt->TreeList())
+                 {
+-                    const bool isUse = node->OperIsAnyLocal() && !node->OperIs(GT_STORE_LCL_VAR);
+-                    int* const uses  = isUse ? m_uses.LookupPointer(node->AsLclVarCommon()->GetLclNum()) : nullptr;
++                    int* const uses =
++                        node->OperIs(GT_LCL_VAR, GT_PHI_ARG) ? m_uses.LookupPointer(KeyOf(node)) : nullptr;
+                     if (uses == nullptr)
+                     {
+                         continue;
+@@ -210,7 +208,7 @@ private:
+         }
+         for (int i = 0; i < m_checks.Height(); i++)
+         {
+-            m_uses[(*m_checks.BottomRef(i).length)->gtEffectiveVal()->AsLclVar()->GetLclNum()]--;
++            m_uses[KeyOf((*m_checks.BottomRef(i).length)->gtEffectiveVal())]--;
+         }
+     }
+ 
+@@ -220,13 +218,11 @@ private:
+         bool      keepStore = true;
+         while ((*use)->OperIs(GT_COMMA))
+         {
+-            // COMMA(STORE_LCL_VAR(len, ARR_LENGTH(arr)), len): nothing is left to store if this was the last use. Only
+-            // for common subexpressions, no use of a struct reads those.
++            // COMMA(STORE_LCL_VAR(len, ARR_LENGTH(arr)), len): nothing is left to store if this was the last use.
+             GenTree* const effect = (*use)->gtGetOp1();
+             GenTree* const value  = (*use)->gtGetOp2();
+             if (effect->OperIs(GT_STORE_LCL_VAR) && value->OperIs(GT_LCL_VAR) &&
+-                (effect->AsLclVar()->Data() == check.arrLength) &&
+-                m_compiler->lvaGetDesc(value->AsLclVar())->lvIsCSE && IsUnused(value))
++                (effect->AsLclVar()->Data() == check.arrLength) && (m_uses[KeyOf(value)] == 0))
+             {
+                 keepStore = false;
+                 break;
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..82d1baad42a3bceaf184e7dd9bff883736369b6d 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -1023,14 +1023,6 @@ static bool IsScaled(GenTree* node)
+            (node->OperIs(GT_CAST) && IsZeroExtension(node->AsCast()));
+ }
+ 
+-// IsOffset: Can this constant become the offset of an access? The instructions check only the base for null. If the constant
+-// is an address, for example of memory below 2 GB, the other operand is an index, which can be zero.
+-bool InterpCodeGen::IsOffset(GenTree* base, ssize_t offset)
+-{
+-    return FitsIn<int32_t>(offset) &&
+-           ((offset < 0) || varTypeIsGC(base) || !m_compiler->fgIsBigOffset((size_t)offset));
+-}
+-
+ //------------------------------------------------------------------------
+ // MatchAddr: Recognize an address. With mark set, the nodes that become part of the address are
+ // contained; everything else is left to the operands (base and index).
+@@ -1072,7 +1064,7 @@ bool InterpCodeGen::MatchAddr(GenTree* addr, AddrMode* am, bool mark, int32_t ro
+             GenTree* op1 = node->gtGetOp1();
+             GenTree* op2 = node->gtGetOp2();
+             int32_t  imm;
+-            if (IsImm(op2, &imm) && !op2->IsIconHandle() && IsOffset(op1, am->offset + imm))
++            if (IsImm(op2, &imm) && !op2->IsIconHandle() && FitsIn<int32_t>(am->offset + imm))
+             {
+                 inner[innerCount++] = node;
+                 am->offset += imm;
+@@ -1088,7 +1080,7 @@ bool InterpCodeGen::MatchAddr(GenTree* addr, AddrMode* am, bool mark, int32_t ro
+             ssize_t  extra  = 0;
+             GenTree* scaled = op2;
+             if (op2->OperIs(GT_ADD) && !op2->gtOverflow() && op2->TypeIs(TYP_LONG) && IsImm(op2->gtGetOp2(), &imm) &&
+-                IsOffset(op1, am->offset + imm))
++                FitsIn<int32_t>(am->offset + imm))
+             {
+                 extra  = imm;
+                 scaled = op2->gtGetOp1();
+@@ -1114,7 +1106,7 @@ bool InterpCodeGen::MatchAddr(GenTree* addr, AddrMode* am, bool mark, int32_t ro
+             // (base + constant) + index
+             node = op1;
+             if (node->OperIs(GT_ADD) && !node->gtOverflow() && IsImm(node->gtGetOp2(), &imm) &&
+-                !node->gtGetOp2()->IsIconHandle() && IsOffset(node->gtGetOp1(), am->offset + imm))
++                !node->gtGetOp2()->IsIconHandle() && FitsIn<int32_t>(am->offset + imm))
+             {
+                 inner[innerCount++] = node;
+                 am->offset += imm;
+@@ -9430,14 +9422,6 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+         OptimizeFlow();
+         RemoveRedundantCasts();
+         comp->fgLateLiveness();
+-#ifdef DEBUG
+-        VarSetOps::Iter iter(comp, comp->fgFirstBB->bbLiveIn);
+-        unsigned        varIndex = 0;
+-        while (iter.NextElem(&varIndex))
+-        {
+-            assert(!comp->lvaGetDescByTrackedIndex(varIndex)->lvIsCSE || !"A phase removed the value of a CSE");
+-        }
+-#endif
+         if (!comp->compJmpOpUsed) // GT_JMP uses all parameters
+         {
+             ForwardLocals();
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index 7a97fdde10f26593fa1af1e99e9c189a393b3a3a..5f0ad1e7fe7e1fb7421117bfab765e87fb7d0360 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -402,7 +402,6 @@ class InterpCodeGen
+ 
+     bool      IsImm(GenTree* node, int32_t* value);
+     AddrMode  GetAddr(GenTree* addr);
+-    bool      IsOffset(GenTree* base, ssize_t offset);
+     bool      MatchAddr(GenTree* addr, AddrMode* am, bool mark, int32_t root);
+     bool      TryDecomposeScaled(GenTree* node, AddrMode* am);
+ 

@@ -1,192 +1,30 @@
 {
   "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-  "mcj": {
-    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
-    "before": "RESULT: the problems are reproduced",
-    "after": "RESULT: all 9 checks pass"
-  },
-  "tiering": {
-    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
-    "before": "RESULT: the problem is reproduced, all 18 checks as expected",
-    "after": "RESULT: all 24 checks as expected"
-  },
-  "osr": {
-    "tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}],
-    "before": "RESULT: OSR methods are compiled in the foreground, all 52 checks as expected",
-    "after": "RESULT: all 202 checks as expected"
-  },
-  "osr-on-tiering": {
-    "tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}],
-    "before": "RESULT: both problems are reproduced, all 53 checks as expected",
-    "after": "RESULT: all 206 checks as expected"
-  },
-  "interp": {
-    "tests": [
-      {"dirs": ["JIT/interpreter"]},
-      {"dirs": ["JIT/Regression/JitBlue/Runtime_137666"], "standalone": true},
-      {"dirs": ["baseservices/exceptions/stackoverflow"]}
-    ],
-    "before": "RESULT: the problems are reproduced",
-    "after": "RESULT: all 20 checks pass"
-  },
-  "unhandled-136163": {
-    "tests": [{"dirs": ["baseservices/exceptions/unhandled"]}],
-    "before": "RESULT: the crash is reproduced",
-    "after": "RESULT: all 64 checks pass"
-  },
-  "r2r-in-memory": {
-    "tests": [{"dirs": ["readytorun/InMemoryAssembly", "readytorun/tests", "Loader/ExternalAssemblyProbe"]}],
-    "before": "RESULT: the code is not used, all 30 checks as expected",
-    "after": "RESULT: all 30 checks pass"
-  },
-  "queue-order": {
-    "tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}],
-    "before": "RESULT: the hot method waits for all other methods, all 62 checks as expected",
-    "after": "RESULT: all 312 checks pass"
-  },
-  "mcj-app-code": {
-    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
-    "before": "RESULT: the deadlock is reproduced",
-    "after": "RESULT: all 14 checks pass"
-  },
-  "mcj-app-code-in-memory": {
-    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
-    "before": "RESULT: the deadlock is reproduced",
-    "after": "RESULT: all 19 checks pass"
-  },
-  "crossgen-pgo": {
-    "tests": [{"dirs": ["JIT/opt/OSR"]}],
-    "before": "RESULT: the problem is reproduced, all 5 checks as expected",
-    "after": "RESULT: all 6 checks pass"
-  },
-  "interp-pr-fixes": {
-    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
-    "tests": [{"dirs": ["JIT/Directed/IL/TailCallToPInvoke", "Regressions/coreclr/DynamicMethodReuse"], "standalone": true}],
-    "before": "RESULT: all 8 checks as expected",
-    "after": "RESULT: all 8 checks pass"
-  },
-  "interp-pr-delegate": {
-    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
-    "first": 1,
-    "tests": [{"dirs": ["Regressions/coreclr/DynamicMethodReuse", "Interop/PInvoke", "Interop/SuppressGCTransition", "Interop/UnmanagedCallersOnly", "Interop/UnmanagedCallersOnlyBasic", "Interop/DllImportAttribute"],
-               "tree": true, "standalone": true}],
-    "before": "RESULT: all",
-    "after": "RESULT: all"
-  },
-  "interp-pr-release": {
-    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
-    "release": "clr.runtime",
-    "arguments": "/p:FeatureInterpreter=true",
-    "after": "RESULT: all 4 checks pass"
-  },
-  "interp-own-tests": {
-    "tests": [{"dirs": ["JIT/Regression_ro_2"]}],
-    "before": "RESULT: the problems are reproduced",
-    "after": "RESULT: all 15 checks pass"
-  },
-  "pgo-files": {
-    "tests": [{"dirs": ["JIT/PGO/TextProfile"]}],
-    "before": "RESULT: both problems are reproduced, all 7 checks as expected",
-    "after": "RESULT: all 8 checks pass"
-  },
-  "arm64-helper-ret": {
-    "tests": [{"dirs": ["readytorun/tests", "readytorun/crossgen2"]}],
-    "before": "RESULT: all",
-    "after": "RESULT: all"
-  },
-  "interp-jit": {
-    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
-    "release": "clr",
-    "arguments": "/p:FeatureInterpreter=true",
-    "after": "RESULT: all 19 checks pass; all "
-  },
-  "interp-jit-checked": {
-    "directory": "interp-jit",
-    "script": "interp-main",
-    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [
-      {"dirs": ["JIT/interpreter"], "tree": true},
-      {"dirs": ["JIT/Directed", "JIT/Regression"], "tree": true, "standalone": true}
-    ],
-    "after": "RESULT: all"
-  },
-  "interp-main-release": {
-    "directory": "interp-main",
-    "source": "https://github.com/ximicpp/runtime.git",
-    "base": "b1a85da029db4a70b4661b8416a99b50d6e6dcad",
-    "release": "clr",
-    "arguments": "/p:FeatureInterpreter=true",
-    "after": "RESULT: all"
-  },
-  "interp-main-checked": {
-    "directory": "interp-main",
-    "source": "https://github.com/ximicpp/runtime.git",
-    "base": "9810557915864316a0c4a55a5ed82e89df21f00b",
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [
-      {"dirs": ["JIT/interpreter"], "tree": true},
-      {"dirs": ["JIT/Directed", "JIT/Regression", "JIT/Regression_2", "JIT/Regression_3", "JIT/Regression_ro_2", "Regressions/coreclr/DynamicMethodReuse", "Regressions/coreclr/InterpreterDispatchCache"], "tree": true, "standalone": true}
-    ],
-    "after": "RESULT: all"
-  },
-  "interp-main-first": {
-    "directory": "interp-main",
-    "source": "https://github.com/ximicpp/runtime.git",
-    "base": "9810557915864316a0c4a55a5ed82e89df21f00b",
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [
-      {"dirs": ["JIT/interpreter"], "tree": true},
-      {"dirs": ["Regressions/coreclr/DynamicMethodReuse", "Regressions/coreclr/InterpreterDispatchCache"], "tree": true, "standalone": true}
-    ],
-    "verify": ["--timeout", "120", "--skip-il"],
-    "after": "RESULT: all"
-  },
-  "interp-main-regression": {
-    "directory": "interp-main",
-    "source": "https://github.com/ximicpp/runtime.git",
-    "base": "b1a85da029db4a70b4661b8416a99b50d6e6dcad",
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [
-      {"dirs": ["JIT/Regression_2", "JIT/Regression_3", "JIT/Regression_9", "JIT/Regression_o_1", "JIT/Regression_o_2", "JIT/Regression_o_3",
-                "JIT/Regression_ro_1", "JIT/Regression_ro_2", "async"], "tree": true, "standalone": true}
-    ],
-    "after": "RESULT: all"
-  },
-  "interp-main-native": {
-    "directory": "interp-main",
-    "source": "https://github.com/ximicpp/runtime.git",
-    "base": "b1a85da029db4a70b4661b8416a99b50d6e6dcad",
-    "release": "clr.runtime+clr.jit+clr.interpjit",
-    "arguments": "/p:FeatureInterpreter=true",
-    "after": "RESULT: all"
-  },
-  "lookahead": {
-    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [
-      {
-        "dirs": [
-          "JIT/Directed",
-          "JIT/Regression",
-          "baseservices/TieredCompilation"
-        ],
-        "tree": true,
-        "standalone": true
-      }
-    ],
-    "after": "RESULT: all"
-  },
+  "mcj": {"tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: the problems are reproduced", "after": "RESULT: all 9 checks pass"},
+  "tiering": {"tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: the problem is reproduced, all 18 checks as expected", "after": "RESULT: all 24 checks as expected"},
+  "osr": {"tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}], "before": "RESULT: OSR methods are compiled in the foreground, all 52 checks as expected", "after": "RESULT: all 202 checks as expected"},
+  "osr-on-tiering": {"tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}], "before": "RESULT: both problems are reproduced, all 53 checks as expected", "after": "RESULT: all 206 checks as expected"},
+  "interp": {"tests": [{"dirs": ["JIT/interpreter"]}, {"dirs": ["JIT/Regression/JitBlue/Runtime_137666"], "standalone": true}, {"dirs": ["baseservices/exceptions/stackoverflow"]}], "before": "RESULT: the problems are reproduced", "after": "RESULT: all 20 checks pass"},
+  "unhandled-136163": {"tests": [{"dirs": ["baseservices/exceptions/unhandled"]}], "before": "RESULT: the crash is reproduced", "after": "RESULT: all 64 checks pass"},
+  "r2r-in-memory": {"tests": [{"dirs": ["readytorun/InMemoryAssembly", "readytorun/tests", "Loader/ExternalAssemblyProbe"]}], "before": "RESULT: the code is not used, all 30 checks as expected", "after": "RESULT: all 30 checks pass"},
+  "queue-order": {"tests": [{"dirs": ["JIT/opt/OSR", "baseservices/TieredCompilation"]}], "before": "RESULT: the hot method waits for all other methods, all 62 checks as expected", "after": "RESULT: all 312 checks pass"},
+  "mcj-app-code": {"tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: the deadlock is reproduced", "after": "RESULT: all 14 checks pass"},
+  "mcj-app-code-in-memory": {"tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: the deadlock is reproduced", "after": "RESULT: all 19 checks pass"},
+  "crossgen-pgo": {"tests": [{"dirs": ["JIT/opt/OSR"]}], "before": "RESULT: the problem is reproduced, all 5 checks as expected", "after": "RESULT: all 6 checks pass"},
+  "interp-pr-fixes": {"base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e", "tests": [{"dirs": ["JIT/Directed/IL/TailCallToPInvoke", "Regressions/coreclr/DynamicMethodReuse"], "standalone": true}], "before": "RESULT: all 8 checks as expected", "after": "RESULT: all 8 checks pass"},
+  "interp-pr-delegate": {"base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e", "first": 1, "tests": [{"dirs": ["Regressions/coreclr/DynamicMethodReuse", "Interop/PInvoke", "Interop/SuppressGCTransition", "Interop/UnmanagedCallersOnly", "Interop/UnmanagedCallersOnlyBasic", "Interop/DllImportAttribute"], "tree": true, "standalone": true}], "before": "RESULT: all", "after": "RESULT: all"},
+  "interp-pr-release": {"base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e", "release": "clr.runtime", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all 4 checks pass"},
+  "interp-own-tests": {"tests": [{"dirs": ["JIT/Regression_ro_2"]}], "before": "RESULT: the problems are reproduced", "after": "RESULT: all 15 checks pass"},
+  "pgo-files": {"tests": [{"dirs": ["JIT/PGO/TextProfile"]}], "before": "RESULT: both problems are reproduced, all 7 checks as expected", "after": "RESULT: all 8 checks pass"},
+  "arm64-helper-ret": {"tests": [{"dirs": ["readytorun/tests", "readytorun/crossgen2"]}], "before": "RESULT: all", "after": "RESULT: all"},
+  "interp-jit": {"base": "ee358105ac01d75539f3b08a5afd8230664af4ff", "release": "clr", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all 19 checks pass; all "},
+  "interp-jit-checked": {"directory": "interp-jit", "script": "interp-main", "base": "ee358105ac01d75539f3b08a5afd8230664af4ff", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["JIT/Directed", "JIT/Regression"], "tree": true, "standalone": true}], "after": "RESULT: all"},
+  "interp-main-release": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "b1a85da029db4a70b4661b8416a99b50d6e6dcad", "release": "clr", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"},
+  "interp-main-checked": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "9810557915864316a0c4a55a5ed82e89df21f00b", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["JIT/Directed", "JIT/Regression", "JIT/Regression_2", "JIT/Regression_3", "JIT/Regression_ro_2", "Regressions/coreclr/DynamicMethodReuse", "Regressions/coreclr/InterpreterDispatchCache"], "tree": true, "standalone": true}], "after": "RESULT: all"},
+  "interp-main-first": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "9810557915864316a0c4a55a5ed82e89df21f00b", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["Regressions/coreclr/DynamicMethodReuse", "Regressions/coreclr/InterpreterDispatchCache"], "tree": true, "standalone": true}], "verify": ["--timeout", "120", "--skip-il"], "after": "RESULT: all"},
+  "interp-main-regression": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "b1a85da029db4a70b4661b8416a99b50d6e6dcad", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["JIT/Regression_2", "JIT/Regression_3", "JIT/Regression_9", "JIT/Regression_o_1", "JIT/Regression_o_2", "JIT/Regression_o_3", "JIT/Regression_ro_1", "JIT/Regression_ro_2", "async"], "tree": true, "standalone": true}], "after": "RESULT: all"},
+  "interp-main-native": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "b1a85da029db4a70b4661b8416a99b50d6e6dcad", "release": "clr.runtime+clr.jit+clr.interpjit", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"},
+  "lookahead": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["JIT/Directed", "JIT/Regression", "baseservices/TieredCompilation"], "tree": true, "standalone": true}], "after": "RESULT: all"},
   "mcj-own-contexts-2": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "tests": [{"dirs": ["baseservices/TieredCompilation"], "standalone": true}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all 10 checks pass"},
   "mcj-in-memory-2": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "tests": [{"dirs": ["baseservices/TieredCompilation"], "standalone": true}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all 10 checks pass"},
   "interp-1101-own": {"directory": "interp-1101", "source": "https://github.com/ximicpp/runtime.git", "base": "244afa6302d673152a5d1d3ee23ce138e17cba88", "release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release /p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["Regressions/coreclr/DynamicMethodReuse", "baseservices/exceptions/unittests", "baseservices/exceptions/stackoverflow", "baseservices/exceptions/unhandled", "async", "JIT/Directed", "JIT/CodeGenBringUpTests", "JIT/PGO", "JIT/Stress", "JIT/superpmi", "JIT/BBT", "JIT/RyuJIT"], "tree": true, "standalone": true}], "verify": ["--timeout", "900"], "after": "RESULT: all", "script": "interp-main", "test_arguments": ["-priority1"]},
@@ -212,91 +50,21 @@
   "mcj-both": {"source": "https://github.com/ximicpp/runtime.git", "base": "9e1f34896f56037c52c040d31e80c594945c7b0f", "tests": [{"dirs": ["baseservices/TieredCompilation"], "standalone": true}], "before": "RESULT: all 10 checks pass", "after": "RESULT: all 18 checks pass"},
   "cc-service": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "lookahead-apps": {"base": "6187f102561d44f43e3e5aec855c8add871d4c2a", "release": "clr.runtime+clr.corelib+clr.nativecorelib+clr.tools", "after": "RESULT: all"},
-  "lookahead-time": {
-    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-    "release": "clr",
-    "after": "RESULT: all"
-  },
-  "interp-same-try": {
-    "base": "fbef21b333ace758a94592b5347367da462baf37",
-    "tests": [{"dirs": ["JIT/interpreter"]}],
-    "before": "RESULT: the problem is reproduced",
-    "after": "RESULT: all 7 checks pass"
-  },
-  "interp-call-exceptions": {
-    "base": "fbef21b333ace758a94592b5347367da462baf37",
-    "tests": [{"dirs": ["JIT/interpreter"]}],
-    "before": "RESULT: the problem is reproduced",
-    "after": "RESULT: all 7 checks pass"
-  },
-  "interp-stind-extend": {
-    "base": "fbef21b333ace758a94592b5347367da462baf37",
-    "tests": [{"dirs": ["JIT/interpreter"]}],
-    "before": "RESULT: the problem is reproduced",
-    "after": "RESULT: all 9 checks pass"
-  },
-  "interp-same-try-cases": {
-    "base": "fbef21b333ace758a94592b5347367da462baf37",
-    "tests": [{"dirs": ["JIT/interpreter"]}],
-    "before": "RESULT: the problems are reproduced",
-    "after": "RESULT: all 8 checks pass"
-  },
-  "interp-exceptions": {
-    "base": "fbef21b333ace758a94592b5347367da462baf37",
-    "tests": [{"dirs": ["JIT/interpreter"]}],
-    "before": "RESULT: the problems are reproduced",
-    "after": "RESULT: all 16 checks pass"
-  },
-  "mcj-missing": {
-    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
-    "before": "RESULT: the problem is reproduced",
-    "after": "RESULT: all"
-  },
-  "mcj-missing-4": {
-    "release": "clr+libs",
-    "configuration": "Checked",
-    "arguments": "/p:LibrariesConfiguration=Release",
-    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
-    "after": "RESULT: all 10 checks pass"
-  },
-  "mcj-late-11": {
-    "base": "ee358105ac01d75539f3b08a5afd8230664af4ff",
-    "tests": [{"dirs": ["baseservices/TieredCompilation"]}],
-    "before": "RESULT: the problem is reproduced",
-    "after": "RESULT: all"
-  },
-  "tiering-time": {
-    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-    "release": "clr",
-    "verify": ["--scale", "0.7"],
-    "after": "RESULT: all"
-  },
-  "tiering-fixes": {
-    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-    "release": "clr",
-    "after": "RESULT: all"
-  },
-  "osr-choice": {
-    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-    "release": "clr",
-    "after": "RESULT: all"
-  },
-  "nested-filter-gc": {
-    "base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e",
-    "tests": [{"dirs": ["baseservices/exceptions/unittests", "JIT/interpreter"], "standalone": true}],
-    "before": "RESULT: the crash is reproduced",
-    "after": "RESULT: all 9 checks pass"
-  },
-  "lookahead-prob": {
-    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-    "release": "clr",
-    "after": "RESULT: all"
-  },
-  "lookahead-why": {
-    "base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f",
-    "release": "clr",
-    "after": "RESULT: all"
-  },
+  "lookahead-time": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
+  "interp-same-try": {"base": "fbef21b333ace758a94592b5347367da462baf37", "tests": [{"dirs": ["JIT/interpreter"]}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all 7 checks pass"},
+  "interp-call-exceptions": {"base": "fbef21b333ace758a94592b5347367da462baf37", "tests": [{"dirs": ["JIT/interpreter"]}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all 7 checks pass"},
+  "interp-stind-extend": {"base": "fbef21b333ace758a94592b5347367da462baf37", "tests": [{"dirs": ["JIT/interpreter"]}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all 9 checks pass"},
+  "interp-same-try-cases": {"base": "fbef21b333ace758a94592b5347367da462baf37", "tests": [{"dirs": ["JIT/interpreter"]}], "before": "RESULT: the problems are reproduced", "after": "RESULT: all 8 checks pass"},
+  "interp-exceptions": {"base": "fbef21b333ace758a94592b5347367da462baf37", "tests": [{"dirs": ["JIT/interpreter"]}], "before": "RESULT: the problems are reproduced", "after": "RESULT: all 16 checks pass"},
+  "mcj-missing": {"tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all"},
+  "mcj-missing-4": {"release": "clr+libs", "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release", "tests": [{"dirs": ["baseservices/TieredCompilation"]}], "after": "RESULT: all 10 checks pass"},
+  "mcj-late-11": {"base": "ee358105ac01d75539f3b08a5afd8230664af4ff", "tests": [{"dirs": ["baseservices/TieredCompilation"]}], "before": "RESULT: the problem is reproduced", "after": "RESULT: all"},
+  "tiering-time": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "verify": ["--scale", "0.7"], "after": "RESULT: all"},
+  "tiering-fixes": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
+  "osr-choice": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
+  "nested-filter-gc": {"base": "ba7e71b3cf9c1489c4fe0d96563e12be3312be7e", "tests": [{"dirs": ["baseservices/exceptions/unittests", "JIT/interpreter"], "standalone": true}], "before": "RESULT: the crash is reproduced", "after": "RESULT: all 9 checks pass"},
+  "lookahead-prob": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
+  "lookahead-why": {"base": "8259517f7e74a75c7d175cabe0e2fb3ef485fb1f", "release": "clr", "after": "RESULT: all"},
   "r46-main-build": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "c623110855ba883b43c253139e6eb16bd5fc8168", "release": "clr+clr.interpjit", "configuration": "Checked", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"},
   "r46-1101-build": {"directory": "interp-main", "source": "https://github.com/ximicpp/runtime.git", "base": "9129c693b3e5ee5ee55ecff1508b30e725a605d9", "release": "clr+clr.interpjit", "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "after": "RESULT: all"},
   "sequential-base-class": {"base": "fbef21b333ace758a94592b5347367da462baf37", "after_build": "clr.tools", "tests": [{"dirs": ["readytorun/fieldlayout"], "standalone": true}], "before": "RESULT: the bug is reproduced", "after": "RESULT: all checks pass"},
@@ -1096,7 +864,10 @@
   "pure7-p-clang20": {"directory": "pure7", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "tree": "73abb45bb6e3c0618b433d13aceba019387ae3a6", "release": "clr+clr.interpjit+libs", "after": "RESULT: all", "test_arguments": ["-priority1"], "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release /p:FeatureInterpreter=true", "cmake": "-DFEATURE_JIT_AS_INTERP_BACKEND=1", "interpreter": false, "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["async"], "tree": true, "standalone": true}], "verify": ["--silent", "--first", "--only", "^JIT\\.interpreter|^async", "--at-least", "60", "--modes", "own,count,full,debug,osr1,osr3"], "clang": 20},
   "pure7-d-clang20": {"directory": "pure7", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "tree": "73abb45bb6e3c0618b433d13aceba019387ae3a6", "release": "clr+clr.interpjit+libs", "after": "RESULT: all", "test_arguments": ["-priority1"], "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release /p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["async"], "tree": true, "standalone": true}], "verify": ["--silent", "--both", "--first", "--only", "^JIT\\.interpreter|^async", "--at-least", "60", "--modes", "asis,own,count,full,debug,osr1,osr3"], "clang": 20},
   "read-once-18s-known": {"directory": "r47-18s", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter/Optimizer"], "tree": true}], "verify": ["--settings", "", "--known"], "tree": "f509eb12cd07ea0f8c168d4f6c01d8d6ca4cc5d6", "script": "read-once"},
-  "next18s-checked-arm64": {"directory": "r47-18s-arm64", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release /p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["async"], "tree": true, "standalone": true}], "verify": ["--timeout", "600", "--jobs", "4", "--all-modes", "--skip-il", "--checked", "default,new-background,osr7,sync40,sync60,syncE0", "--osr-proof", "--folders", "JIT/interpreter,async"], "tree": "54b7fc32163fcb3045d8d0f7ccb84d9906f21b9f", "script": "r47-final"},
-  "next18s-quick-checked-arm64": {"directory": "r47-18s-quick-arm64", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release /p:FeatureInterpreter=true", "tests": [{"projects": ["JIT/interpreter/InterpreterTester.csproj"], "standalone": true}], "verify": [], "tree": "a8a1edda92c5c4ad04b59151d18e4f4fea25ebbe", "script": "r47-quick"},
-  "repair-check-checked-arm64": {"directory": "r47-18s-arm64", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release /p:FeatureInterpreter=true", "tests": [{"projects": ["GC/API/GC/Collect.csproj", "GC/API/GC/Collect0.csproj", "GC/API/GC/GetGeneration.csproj"], "standalone": true}], "verify": [], "tree": "54b7fc32163fcb3045d8d0f7ccb84d9906f21b9f", "script": "repair-check"}
+  "next18t-release": {"directory": "r47-18t", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["async"], "tree": true, "standalone": true}], "verify": ["--timeout", "600", "--jobs", "4", "--all-modes", "--skip-il", "--checked", "default,new-background,osr7,sync40,sync60,syncE0", "--osr-proof", "--folders", "JIT/interpreter,async"], "tree": "7932d395ac9fc3cec1667954a1b4b78c631d4c22", "script": "r47-final"},
+  "next18t-checked": {"directory": "r47-18t", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Checked", "arguments": "/p:LibrariesConfiguration=Release /p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter"], "tree": true}, {"dirs": ["async"], "tree": true, "standalone": true}], "verify": ["--timeout", "600", "--jobs", "4", "--all-modes", "--skip-il", "--checked", "default,new-background,osr7,sync40,sync60,syncE0", "--osr-proof", "--folders", "JIT/interpreter,async"], "tree": "7932d395ac9fc3cec1667954a1b4b78c631d4c22", "script": "r47-final"},
+  "next18t-quick-release": {"directory": "r47-18t-quick", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "tests": [{"projects": ["JIT/interpreter/InterpreterTester.csproj"], "standalone": true}], "verify": [], "tree": "740fcf757232ea92041d1d903fd50b43daca0677", "script": "r47-quick"},
+  "repair-check-final": {"directory": "r47-18t", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "tests": [{"projects": ["GC/API/GC/Collect.csproj", "GC/API/GC/Collect0.csproj", "GC/API/GC/GetGeneration.csproj"], "standalone": true}], "verify": ["--old", "old-final"], "tree": "7932d395ac9fc3cec1667954a1b4b78c631d4c22", "script": "repair-check"},
+  "read-once-18t-known": {"directory": "r47-18t", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter/Optimizer"], "tree": true}], "verify": ["--settings", "", "--known"], "tree": "7932d395ac9fc3cec1667954a1b4b78c631d4c22", "script": "read-once"},
+  "vector-disasm": {"directory": "r47-18t", "source": "https://github.com/dotnet/runtimelab.git", "base": "6372d82b54d10f39a20488d6373bdc46704e7017", "release": "clr+clr.interpjit+libs", "after": "RESULT: all right", "test_arguments": ["-priority1"], "configuration": "Release", "arguments": "/p:FeatureInterpreter=true", "tests": [{"dirs": ["JIT/interpreter/Optimizer"], "tree": true}], "verify": [], "tree": "7932d395ac9fc3cec1667954a1b4b78c631d4c22", "script": "vector-disasm"}
 }

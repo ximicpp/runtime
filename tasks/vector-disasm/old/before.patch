@@ -1,0 +1,125 @@
+diff --git a/src/coreclr/vm/interpvectorops.inl b/src/coreclr/vm/interpvectorops.inl
+index 8afd6b7991e03e64a3e55aa294883edd4b221825..1a894dca6ae5c23c0f636e2a2940596106ba38db 100644
+--- a/src/coreclr/vm/interpvectorops.inl
++++ b/src/coreclr/vm/interpvectorops.inl
+@@ -11,7 +11,6 @@
+ #define _INTERPVECTOROPS_INL_
+ 
+ #include "interpvectorops.h"
+-#include <atomic>
+ 
+ #ifdef _MSC_VER
+ // common.h makes each memcpy a real call, but Load needs one for each element
+@@ -44,31 +43,13 @@ namespace
+ 
+     template <typename T> constexpr bool IsFloating = std::is_floating_point<T>::value;
+ 
+-    // Another thread may write to an operand in memory, so each element has to be loaded only once. MSVC loads what memcpy has
+-    // copied again when it is used. It can't do that across a fence. The other compilers have asm statements where they need them.
+-    FORCEINLINE void DontLoadAgain()
+-    {
+-#ifndef __GNUC__
+-        std::atomic_signal_fence(std::memory_order_acquire);
+-#endif
+-    }
+-
+     template <typename T> T Load(const void* address, size_t index)
+     {
+         T value;
+         memcpy(&value, (const uint8_t*)address + index * sizeof(T), sizeof(T));
+-        DontLoadAgain();
+         return value;
+     }
+ 
+-    template <typename TResult, typename T> TResult BitCast(T value)
+-    {
+-        static_assert(sizeof(TResult) == sizeof(T));
+-        TResult result;
+-        memcpy(&result, &value, sizeof(T));
+-        return result;
+-    }
+-
+     // Unlike std::sqrt, the builtin never sets errno, so it is always just an instruction
+     template <typename T> T SquareRoot(T value)
+     {
+@@ -101,10 +82,10 @@ namespace
+         if constexpr (IsFloating<T>)
+         {
+             using U       = typename UnsignedOfSize<sizeof(T)>::Type;
+-            const U    xBits = BitCast<U>(x);
+-            const U    yBits = BitCast<U>(y);
++            const U    xBits = Load<U>(&x, 0);
++            const U    yBits = Load<U>(&y, 0);
+             const U    zeros = IsMax ? (xBits & yBits) : (xBits | yBits); // the right zero if both are zero
+-            const T    zero  = BitCast<T>(zeros);
++            const T    zero  = Load<T>(&zeros, 0);
+             const T    other = (IsMax ? (x > y) : (x < y)) ? x : y;
+             return (x != x) ? x : (x == y) ? zero : other;
+         }
+@@ -305,7 +286,6 @@ namespace
+         }
+ #endif
+         memcpy(elements, operand, TPart::value);
+-        DontLoadAgain();
+     }
+ 
+     // Writes the elements of a result. The next instruction usually reads all of them at once. It would have to wait if they had
+@@ -519,7 +499,6 @@ namespace
+         T x[Count], y[Count];
+         memcpy(x, a, Size);
+         memcpy(y, b, Size);
+-        DontLoadAgain();
+         for (size_t i = 0; i < Count; i++)
+         {
+             x[i] = map(x[i], y[i]);
+@@ -595,7 +574,6 @@ namespace
+                 T x[Count], y[Count];
+                 memcpy(x, a + offset, Size);
+                 memcpy(y, b + offset, Size);
+-                DontLoadAgain();
+                 U masks[Count];
+                 for (size_t i = 0; i < Count; i++)
+                 {
+@@ -670,8 +648,6 @@ namespace
+         __asm__("" : "+x"(value));
+ #elif defined(__GNUC__) && defined(TARGET_ARM64)
+         __asm__("" : "+w"(value));
+-#else
+-        DontLoadAgain();
+ #endif
+     }
+ 
+@@ -806,7 +782,6 @@ namespace
+                     // Only one instruction uses each row, so the rows can stay in memory
+                     Float4 matrix[4];
+                     memcpy(matrix, b, sizeof(matrix));
+-                    DontLoadAgain();
+                     result = TransformVector<IsFused, TPart::value / 4, op == Op::TransformNormal>(a, matrix);
+                 }
+                 KeepInRegister(result);
+@@ -887,14 +862,14 @@ namespace
+         }
+         else if constexpr (op == Op::Create)
+         {
+-            const T value = Load<T>(a, 0);
++            const T value = *(const T*)a;
+             ForEachPart<T, IsWide>(size, [&](uint32_t offset, auto partSize) INLINE_LAMBDA {
+                 CreatePart<decltype(partSize)>(r + offset, value);
+             });
+         }
+         else if constexpr (op == Op::MultiplyScalar)
+         {
+-            const T factor = Load<T>(b, 0);
++            const T factor = *(const T*)b;
+             ForEachPart<T, IsWide, IsWide ? 64 : 32>(size, [&](uint32_t offset, auto partSize) INLINE_LAMBDA {
+                 MultiplyPart<decltype(partSize)>(r + offset, a + offset, factor);
+             });
+@@ -989,7 +964,7 @@ namespace
+             int32_t shift = 0;
+             if constexpr ((op == Op::ShiftLeft) || (op == Op::ShiftRight))
+             {
+-                shift = Load<int32_t>(b, 0) & (sizeof(T) * 8 - 1);
++                shift = *(const int32_t*)b & (sizeof(T) * 8 - 1);
+             }
+             ForEachPart<T, IsWide, IsWide ? 64 : 32>(size, [&](uint32_t offset, auto partSize) INLINE_LAMBDA {
+                 Elements<op, T, decltype(partSize)>(r + offset, a + offset, b + offset, c + offset, shift);
