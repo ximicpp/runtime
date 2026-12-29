@@ -1,37 +1,24 @@
 [
  {
-  "task": "three-fixes",
+  "task": "three-fixes-part-keep",
   "arch": "x64",
-  "os": "windows-2022"
+  "os": "windows-2022",
+  "keep": "three-fixes"
  },
  {
-  "task": "three-fixes-stress-1",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "three-fixes-stress-2",
-  "arch": "x64",
-  "os": "windows-2022"
- },
- {
-  "task": "three-fixes-x86",
-  "arch": "x86",
-  "os": "windows-2022"
- },
- {
-  "task": "three-fixes",
+  "task": "three-fixes-part-keep",
   "arch": "arm64",
-  "os": "windows-11-arm"
+  "os": "windows-11-arm",
+  "keep": "three-fixes"
  },
  {
-  "task": "three-fixes-stress-1",
+  "task": "machine",
   "arch": "arm64",
-  "os": "windows-11-arm"
+  "os": "macos-26"
  },
  {
-  "task": "three-fixes-stress-2",
+  "task": "machine",
   "arch": "arm64",
-  "os": "windows-11-arm"
+  "os": "macos-15"
  }
 ]

@@ -6,6 +6,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--part", required=True)
+p.add_argument("--only", help="only these settings, a regular expression")
 a = p.parse_args()
 here, root, tests, kept = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve(), pathlib.Path(r"C:\main-root")
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -22,8 +23,13 @@ if a.part in ("plain", "x86"):
     roots.insert(0, f"main={kept}")
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", *(f"{r} coreclr.dll {digest(pathlib.Path(r.split('=')[1]))}" for r in roots), flush=True)
 TESTER, FILTER, SLOTS = "JIT/interpreter/InterpreterTester/InterpreterTester.cmd", "baseservices/exceptions/unittests/CollectInFilter/CollectInFilter.cmd", "one/Runtime_137662/Runtime_137662.cmd"
-names = {"plain": (TESTER, FILTER, SLOTS), "stress-tester": (TESTER,), "stress-rest": (FILTER, SLOTS), "x86": (FILTER,)}[a.part]
+names = {"plain": (TESTER, FILTER, SLOTS), "stress-tester": (TESTER,), "stress-rest": (FILTER, SLOTS), "stress": (TESTER, FILTER, SLOTS), "x86": (FILTER,)}[a.part]
 wanted = {"plain": "(?i)(?!.*gcstress).*", "x86": "(?i)(?!.*interp).*"}.get(a.part, "(?i).*gcstress.*")
+wanted = a.only or wanted
+project = pathlib.Path(a.repo) / "src/tests/Common/testenvironment.proj"
+if not project.exists():  # with the build of another job there are no sources, this is the file of the same commit
+    project.parent.mkdir(parents=True)
+    shutil.copy2(here / project.name, project)
 if SLOTS in names:
     folder = (tests / SLOTS).parent
     shutil.copytree(next(f for f in sorted((tests / "JIT/Regression_ro_2").rglob("Regression_ro_2.cmd")) if "obj" not in f.parts).parent, folder)
