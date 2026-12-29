@@ -1,2 +1,2 @@
-[{"task":"pure8-asz-gc","arch":"arm64","os":"windows-11-arm"},
- {"task":"r47-order","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"throw-null","arch":"x64","os":"windows-2022"},
+ {"task":"throw-null","arch":"arm64","os":"windows-11-arm"}]

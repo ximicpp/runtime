@@ -1,0 +1,98 @@
+diff --git a/src/coreclr/vm/jithelpers.cpp b/src/coreclr/vm/jithelpers.cpp
+index bd3e1c1f6..07057b91a 100644
+--- a/src/coreclr/vm/jithelpers.cpp
++++ b/src/coreclr/vm/jithelpers.cpp
+@@ -670,11 +670,11 @@ FCIMPL2(void, IL_Throw_Impl,  Object* obj, TransitionBlock* transitionBlock)
+ 
+     FC_CAN_TRIGGER_GC();
+ 
++    INSTALL_RESUME_AFTER_CATCH_HANDLER_WITH_CONTEXT(exceptionFrame.GetContext(), READ_SSP());
+     if (oref == 0)
+         DispatchManagedException(kNullReferenceException);
+ 
+     NormalizeThrownObject(&oref);
+-    INSTALL_RESUME_AFTER_CATCH_HANDLER_WITH_CONTEXT(exceptionFrame.GetContext(), READ_SSP());
+     DispatchManagedException(oref, exceptionFrame.GetContext());
+     UNINSTALL_RESUME_AFTER_CATCH_HANDLER_WITH_CONTEXT;
+ 
+diff --git a/src/tests/baseservices/exceptions/unittests/ThrowNullFromCompiledCode.cs b/src/tests/baseservices/exceptions/unittests/ThrowNullFromCompiledCode.cs
+new file mode 100644
+index 000000000..e83092d02
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/ThrowNullFromCompiledCode.cs
+@@ -0,0 +1,55 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++// A compiled method throws a null reference, and an interpreted method catches the NullReferenceException.
++public class ThrowNullFromCompiledCode
++{
++    private static int s_finallyCount;
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        // Compile Throw before the first interpreted method, because DOTNET_Interpreter also applies to the methods of that
++        // assembly that are compiled later.
++        Assert.Throws<NullReferenceException>(() => Throw(null));
++        Assert.Throws<InvalidOperationException>(() => Throw(new InvalidOperationException()));
++        Assert.Equal(2, s_finallyCount);
++
++        Assert.Equal(typeof(InvalidOperationException), InterpretedCatch(new InvalidOperationException()));
++        Assert.Equal(typeof(NullReferenceException), InterpretedCatch(null));
++        Assert.Equal(4, s_finallyCount);
++    }
++
++    // DOTNET_Interpreter has this name
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static Type InterpretedCatch(Exception exception)
++    {
++        try
++        {
++            Throw(exception);
++        }
++        catch (Exception e)
++        {
++            return e.GetType();
++        }
++
++        return null;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static void Throw(Exception exception)
++    {
++        try
++        {
++            throw exception;
++        }
++        finally
++        {
++            s_finallyCount++;
++        }
++    }
++}
+diff --git a/src/tests/baseservices/exceptions/unittests/ThrowNullFromCompiledCode.csproj b/src/tests/baseservices/exceptions/unittests/ThrowNullFromCompiledCode.csproj
+new file mode 100644
+index 000000000..366c71542
+--- /dev/null
++++ b/src/tests/baseservices/exceptions/unittests/ThrowNullFromCompiledCode.csproj
+@@ -0,0 +1,14 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="InterpretedCatch" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="ThrowNullFromCompiledCode.cs" />
++  </ItemGroup>
++</Project>
