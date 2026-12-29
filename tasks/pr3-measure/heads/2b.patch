@@ -1,0 +1,245 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 405ded5052564ff1842a663f1ab0c8e04596362a..78fa50c1400f15c7889810cae08d0107f0812683 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -109,12 +109,11 @@ void InterpCodeGen::EmitBranchTarget(int32_t instrOffset, BasicBlock* target)
+ // TypeIndex: Get the position of a type in a group of instructions like INTOP_ADD_I4, _I8, _R4, _R8.
+ //
+ // Notes:
+-//   A small integer is an int on the stack.
+-//   TODO-Interp: references and structs are not supported yet.
++//   TODO-Interp: small integers, references and structs are not supported yet.
+ //
+ unsigned InterpCodeGen::TypeIndex(var_types type)
+ {
+-    switch (genActualType(type))
++    switch (type)
+     {
+         case TYP_INT:
+             return 0;
+@@ -189,7 +188,7 @@ int32_t InterpCodeGen::DefineValue(GenTree* node)
+ //
+ int32_t InterpCodeGen::UseValue(GenTree* node, var_types type)
+ {
+-    if (genActualType(node) != type)
++    if (!node->TypeIs(type))
+     {
+         Bailout("operand of another type");
+     }
+@@ -238,7 +237,7 @@ void InterpCodeGen::EmitNode(GenTree* node)
+         return;
+     }
+ 
+-    var_types type = genActualType(node);
++    var_types type = node->TypeGet();
+     if (type != TYP_VOID)
+     {
+         // Refuses all nodes with a type that isn't supported yet, also stores and returns.
+@@ -274,26 +273,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             break;
+         }
+ 
+-        case GT_CAST:
+-            EmitCast(node->AsCast());
+-            break;
+-
+-        case GT_BITCAST:
+-        {
+-            // Only the type changes. A small type would need an extension.
+-            var_types srcType = genActualType(node->gtGetOp1());
+-            if (varTypeIsSmall(node) || (genTypeSize(srcType) != genTypeSize(type)))
+-            {
+-                Bailout("unsupported reinterpretation");
+-            }
+-            int32_t srcOffset = UseValue(node->gtGetOp1(), srcType);
+-            int32_t dstOffset = DefineValue(node);
+-            Emit((genTypeSize(type) == 8) ? INTOP_MOV_8 : INTOP_MOV_4);
+-            Emit(dstOffset);
+-            Emit(srcOffset);
+-            break;
+-        }
+-
+         case GT_EQ:
+         case GT_NE:
+         case GT_LT:
+@@ -308,9 +287,7 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             GenTree* data      = node->AsLclVar()->Data();
+             int32_t  dstOffset = GetVarOffset(node->AsLclVar()->GetLclNum());
+ 
+-            // The slot of a small local holds an int. The JIT adds a cast to each store or to each load, so nothing is
+-            // extended here, see lvNormalizeOnStore and lvNormalizeOnLoad.
+-            if (genActualType(m_compiler->lvaGetDesc(node->AsLclVar())) != type)
++            if (!m_compiler->lvaGetDesc(node->AsLclVar())->TypeIs(type))
+             {
+                 Bailout("store of another type");
+             }
+@@ -457,7 +434,7 @@ void InterpCodeGen::EmitBinary(GenTree* node)
+     }
+ 
+     // The count of a shift can be an int or a long, the instructions read its low 32 bits.
+-    int32_t srcOffset2 = UseValue(op2, node->OperIsShift() ? genActualType(op2) : type);
++    int32_t srcOffset2 = UseValue(op2, node->OperIsShift() ? op2->TypeGet() : type);
+     int32_t dstOffset  = DefineValue(node);
+     Emit(op + TypeIndex(type));
+     Emit(dstOffset);
+@@ -465,60 +442,6 @@ void InterpCodeGen::EmitBinary(GenTree* node)
+     Emit(srcOffset2);
+ }
+ 
+-//------------------------------------------------------------------------
+-// EmitCast: Emit a conversion.
+-//
+-void InterpCodeGen::EmitCast(GenTreeCast* cast)
+-{
+-    // The rows are the types of the result, the columns the types of the operand.
+-    // clang-format off
+-    static const InterpOpcode ops[][6] = {
+-        //             int                    long                   float                  double                 uint                   ulong
+-        /* byte   */ {INTOP_CONV_I1_I4,      INTOP_CONV_I1_I8,      INTOP_CONV_I1_R4,      INTOP_CONV_I1_R8,      INTOP_CONV_I1_I4,      INTOP_CONV_I1_I8},
+-        /* ubyte  */ {INTOP_CONV_U1_I4,      INTOP_CONV_U1_I8,      INTOP_CONV_U1_R4,      INTOP_CONV_U1_R8,      INTOP_CONV_U1_I4,      INTOP_CONV_U1_I8},
+-        /* short  */ {INTOP_CONV_I2_I4,      INTOP_CONV_I2_I8,      INTOP_CONV_I2_R4,      INTOP_CONV_I2_R8,      INTOP_CONV_I2_I4,      INTOP_CONV_I2_I8},
+-        /* ushort */ {INTOP_CONV_U2_I4,      INTOP_CONV_U2_I8,      INTOP_CONV_U2_R4,      INTOP_CONV_U2_R8,      INTOP_CONV_U2_I4,      INTOP_CONV_U2_I8},
+-        /* int    */ {INTOP_MOV_4,           INTOP_MOV_4,           INTOP_CONV_I4_R4,      INTOP_CONV_I4_R8,      INTOP_MOV_4,           INTOP_MOV_4},
+-        /* uint   */ {INTOP_MOV_4,           INTOP_MOV_4,           INTOP_CONV_U4_R4,      INTOP_CONV_U4_R8,      INTOP_MOV_4,           INTOP_MOV_4},
+-        /* long   */ {INTOP_CONV_I8_I4,      INTOP_MOV_8,           INTOP_CONV_I8_R4,      INTOP_CONV_I8_R8,      INTOP_CONV_I8_U4,      INTOP_MOV_8},
+-        /* ulong  */ {INTOP_CONV_I8_I4,      INTOP_MOV_8,           INTOP_CONV_U8_R4,      INTOP_CONV_U8_R8,      INTOP_CONV_I8_U4,      INTOP_MOV_8},
+-        /* float  */ {INTOP_CONV_R4_I4,      INTOP_CONV_R4_I8,      INTOP_MOV_4,           INTOP_CONV_R4_R8,      INTOP_CONV_R4_UN_I4,   INTOP_CONV_R4_UN_I8},
+-        /* double */ {INTOP_CONV_R8_I4,      INTOP_CONV_R8_I8,      INTOP_CONV_R8_R4,      INTOP_MOV_8,           INTOP_CONV_R8_UN_I4,   INTOP_CONV_R8_UN_I8},
+-    };
+-
+-    // The same with an overflow check. Only conversions to integers have one.
+-    static const InterpOpcode ovfOps[][6] = {
+-        //             int                     long                    float                   double                  uint                    ulong
+-        /* byte   */ {INTOP_CONV_OVF_I1_I4,   INTOP_CONV_OVF_I1_I8,   INTOP_CONV_OVF_I1_R4,   INTOP_CONV_OVF_I1_R8,   INTOP_CONV_OVF_I1_U4,   INTOP_CONV_OVF_I1_U8},
+-        /* ubyte  */ {INTOP_CONV_OVF_U1_I4,   INTOP_CONV_OVF_U1_I8,   INTOP_CONV_OVF_U1_R4,   INTOP_CONV_OVF_U1_R8,   INTOP_CONV_OVF_U1_U4,   INTOP_CONV_OVF_U1_U8},
+-        /* short  */ {INTOP_CONV_OVF_I2_I4,   INTOP_CONV_OVF_I2_I8,   INTOP_CONV_OVF_I2_R4,   INTOP_CONV_OVF_I2_R8,   INTOP_CONV_OVF_I2_U4,   INTOP_CONV_OVF_I2_U8},
+-        /* ushort */ {INTOP_CONV_OVF_U2_I4,   INTOP_CONV_OVF_U2_I8,   INTOP_CONV_OVF_U2_R4,   INTOP_CONV_OVF_U2_R8,   INTOP_CONV_OVF_U2_U4,   INTOP_CONV_OVF_U2_U8},
+-        /* int    */ {INTOP_MOV_4,            INTOP_CONV_OVF_I4_I8,   INTOP_CONV_OVF_I4_R4,   INTOP_CONV_OVF_I4_R8,   INTOP_CONV_OVF_I4_U4,   INTOP_CONV_OVF_I4_U8},
+-        /* uint   */ {INTOP_CONV_OVF_U4_I4,   INTOP_CONV_OVF_U4_I8,   INTOP_CONV_OVF_U4_R4,   INTOP_CONV_OVF_U4_R8,   INTOP_MOV_4,            INTOP_CONV_OVF_U4_U8},
+-        /* long   */ {INTOP_CONV_I8_I4,       INTOP_MOV_8,            INTOP_CONV_OVF_I8_R4,   INTOP_CONV_OVF_I8_R8,   INTOP_CONV_I8_U4,       INTOP_CONV_OVF_I8_U8},
+-        /* ulong  */ {INTOP_CONV_OVF_U8_I4,   INTOP_CONV_OVF_U8_I8,   INTOP_CONV_OVF_U8_R4,   INTOP_CONV_OVF_U8_R8,   INTOP_CONV_I8_U4,       INTOP_MOV_8},
+-    };
+-    // clang-format on
+-
+-    static_assert((TYP_DOUBLE - TYP_BYTE + 1) == ArrLen(ops));
+-    static_assert((TYP_ULONG - TYP_BYTE + 1) == ArrLen(ovfOps));
+-
+-    var_types srcType = genActualType(cast->CastOp());
+-    var_types dstType = cast->CastToType();
+-    unsigned  column  = TypeIndex(srcType);
+-    assert(varTypeIsArithmetic(dstType));
+-    if (cast->IsUnsigned() && !varTypeIsFloating(srcType))
+-    {
+-        column += 4;
+-    }
+-
+-    int32_t srcOffset = UseValue(cast->CastOp(), srcType);
+-    int32_t dstOffset = DefineValue(cast);
+-    Emit((cast->gtOverflow() ? ovfOps : ops)[dstType - TYP_BYTE][column]);
+-    Emit(dstOffset);
+-    Emit(srcOffset);
+-}
+-
+ //------------------------------------------------------------------------
+ // IsUnsignedOrUnordered: Check for a comparison that needs one of the "un" instructions.
+ //
+@@ -546,7 +469,7 @@ bool InterpCodeGen::IsUnsignedOrUnordered(GenTree* relop)
+ //
+ void InterpCodeGen::EmitCompare(GenTree* node)
+ {
+-    var_types type = genActualType(node->AsOp()->gtGetOp1());
++    var_types type = node->AsOp()->gtGetOp1()->TypeGet();
+     bool      isUn = IsUnsignedOrUnordered(node);
+ 
+     // There are only instructions for ==, < and >. The others are the opposite of one of them, and the opposite of an
+@@ -598,7 +521,7 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
+         Bailout("unsupported branch condition");
+     }
+ 
+-    var_types    type = genActualType(relop->AsOp()->gtGetOp1());
++    var_types    type = relop->AsOp()->gtGetOp1()->TypeGet();
+     bool         isUn = IsUnsignedOrUnordered(relop);
+     InterpOpcode branchOp;
+     switch (relop->OperGet())
+@@ -697,7 +620,7 @@ void InterpCodeGen::AssignVarOffsets()
+             continue;
+         }
+ 
+-        if (!varTypeIsArithmetic(varDsc))
++        if (!varDsc->TypeIs(TYP_INT, TYP_LONG, TYP_FLOAT, TYP_DOUBLE))
+         {
+             Bailout("unsupported local type");
+         }
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index 305f5b76640bf6ceede4296c106ca625a3f4cb90..1067cf30835cdadb9047af39f15d0e57cd2c9d71 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -104,7 +104,6 @@ class InterpCodeGen
+     int32_t UseValue(GenTree* node, var_types type);
+     void    EmitNode(GenTree* node);
+     void    EmitBinary(GenTree* node);
+-    void    EmitCast(GenTreeCast* cast);
+     void    EmitCompare(GenTree* node);
+     void    EmitJTrue(GenTree* jtrue);
+     void    EmitSwitch(GenTree* node);
+diff --git a/src/coreclr/jit/flowgraph.cpp b/src/coreclr/jit/flowgraph.cpp
+index b2d6dbb80c6992074f52f15a853ae4808cb061dc..beddf66609c4cf00dc904348a0c93fb0408ffd81 100644
+--- a/src/coreclr/jit/flowgraph.cpp
++++ b/src/coreclr/jit/flowgraph.cpp
+@@ -1366,13 +1366,11 @@ bool Compiler::fgCastNeeded(GenTree* tree, var_types toType)
+ //
+ bool Compiler::fgCastRequiresHelper(var_types fromType, var_types toType, bool overflow /* false */)
+ {
+-#if !defined(TARGET_INTERP) // The interpreter has instructions for all casts.
+     if (overflow && varTypeIsFloating(fromType))
+     {
+         assert(varTypeIsIntegral(toType));
+         return true;
+     }
+-#endif // !TARGET_INTERP
+ 
+ #if defined(TARGET_X86) || defined(TARGET_ARM)
+     if ((varTypeIsLong(fromType) && varTypeIsFloating(toType)) ||
+diff --git a/src/coreclr/jit/morph.cpp b/src/coreclr/jit/morph.cpp
+index 75bcce6d26c84040398af3c75a6c8d3922da151e..557480287b683d237ffea5b01f2c219ff4969f11 100644
+--- a/src/coreclr/jit/morph.cpp
++++ b/src/coreclr/jit/morph.cpp
+@@ -283,14 +283,6 @@ GenTree* Compiler::fgMorphExpandCast(GenTreeCast* tree)
+     var_types srcType = genActualType(oper);
+     var_types dstType = tree->CastToType();
+ 
+-#ifdef TARGET_INTERP
+-    // The interpreter has one instruction for each cast from floating point, also for the ones to small types.
+-    if (varTypeIsFloating(srcType) && varTypeIsIntegral(dstType))
+-    {
+-        return nullptr;
+-    }
+-#endif // TARGET_INTERP
+-
+     if (varTypeIsFloating(srcType) && varTypeIsIntegral(dstType))
+     {
+         // Do we need to do it in two steps R -> I -> smallType?
+@@ -363,8 +355,8 @@ GenTree* Compiler::fgMorphExpandCast(GenTreeCast* tree)
+ #endif // FEATURE_HW_INTRINSICS && !TARGET_WASMARCH
+             }
+ #elif defined(TARGET_INTERP)
+-            // The cast stays as it is, see above.
+-            unreached();
++            // TODO-Interp: add saturating conversions to small types.
++            fatal(CORJIT_SKIPPED);
+ #elif defined(TARGET_ARM) || defined(TARGET_RISCV64) || defined(TARGET_LOONGARCH64)
+             // Integer-domain clamp is applied after R -> int below.
+ #else
+@@ -8759,10 +8751,8 @@ GenTree* Compiler::fgOptimizeCast(GenTreeCast* cast)
+             return src;
+         }
+ 
+-        // Check for two consecutive casts, we may be able to discard the intermediate one. A cast from floating point
+-        // saturates, so that one has to stay.
+-        if (opts.OptimizationEnabled() && src->OperIs(GT_CAST) && !src->gtOverflow() &&
+-            varTypeIsIntegral(src->AsCast()->CastFromType()))
++        // Check for two consecutive casts, we may be able to discard the intermediate one.
++        if (opts.OptimizationEnabled() && src->OperIs(GT_CAST) && !src->gtOverflow())
+         {
+             var_types dstCastToType = castToType;
+             var_types srcCastToType = src->AsCast()->CastToType();
