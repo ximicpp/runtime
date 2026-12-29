@@ -53,7 +53,7 @@ public static class P {
  static volatile bool s_ready; static volatile int s_c; static int s_l; static StringBuilder s_t = new();
  [MethodImpl(MethodImplOptions.NoInlining)] static void T(string s) => s_t.Append(s).Append(' ');
  [MethodImpl(MethodImplOptions.NoInlining)] static bool F(object e, string s) { s_t.Append('f').Append(s).Append(' '); return true; }
- [MethodImpl(MethodImplOptions.NoInlining)] static void Loop() { s_ready = true; s_t.Append("L "); while (true) { if ((++s_c & 0xffff) == 0) Thread.Sleep(0); } }
+ [MethodImpl(MethodImplOptions.NoInlining)] static void Loop() { s_t.Append("L "); s_ready = true; while (true) { if ((++s_c & 0xffff) == 0) Thread.Sleep(0); } }
 '''+'\n'.join(out)+'''
  static CancellationTokenSource s_cts; static readonly AutoResetEvent s_go = new(false), s_done = new(false);
  static void Run(int i, Func<object, bool, int, int> f, int warm)
@@ -64,7 +64,7 @@ public static class P {
   for (int k = 0; k < 2; k++)
   {
    s_t.Clear(); s_ready = false; int r = -1; s_cts = new CancellationTokenSource(); s_go.Set(); string e;
-   try { ControlledExecution.Run(() => { r = f("x", true, k); s_ready = true; }, s_cts.Token); e = "completed"; } catch (OperationCanceledException) { e = "canceled"; } catch (Exception x) { e = x.GetType().Name; }
+   try { ControlledExecution.Run(() => { r = f("x", true, k); }, s_cts.Token); e = "completed"; } catch (OperationCanceledException) { e = "canceled"; } catch (Exception x) { e = x.GetType().Name; } s_ready = true;
    s_done.WaitOne(); Console.WriteLine($"{i} abort{k} {s_t}= {r} {e}");
   }
  }
