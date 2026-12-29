@@ -32,6 +32,16 @@ def run(*command, fatal=True):
     if q.wait() and fatal:
         errors = list(dict.fromkeys(l.strip()[:300] for l in lines if re.search(r"\berror\b", l)))
         summary.extend("- " + e for e in errors[:40])
+        objects = repo / "artifacts/obj/coreclr/windows.x64.Release"
+        if (objects / "build.ninja").exists():
+            # All errors of the native code in one run, not only those of the first files
+            script = repo / "artifacts/errors.cmd"
+            script.write_text(f'call "{repo}\\eng\\native\\init-vs-env.cmd" x64\nninja -C "{objects}" -k 0\n')
+            text = subprocess.run(["cmd", "/d", "/c", str(script)], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+            (out / "ninja.log").write_text(text, encoding="utf-8")
+            summary.append("All errors of the native code:")
+            errors = list(dict.fromkeys(l.strip()[:300] for l in text.splitlines() if re.search(r"error [A-Z]+\d+|FAILED:", l)))
+            print(*errors, sep="\n", flush=True)
         finish(f"RESULT: failed, {command[0]} ended with {q.returncode}, {len(errors)} errors", 1)
     return q.returncode, lines
 
