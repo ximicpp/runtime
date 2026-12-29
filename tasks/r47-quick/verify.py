@@ -1,0 +1,113 @@
+"""The quick correctness set: 1,184 official tests, each as a program of its own and in the settings that quick.tsv names. What fails runs three more times in the
+same setting, with the regular JIT and with the interpreter without its optimizer. New is what fails although the JIT passes"""
+import argparse, collections, hashlib, os, pathlib, platform, re, shutil, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+p = argparse.ArgumentParser()
+for name in ("repo", "phase", "out", "core-root", "tests"):
+    p.add_argument(f"--{name}")
+p.add_argument("--timeout", type=int, default=900)
+a = p.parse_args()
+here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
+out = pathlib.Path(a.out).resolve() / a.phase
+out.mkdir(parents=True, exist_ok=True)
+flavor = "Checked" if "Checked" in str(tests) else "Release"
+LIBRARY = f"clrjit_universal_interp_{'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'}.dll"
+if not (root / LIBRARY).exists():
+    shutil.copy2(next((repo / "artifacts/bin/coreclr").glob(f"windows.*.{flavor}/{LIBRARY}")), root / LIBRARY)
+    print("copied", LIBRARY, "into Core_Root", flush=True)
+print(platform.platform(), platform.machine(), platform.processor(), os.cpu_count(), "CPUs", flavor, flush=True)
+for f in ("coreclr.dll", "clrjit.dll", "clrinterpreter.dll", LIBRARY):
+    print(f, (root / f).stat().st_size, hashlib.sha256((root / f).read_bytes()).hexdigest()[:16], flush=True)
+clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+clean.update(CORE_ROOT=str(root), CORE_LIBRARIES=str(root), DOTNET_DbgEnableMiniDump="0", PATH=str(repo / ".dotnet") + os.pathsep + clean.get("PATH", os.environ["PATH"]), DOTNET_ROOT=str(repo / ".dotnet"))
+I, T0 = {"DOTNET_InterpMode": "1"}, {"DOTNET_TieredCompilation": "0"}
+F = {**I, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
+G = {**I, "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpTieringThreshold": "1"}
+SETTINGS = {"A": F, "B": G, "X": {**F, "DOTNET_InterpMode": "0x1"}, "Y": {**G, "DOTNET_InterpMode": "0x1"}, "P": {}, "P0": T0, "A0": {**F, **T0}, "B0": {**G, **T0},
+            "T0": {**F, **T0, "DOTNET_InterpTieringThreshold": "60"}, "G": {**F, **T0, "DOTNET_GCStress": "3"}, "JIT": {}, "C": I}
+summary, wrong = [], []
+
+
+def say(text):
+    print(text, flush=True)
+    summary.append("- " + text)
+
+
+work = pathlib.Path(r"C:\q1")
+work.mkdir()
+
+
+def one(job):
+    test, setting, again = job
+    script = tests / test / f"{test.rsplit('/', 1)[1]}.cmd"
+    place, began = work / f"{setting}{again}{abs(hash(test))}", time.time()
+    place.mkdir()
+    import _winapi
+    links = []
+    for f in script.parent.parent.iterdir():
+        if f.is_dir() and f != script.parent:
+            links.append(place / f.name)
+            _winapi.CreateJunction(str(f), str(links[-1]))
+    target = place / script.parent.name
+    shutil.copytree(script.parent, target, ignore=shutil.ignore_patterns("*.pdb"))
+    proof, log = place / "proof.txt", out / f"{setting}{again}-{re.sub('[^A-Za-z0-9_.]+', '-', test)}.log"
+    # The repeats without the list of the methods: the JIT closes this file at exit while a thread may still write
+    env = {**clean, **SETTINGS[setting], **({} if again else {"DOTNET_JitStdOutFile": str(proof), "DOTNET_JitDisasmSummary": "1"})}
+    with open(log, "wb") as f:
+        q = subprocess.Popen(["cmd", "/d", "/c", str(target / script.name)], cwd=target, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        try:
+            code = q.wait(a.timeout)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True)
+            q.wait()
+            code = "timeout"
+    text = log.read_text(errors="replace")
+    made = len(re.findall(r"JIT compiled .*\[Tier1", proof.read_text(errors="replace"))) if proof.exists() else 0
+    state = "Skip" if code == 0 and re.search("(?i)skipping execution", text) else "Pass" if code in (0, 100) else "Fail"
+    for link in links:  # only the links, not what they point to
+        link.rmdir()
+    shutil.rmtree(place, ignore_errors=True)
+    if state != "Fail":
+        log.unlink()
+    return test, setting, state, code, made, time.time() - began, text
+
+
+rows = [l.split("\t") for l in (here / "quick.tsv").read_text().splitlines()]
+missing = [t for t, _ in rows if not (tests / t / f"{t.rsplit('/', 1)[1]}.cmd").exists()]
+jobs = [(t, s, "") for t, settings in rows if t not in missing for s in settings.split(",") if flavor == "Checked" or s != "G"]
+say(f"{flavor}: {len(rows)} tests in the set, {len(missing)} not built: {missing[:60]}")
+began, results = time.time(), []
+with ThreadPoolExecutor(4) as pool:
+    for r in pool.map(one, jobs):
+        results.append(r[:6])
+        if r[2] == "Fail":
+            print(f"=== FAIL {r[1]} {r[0]}, exit code {r[3]}", r[6][-2500:], "=== END", sep="\n", flush=True)
+        if len(results) % 200 == 0:
+            print(f"{len(results)} of {len(jobs)} runs, {time.time() - began:.0f} s", flush=True)
+for s in SETTINGS:
+    x = [r for r in results if r[1] == s]
+    if x:
+        say(f"{s}: {dict(collections.Counter(r[2] for r in x))}, methods optimized {sum(r[4] for r in x)}, runs without one {sum(not r[4] for r in x)}")
+failed = [r for r in results if r[2] == "Fail"]
+with ThreadPoolExecutor(2) as pool:
+    more = list(pool.map(one, [(t, s, f"-{k}") for t, s, *_ in failed for k in (2, 3, 4)] + [(t, s, "-j") for t in sorted({r[0] for r in failed}) for s in ("JIT", "C")]))
+new = []
+for t, s, _, code, *_ in failed:
+    repeats = [r[3] for r in more if r[:2] == (t, s)]
+    jit, old = (next(r[3] for r in more if r[:2] == (t, k)) for k in ("JIT", "C"))
+    say(f"FAIL {s} {t}: {code}, repeats {repeats}, regular JIT {jit}, interpreter without the optimizer {old}")
+    if jit in (0, 100):
+        new.append((t, s, "also without the optimizer" if old not in (0, 100) else "only with the optimizer"))
+say(f"{len(jobs)} runs in {time.time() - began:.0f} s, {len(failed)} fail, {len(new)} of them pass with the regular JIT, only with the optimizer: {[x[:2] for x in new if x[2].startswith('only')]}")
+with open(out / "results.tsv", "w", encoding="utf-8") as f:
+    f.writelines("\t".join(map(str, r)) + "\n" for r in results)
+optimized = sum(r[4] for r in results if r[1] in ("A", "B", "X", "Y"))
+if optimized < 1000:
+    wrong.append(f"only {optimized} methods were optimized")
+if new or len(missing) > 60:
+    wrong.append(f"{len(new)} new failures, {len(missing)} tests not built")
+result = f"RESULT: {'all right' if not wrong else f'NOT as expected: {wrong}'}"
+(out / "summary.md").write_text("\n".join([*summary, "", result]) + "\n", encoding="utf-8")
+print(result)
+sys.exit(bool(wrong))

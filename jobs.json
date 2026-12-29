@@ -1,10 +1,7 @@
-[{"task":"pr2b2-release","arch":"x64","os":"windows-2022"},
- {"task":"pr2b2-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr2b2-checked","arch":"x64","os":"windows-2022"},
- {"task":"pr2b2-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr2b2-list-1","arch":"x64","os":"windows-2022"},
- {"task":"pr2b2-list-2","arch":"x64","os":"windows-2022"},
- {"task":"pr2b2-plain-release-x64","arch":"x64","os":"windows-2022"},
- {"task":"pr2b2-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr2b2-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"pr2b2-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"next18f-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next18f-quick-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next18f-groups-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next18f-release","arch":"x64","os":"windows-2022"},
+ {"task":"next18f-calls","arch":"x64","os":"windows-2022"},
+ {"task":"next18f-list-1","arch":"x64","os":"windows-2022"},
+ {"task":"next18f-list-2","arch":"x64","os":"windows-2022"}]
