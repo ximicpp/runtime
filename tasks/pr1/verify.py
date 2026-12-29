@@ -24,6 +24,7 @@ if not (root / LIBRARY).exists():
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", flavor, flush=True)
 for f in ("coreclr.dll", "clrjit.dll", "clrinterpreter.dll", LIBRARY):
     print(f, (root / f).stat().st_size, hashlib.sha256((root / f).read_bytes()).hexdigest()[:16], flush=True)
+print("the library lies in", sorted(str(f.parent.relative_to(repo)) for f in (repo / "artifacts/bin").rglob("clrjit_universal_interp_*.dll")), flush=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "BACKEND"))}
 clean.update(CORE_ROOT=str(root), DOTNET_DbgEnableMiniDump="0", PATH=str(repo / ".dotnet") + os.pathsep + clean.get("PATH", os.environ["PATH"]), DOTNET_ROOT=str(repo / ".dotnet"))
 BACKEND = {"DOTNET_Interpreter": "*", "DOTNET_InterpreterName": LIBRARY}

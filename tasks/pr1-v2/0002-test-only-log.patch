@@ -1,0 +1,101 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 5bb889b123a..4d5df30ee73 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -10,6 +10,44 @@
+ #include "codegeninterp.h"
+ #include "interpdump.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++// TEST ONLY. BACKENDLOG=text: one line on stderr for each method whose name contains the text. BACKENDSTAT=file: one line for every method.
++static void BackendLog(Compiler* comp, const char* result, char kind)
++{
++    const char* filter = getenv("BACKENDLOG");
++    const char* stat   = getenv("BACKENDSTAT");
++    if ((filter == nullptr) && (stat == nullptr)) return;
++    const char* name = comp->eeGetMethodFullName(comp->info.compMethodHnd);
++    if ((filter != nullptr) && (strstr(name, filter) != nullptr)) fprintf(stderr, "  [new backend] %s: %s\n", name, result);
++    if (stat != nullptr)
++    {
++        char line[2048];
++        int  n = snprintf(line, sizeof(line), "%c\t%s\t%s\t%u\t%s\n", kind, comp->opts.OptimizationEnabled() ? "opt" : "min", result, comp->info.compILCodeSize, name);
++        FILE* file = fopen(stat, "a");
++        if (file != nullptr) { fwrite(line, 1, (n < (int)sizeof(line)) ? n : (int)sizeof(line) - 1, file); fclose(file); }
++    }
++}
++void BackendHardware(Compiler* comp, bool inlinee) { BackendLog(comp, inlinee ? "hardware query in an inline candidate" : "hardware query", inlinee ? 'h' : 'S'); }
++// TEST ONLY: a local that is read later than its node says, with a store in between; a branch back without a poll
++static void BackendCheck(Compiler* comp)
++{
++    for (BasicBlock* const block : comp->Blocks())
++    {
++        for (GenTree* const node : LIR::AsRange(block))
++        {
++            if (!node->OperIs(GT_LCL_VAR)) continue;
++            GenTree* root = node;
++            LIR::Use use;
++            while (LIR::AsRange(block).TryGetUse(root, &use)) root = use.User();
++            for (GenTree* n = node; n != root; n = n->gtNext)
++                if (n->OperIsLocalStore() && (n->AsLclVarCommon()->GetLclNum() == node->AsLclVarCommon()->GetLclNum()))
++                    BackendLog(comp, "CHECK stale read", 'X');
++        }
++    }
++}
++
+ #define INTERPRETER_COMPILER_INTERNAL
+ #include "interpmethod.h"
+ 
+@@ -42,6 +80,7 @@ int32_t InterpCodeGen::AllocTempVar()
+ void InterpCodeGen::Bailout(const char* reason)
+ {
+     JITDUMP("Interpreter codegen bailout: %s\n", reason);
++    BackendLog(m_compiler, reason, 'S');
+     fatal(CORJIT_SKIPPED);
+ }
+ 
+@@ -203,7 +242,7 @@ int32_t InterpCodeGen::EmitGenTree(GenTree* node, int32_t destinationOffset)
+             return -1;
+ 
+         default:
+-            Bailout("unsupported operator");
++            { static char why[64]; snprintf(why, sizeof(why), "unsupported operator %u", (unsigned)node->OperGet()); Bailout(why); }
+     }
+ }
+ 
+@@ -335,7 +374,7 @@ void InterpCodeGen::EmitCode()
+     {
+         if (!block->KindIs(BBJ_COND, BBJ_ALWAYS, BBJ_RETURN))
+         {
+-            Bailout("unsupported block kind");
++            { static char why[64]; snprintf(why, sizeof(why), "unsupported block kind %u", (unsigned)block->GetKind()); Bailout(why); }
+         }
+ 
+         m_currentBB = block;
+@@ -507,6 +546,13 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+ #endif // DEBUG
+ 
+     BuildOutput(methodCodePtr, methodCodeSize);
++    BackendCheck(m_compiler);
++    for (unsigned i = 0; i < m_branchRelocCount; i++)
++    {
++        int32_t* p = m_branchRelocs[i].patchLocation; int32_t offset = m_branchRelocs[i].instrOffset;
++        if ((*p <= 0) && ((offset == 0) || (m_codeBuffer[offset - 1] != INTOP_SAFEPOINT))) BackendLog(m_compiler, "CHECK branch back without a poll", 'X');
++    }
++    BackendLog(m_compiler, "compiled", 'C');
+ }
+ 
+ //------------------------------------------------------------------------
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 8b67172e28e..aaad5fc22b8 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -11668,6 +11668,7 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
+     if (isSupportQuery)
+     {
+         JITDUMP("Query for hardware support, not supported by the interpreter target\n");
++        { extern void BackendHardware(Compiler*, bool); BackendHardware(impInlineRoot(), impInlineRoot() != this); }
+         fatal(CORJIT_SKIPPED);
+     }
+ #endif // TARGET_INTERP

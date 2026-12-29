@@ -1,1 +1,17 @@
-[{"task":"pr1-plain","arch":"x64","os":"windows-2022"}]
+[
+ {
+  "task": "pr1-v2-checked",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "pr1-v2-release",
+  "arch": "x64",
+  "os": "windows-2022"
+ },
+ {
+  "task": "pr1-v2-plain",
+  "arch": "x64",
+  "os": "windows-2022"
+ }
+]
