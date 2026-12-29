@@ -1,6 +1,6 @@
 """Does the machine code of the vector operations read an operand in memory more than once? Disassembles coreclr.dll of the build and of the version before the
 change in old/, and looks in every function of an InterpVectorOp for two reads of the same bytes while the register with the address has the same value"""
-import argparse, collections, gzip, os, pathlib, re, shutil, subprocess, sys
+import argparse, bisect, collections, ctypes, gzip, os, pathlib, re, shutil, subprocess, sys
 
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
@@ -60,18 +60,51 @@ objects = repo / "artifacts/obj/coreclr/windows.x64.Release"
 made, results = objects / "dlls/mscoree/coreclr", {}
 
 
+def symbols(folder):
+    """(address, size, name) of the functions from the private symbols, dumpbin only knows the public ones"""
+    help_, base = ctypes.WinDLL("dbghelp"), 0x180000000
+    U64, P = ctypes.c_uint64, ctypes.c_void_p
+
+    class Info(ctypes.Structure):
+        _fields_ = [("SizeOfStruct", ctypes.c_uint32), ("TypeIndex", ctypes.c_uint32), ("Reserved", U64 * 2), ("Index", ctypes.c_uint32), ("Size", ctypes.c_uint32), ("ModBase", U64), ("Flags", ctypes.c_uint32), ("Value", U64),
+                    ("Address", U64), ("Register", ctypes.c_uint32), ("Scope", ctypes.c_uint32), ("Tag", ctypes.c_uint32), ("NameLen", ctypes.c_uint32), ("MaxNameLen", ctypes.c_uint32), ("Name", ctypes.c_char * 1)]
+
+    found, process = [], P(0x1234)
+    Callback = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.POINTER(Info), ctypes.c_uint32, P)
+
+    def each(info, size, _):
+        if info.contents.Tag == 5:  # a function
+            found.append((info.contents.Address, info.contents.Size, ctypes.string_at(ctypes.addressof(info.contents) + Info.Name.offset, info.contents.NameLen).decode(errors="replace")))
+        return 1
+
+    help_.SymSetOptions(0x2 | 0x10)
+    help_.SymInitialize.argtypes = [P, ctypes.c_char_p, ctypes.c_int]
+    help_.SymLoadModuleEx.argtypes = [P, P, ctypes.c_char_p, ctypes.c_char_p, U64, ctypes.c_uint32, P, ctypes.c_uint32]
+    help_.SymLoadModuleEx.restype = U64
+    help_.SymEnumSymbols.argtypes = [P, U64, ctypes.c_char_p, Callback, P]
+    if not help_.SymInitialize(process, str(folder).encode(), 0) or not (at := help_.SymLoadModuleEx(process, None, str(folder / "coreclr.dll").encode(), None, base, 0, None, 0)):
+        sys.exit("RESULT: failed, no symbols")
+    help_.SymEnumSymbols(process, at, b"*", Callback(each), None)
+    help_.SymCleanup(process)
+    return sorted(set(found))
+
+
 def look(name):
     folder = pathlib.Path("C:/d") / name
     folder.mkdir(parents=True)
     for f in ("coreclr.dll", "coreclr.pdb"):
         shutil.copy2(made / f, folder / f)
-    functions, current = collections.defaultdict(list), ""
+    functions, every = collections.defaultdict(list), symbols(folder)
+    vector = [(at, size, n) for at, size, n in every if re.search(r"Execute(AnySize|Large|Wide)<|VectorOperation<|InterpVectorOp", n)]
+    say(f"{name}: {len(every)} functions with symbols, {len(vector)} of vector operations at {len({v[0] for v in vector})} addresses, for example {[v[2][:90] for v in vector[:3]]}")
+    starts = [v[0] for v in vector]
     q = subprocess.Popen([str(dumpbin), "/nologo", "/disasm:nobytes", "coreclr.dll"], cwd=folder, stdout=subprocess.PIPE, text=True, errors="replace")
     for l in q.stdout:
-        if l[:1] not in (" ", "\n", "") and l.rstrip().endswith(":"):
-            current = l.strip()[:-1]
-        elif "InterpVectorOp@@" in current:
-            functions[current].append(l.rstrip())
+        if m := re.match(r"  ([0-9A-F]{16}): ", l):
+            address = int(m[1], 16)
+            at = bisect.bisect_right(starts, address) - 1
+            if at >= 0 and address < vector[at][0] + vector[at][1]:
+                functions[vector[at][2]].append(l.rstrip())
     q.wait()
     twice = {f: r for f, code in functions.items() if (r := reads(code))}
     results[name] = twice
@@ -86,6 +119,23 @@ def look(name):
             print(f"      {x}   |   {y}")
     return len(functions)
 
+
+root = pathlib.Path(a.core_root).resolve()
+if not (root / "clrjit_universal_interp_x64.dll").exists():
+    shutil.copy2(repo / "artifacts/bin/coreclr/windows.x64.Release/clrjit_universal_interp_x64.dll", root)
+clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+clean.update(CORE_ROOT=str(root), DOTNET_DbgEnableMiniDump="0")
+csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
+(out / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
+subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{out / 'ul.dll'}", f"@{out / 'refs.rsp'}", str(here.parent / "r47-quick/ul.cs")], check=True, env=clean)
+for at_once in (1, 4):
+    running = [subprocess.Popen([str(root / "corerun.exe"), str(out / "ul.dll"), "20"], env={**clean, "DOTNET_InterpMode": "1", "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpTieringThreshold": "1", "DOTNET_JitStdOutFile": str(out / f"ul{at_once}{k}.txt"), "DOTNET_JitDisasmSummary": "1"},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for k in range(at_once)]
+    for q in running:
+        text = q.communicate(timeout=1800)[0]
+        say(f"ul.dll 20 in the background with threshold 1, {at_once} at once: exit code {q.returncode}, {' | '.join(text.splitlines()[-2:])[:300]}")
+        if "never released 0" not in text:
+            bad.append("an assembly is never released")
 
 count = look("new")
 patch, script = next((here / "old").glob("*.patch")), repo / "artifacts/runtime.cmd"

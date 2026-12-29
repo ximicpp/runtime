@@ -1,9 +1,1 @@
-[{"task":"pr5-release","arch":"x64","os":"windows-2022"},
- {"task":"pr5-checked","arch":"x64","os":"windows-2022"},
- {"task":"pr5-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr5-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr5-list-1","arch":"x64","os":"windows-2022"},
- {"task":"pr5-list-2","arch":"x64","os":"windows-2022"},
- {"task":"pr5-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"pr5-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr5-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"vector-disasm","arch":"x64","os":"windows-2022"}]
