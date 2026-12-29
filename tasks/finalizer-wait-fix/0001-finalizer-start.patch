@@ -1,15 +1,91 @@
+diff --git a/src/coreclr/vm/ceemain.cpp b/src/coreclr/vm/ceemain.cpp
+index a9b05fff0..5e35818b9 100644
+--- a/src/coreclr/vm/ceemain.cpp
++++ b/src/coreclr/vm/ceemain.cpp
+@@ -1016,7 +1016,7 @@ void EEStartupHelper()
+ #ifdef TARGET_WINDOWS
+         // On windows the finalizer thread is already partially created and is waiting
+         // right before doing HasStarted(). We will release it now.
+-        FinalizerThread::EnableFinalization();
++        FinalizerThread::ReleaseFinalizerThread();
+ #else
+         // This isn't done as part of InitializeGarbageCollector() above because
+         // debugger must be initialized before creating EE thread objects
 diff --git a/src/coreclr/vm/finalizerthread.cpp b/src/coreclr/vm/finalizerthread.cpp
-index b36aedd46..55fe6802e 100644
+index b36aedd46..3a308969c 100644
 --- a/src/coreclr/vm/finalizerthread.cpp
 +++ b/src/coreclr/vm/finalizerthread.cpp
-@@ -700,6 +700,10 @@ DWORD WINAPI FinalizerThread::FinalizerThreadStart(void *args)
+@@ -32,6 +32,9 @@ Volatile<BOOL> g_TriggerHeapDump = FALSE;
+ CLREvent * FinalizerThread::hEventFinalizer = NULL;
+ CLREvent * FinalizerThread::hEventFinalizerDone = NULL;
+ CLREvent * FinalizerThread::hEventFinalizerToShutDown = NULL;
++#ifdef TARGET_WINDOWS
++CLREvent * FinalizerThread::hEventFinalizerRelease = NULL;
++#endif // TARGET_WINDOWS
+ 
+ HANDLE FinalizerThread::MHandles[kHandleCount];
+ 
+@@ -699,7 +702,9 @@ DWORD WINAPI FinalizerThread::FinalizerThreadStart(void *args)
+ 
      // handshake with EE initialization, as now we can attach Thread objects to native threads.
      hEventFinalizerDone->Set();
-     WaitForFinalizerEvent (hEventFinalizer);
+-    WaitForFinalizerEvent (hEventFinalizer);
 +
-+    // The same event asks for a finalization pass. If this thread got no processor for a while, a thread may already wait for
-+    // that pass in FinalizerThreadWait, and the wait above has used up its request, too. So ask again.
-+    EnableFinalization();
++    // This can't be hEventFinalizer. Its requests for a finalization pass would be lost until this thread wakes up.
++    hEventFinalizerRelease->Wait(INFINITE, FALSE, false);
  #endif
  
      s_FinalizerThreadOK = GetFinalizerThread()->HasStarted();
+@@ -788,6 +793,10 @@ void FinalizerThread::FinalizerThreadCreate()
+     hEventFinalizer->CreateAutoEvent(FALSE);
+     hEventFinalizerToShutDown = new CLREvent();
+     hEventFinalizerToShutDown->CreateAutoEvent(FALSE);
++#ifdef TARGET_WINDOWS
++    hEventFinalizerRelease = new CLREvent();
++    hEventFinalizerRelease->CreateAutoEvent(FALSE);
++#endif // TARGET_WINDOWS
+ 
+     _ASSERTE(g_pFinalizerThread == 0);
+     g_pFinalizerThread = SetupUnstartedThread();
+@@ -839,6 +848,16 @@ void FinalizerThread::WaitForFinalizerThreadStart()
+     hEventFinalizerDone->Reset();
+ }
+ 
++#ifdef TARGET_WINDOWS
++void FinalizerThread::ReleaseFinalizerThread()
++{
++    // this should be only called during EE startup
++    _ASSERTE(!g_fEEStarted);
++
++    hEventFinalizerRelease->Set();
++}
++#endif // TARGET_WINDOWS
++
+ // Wait for the finalizer thread to complete one pass.
+ void FinalizerThread::FinalizerThreadWait()
+ {
+diff --git a/src/coreclr/vm/finalizerthread.h b/src/coreclr/vm/finalizerthread.h
+index d3411f280..8d4a5bcfd 100644
+--- a/src/coreclr/vm/finalizerthread.h
++++ b/src/coreclr/vm/finalizerthread.h
+@@ -16,6 +16,9 @@ class FinalizerThread
+     static CLREvent *hEventFinalizer;
+     static CLREvent *hEventFinalizerDone;
+     static CLREvent *hEventFinalizerToShutDown;
++#ifdef TARGET_WINDOWS
++    static CLREvent *hEventFinalizerRelease;
++#endif // TARGET_WINDOWS
+ 
+     // Note: This enum makes it easier to read much of the code that deals with the
+     // array of events that the finalizer thread waits on.  However, the ordering
+@@ -57,6 +60,10 @@ public:
+ 
+     static void WaitForFinalizerThreadStart();
+ 
++#ifdef TARGET_WINDOWS
++    static void ReleaseFinalizerThread();
++#endif // TARGET_WINDOWS
++
+     static void FinalizerThreadWait();
+ 
+     static void SignalFinalizationDone(int observedFullGcCount);
