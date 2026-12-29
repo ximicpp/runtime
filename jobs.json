@@ -1,16 +1,36 @@
 [
  {
-  "task": "finalizer-wait-program-11",
+  "task": "pure4-p",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "finalizer-wait-program-10",
+  "task": "pure4-d",
   "arch": "x64",
   "os": "windows-2022"
  },
  {
-  "task": "finalizer-wait-program-9",
+  "task": "pure4-p-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "pure4-d-release",
+  "arch": "arm64",
+  "os": "windows-11-arm"
+ },
+ {
+  "task": "pure4-p-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "pure4-d-clang20",
+  "arch": "arm64",
+  "os": "ubuntu-24.04-arm"
+ },
+ {
+  "task": "pure4-debugger",
   "arch": "x64",
   "os": "windows-2022"
  }

@@ -1,0 +1,22 @@
+diff --git a/src/coreclr/debug/ee/controller.cpp b/src/coreclr/debug/ee/controller.cpp
+index 6c4b9c8f8..51503a572 100644
+--- a/src/coreclr/debug/ee/controller.cpp
++++ b/src/coreclr/debug/ee/controller.cpp
+@@ -5365,7 +5365,7 @@ void InterpreterStepHelper::AddInterpreterPatch(const int32_t* pIP)
+ {
+     CONTRACTL
+     {
+-        NOTHROW;
++        THROWS; // AddBindAndActivateNativeManagedPatch
+         GC_NOTRIGGER;
+     }
+     CONTRACTL_END;
+@@ -5392,7 +5392,7 @@ InterpreterStepHelper::StepSetupResult InterpreterStepHelper::SetupStep(
+ {
+     CONTRACTL
+     {
+-        NOTHROW;
++        THROWS; // AddInterpreterPatch
+         GC_NOTRIGGER;
+     }
+     CONTRACTL_END;

@@ -1,0 +1,15 @@
+forceinlining.*AttributeConflict	expects inlining	count,debug,look,count3,stress
+forceinlining.*PositiveCases	expects inlining	count,debug,look,count3,stress
+arrres_il_r	expects that an object dies right after its last use	count,debug,look,count3,stress
+Runtime_135557	expects optimized code	debug,stress,osr1,osr3
+GuardedDevirtualization.*badinlinee	expects optimized code	debug,stress,osr1,osr3
+async\.async-versions	the native JIT rejects its IL as well	own,asis,count,full,debug,look,look2,count3,stress,osr1,osr3
+InterpreterOptimizer_(Synchronous|Background)$	expects optimized code	debug,stress,osr1,osr3
+localloc_operand_[dr]$	invalid IL (prefix before a wrong instruction): the native JIT rejects it as well, only the original compiler accepts it; disabled in the repository	own,count,full,debug,look,look2,count3,stress
+dev10_865840$	invalid IL (int32 for a byref parameter): the native JIT rejects it as well, only the original compiler accepts it; disabled in the repository	own,count,full,debug,look,look2,count3,stress
+badcodeafterfinally_[dr]$	invalid IL (jump into a handler): the native JIT rejects it as well, only the original compiler accepts it; disabled in the repository	own,count,full,debug,look,look2,count3,stress
+StrictInterpreter$	expects optimized code (the message about the frame limit)	debug
+SwiftErrorHandling$	known fault of main with calls into Swift (macOS), fixed by dotnet/runtime 138876	count,full,debug,look,look2,count3,full3,stress,osr1,osr3
+InterpreterOsr_(Synchronous|Background)$	expects a switch to optimized code, and debuggable code is never optimized	debug
+(arglist_pos|seq_[dr]|b26323|b26324[ab]|b28901|b30838|b30864|b32374|b35784|b409748)$	Windows only: calls with variable arguments, the original compiler refuses them too (r47-pure/B/varargs/README.md)	count,full,debug,look,look2,count3,full3,stress,osr1,osr3	Interpreter error: call kind
+Directed\.pinvoke\.calli_excep$	Windows only: a native exception out of an interpreted calli isn't caught there, official limit of the interpreter (dotnet/runtime 118965, the test is switched off for it)	count,full,debug,look,look2,count3,full3,stress,osr1,osr3	OutOfMemoryException
