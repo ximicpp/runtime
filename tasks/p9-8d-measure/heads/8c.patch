@@ -1,0 +1,62 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index cd3cbd1cb8bbb80714a5643bd96a264f9807fe6a..589054025cea74a7ec43760d2dcb6ae525750dfb 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -2544,7 +2544,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+ 
+     InterpMethod* pMethod = new (base + interpMethodOffset)
+         InterpMethod(comp->info.compMethodHnd, argsSize, (int32_t)allocaSize, pDataItems, initLocals,
+-                     comp->opts.IsReversePInvoke(), /* publishSecretStubParam */ false, codeSlots);
++                     /* unmanagedCallersOnly */ false, /* publishSecretStubParam */ false, codeSlots);
+ 
+     *(InterpMethod**)(base + headerOffset) = pMethod;
+ 
+@@ -2579,12 +2579,6 @@ void InterpCodeGen::BuildGCInfo()
+     gcInfoEncoder->DefineInterruptibleRange(0, codeLength);
+     gcInfoEncoder->SetSizeOfStackOutgoingAndScratchArea(0);
+ 
+-    if (comp->opts.IsReversePInvoke())
+-    {
+-        // The slot holds no frame. It only tells the VM that native code is the caller, where an exception ends.
+-        gcInfoEncoder->SetReversePInvokeFrameSlot(0);
+-    }
+-
+     if (comp->info.compTypeCtxtArg != BAD_VAR_NUM)
+     {
+         // The VM reads the generic context there, for example for a stack trace. A context that comes from "this" needs
+diff --git a/src/coreclr/jit/compiler.cpp b/src/coreclr/jit/compiler.cpp
+index eebff8d9293aafcc160d259fb3187f062dd5da99..f14c7268d1b3249165facc0f4fcc087ccf217c90 100644
+--- a/src/coreclr/jit/compiler.cpp
++++ b/src/coreclr/jit/compiler.cpp
+@@ -6462,6 +6462,13 @@ int Compiler::compCompileAfterInit(CORINFO_MODULE_HANDLE classPtr,
+     {
+         return CORJIT_SKIPPED;
+     }
++
++    // TODO-Interp: compile the methods that native code calls. The interpreter switches the GC mode for them, see
++    // InterpMethod::unmanagedCallersOnly, so the JIT must not add its own calls for that.
++    if (compileFlags->IsSet(JitFlags::JIT_FLAG_REVERSE_PINVOKE))
++    {
++        return CORJIT_SKIPPED;
++    }
+ #endif // TARGET_INTERP
+ 
+     // Clean up even if the compilation throws.
+diff --git a/src/coreclr/jit/flowgraph.cpp b/src/coreclr/jit/flowgraph.cpp
+index 30b51e17f4b6b66581fea600eac0529fb1dbe1de..001489567649f8043f56cd7f39b1f9d1fbae52bb 100644
+--- a/src/coreclr/jit/flowgraph.cpp
++++ b/src/coreclr/jit/flowgraph.cpp
+@@ -2676,13 +2676,11 @@ PhaseStatus Compiler::fgAddInternal()
+         madeChanges = true;
+     }
+ 
+-#ifndef TARGET_INTERP // The interpreter switches the GC mode itself, see InterpMethod::unmanagedCallersOnly.
+     if (opts.IsReversePInvoke())
+     {
+         fgAddReversePInvokeEnterExit();
+         madeChanges = true;
+     }
+-#endif // !TARGET_INTERP
+ 
+ #ifdef DEBUG
+     if (verbose)

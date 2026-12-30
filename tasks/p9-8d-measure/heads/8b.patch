@@ -1,0 +1,639 @@
+diff --git a/src/coreclr/interpreter/inc/interpmethod.h b/src/coreclr/interpreter/inc/interpmethod.h
+index 109e811c667caca081379bd7e6bc627327294b9c..423258ffdc72606a1e5a0b792eeef319c41c270e 100644
+--- a/src/coreclr/interpreter/inc/interpmethod.h
++++ b/src/coreclr/interpreter/inc/interpmethod.h
+@@ -29,54 +29,6 @@ struct InterpHelperData {
+     uint32_t accessType : 3;
+ };
+ 
+-enum class InterpGenericLookupType : uint32_t
+-{
+-    This,
+-    Method,
+-    Class
+-};
+-
+-const int InterpGenericLookup_MaxIndirections = 4;
+-
+-const uint16_t InterpGenericLookup_UseHelper = InterpGenericLookup_MaxIndirections + 1;
+-
+-struct InterpGenericLookup
+-{
+-    // This is signature you must pass back to the runtime lookup helper
+-    void*                   signature;
+-
+-    // Here is the helper you must call. It is one of CORINFO_HELP_RUNTIMEHANDLE_* helpers.
+-
+-    InterpGenericLookupType lookupType;
+-
+-    // Number of indirections to get there
+-    // InterpGenericLookup_UseHelper = don't know how to get it, so use helper function at run-time instead
+-    // 0 = use the this pointer itself (e.g. token is C<!0> inside code in sealed class C)
+-    //     or method desc itself (e.g. token is method void M::mymeth<!!0>() inside code in M::mymeth)
+-    // Otherwise, follow each byte-offset stored in the "offsets[]" array (may be negative)
+-    uint16_t                indirections;
+-
+-    // If this is not CORINFO_NO_SIZE_CHECK, then the last indirection used needs to be checked
+-    // against the size stored at this offset from the previous indirection pointer. The logic
+-    // here is to allow for the generic dictionary to change in size without requiring any locks.
+-    uint16_t                sizeOffset;
+-    uint16_t                offsets[InterpGenericLookup_MaxIndirections];
+-};
+-
+-enum class PInvokeCallFlags : int32_t
+-{
+-    None = 0,
+-    Indirect = 1 << 0, // The call target address is indirect
+-    SuppressGCTransition = 1 << 1, // The pinvoke is marked by the SuppressGCTransition attribute
+-};
+-
+-enum class CalliFlags : int32_t
+-{
+-    None = 0,
+-    SuppressGCTransition = 1 << 1, // The call is marked by the SuppressGCTransition attribute
+-    PInvoke = 1 << 2, // The call is a PInvoke call
+-};
+-
+ struct InterpMethod
+ {
+ #if DEBUG
+diff --git a/src/coreclr/interpreter/inc/interpretershared.h b/src/coreclr/interpreter/inc/interpretershared.h
+index a8b0d2faae004fab3bb053df8afcce10fc812684..200a478b4602fbddd7fa803d65542f97bc2c652d 100644
+--- a/src/coreclr/interpreter/inc/interpretershared.h
++++ b/src/coreclr/interpreter/inc/interpretershared.h
+@@ -71,6 +71,54 @@ const CORINFO_CLASS_HANDLE  NO_CLASS_HANDLE  = nullptr;
+ const CORINFO_FIELD_HANDLE  NO_FIELD_HANDLE  = nullptr;
+ const CORINFO_METHOD_HANDLE NO_METHOD_HANDLE = nullptr;
+ 
++enum class InterpGenericLookupType : uint32_t
++{
++    This,
++    Method,
++    Class
++};
++
++const int InterpGenericLookup_MaxIndirections = 4;
++
++const uint16_t InterpGenericLookup_UseHelper = InterpGenericLookup_MaxIndirections + 1;
++
++struct InterpGenericLookup
++{
++    // This is signature you must pass back to the runtime lookup helper
++    void*                   signature;
++
++    // Here is the helper you must call. It is one of CORINFO_HELP_RUNTIMEHANDLE_* helpers.
++
++    InterpGenericLookupType lookupType;
++
++    // Number of indirections to get there
++    // InterpGenericLookup_UseHelper = don't know how to get it, so use helper function at run-time instead
++    // 0 = use the this pointer itself (e.g. token is C<!0> inside code in sealed class C)
++    //     or method desc itself (e.g. token is method void M::mymeth<!!0>() inside code in M::mymeth)
++    // Otherwise, follow each byte-offset stored in the "offsets[]" array (may be negative)
++    uint16_t                indirections;
++
++    // If this is not CORINFO_NO_SIZE_CHECK, then the last indirection used needs to be checked
++    // against the size stored at this offset from the previous indirection pointer. The logic
++    // here is to allow for the generic dictionary to change in size without requiring any locks.
++    uint16_t                sizeOffset;
++    uint16_t                offsets[InterpGenericLookup_MaxIndirections];
++};
++
++enum class PInvokeCallFlags : int32_t
++{
++    None = 0,
++    Indirect = 1 << 0, // The call target address is indirect
++    SuppressGCTransition = 1 << 1, // The pinvoke is marked by the SuppressGCTransition attribute
++};
++
++enum class CalliFlags : int32_t
++{
++    None = 0,
++    SuppressGCTransition = 1 << 1, // The call is marked by the SuppressGCTransition attribute
++    PInvoke = 1 << 2, // The call is a PInvoke call
++};
++
+ struct InterpIntervalMapEntry
+ {
+     uint32_t startOffset = 0;
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index cd3cbd1cb8bbb80714a5643bd96a264f9807fe6a..cc7cf77b0fde4bbe95a39158fc57f93608bca961 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -502,27 +502,13 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             break;
+ 
+         case GT_ARR_LENGTH:
+-        case GT_MDARR_LENGTH:
+-        case GT_MDARR_LOWER_BOUND:
+         {
+-            unsigned offset;
+-            if (node->OperIs(GT_ARR_LENGTH))
+-            {
+-                offset = node->AsArrLen()->ArrLenOffset();
+-            }
+-            else
+-            {
+-                GenTreeMDArr* mdArr = node->AsMDArr();
+-                offset              = node->OperIs(GT_MDARR_LENGTH)
+-                                          ? Compiler::eeGetMDArrayLengthOffset(mdArr->Rank(), mdArr->Dim())
+-                                          : Compiler::eeGetMDArrayLowerBoundOffset(mdArr->Rank(), mdArr->Dim());
+-            }
+-            int32_t srcOffset = UseValue(node->AsArrCommon()->ArrRef(), TYP_REF);
++            int32_t srcOffset = UseValue(node->AsArrLen()->ArrRef(), TYP_REF);
+             int32_t dstOffset = DefineValue(node);
+             Emit(INTOP_LDIND_I4);
+             Emit(dstOffset);
+             Emit(srcOffset);
+-            Emit((int32_t)offset);
++            Emit(node->AsArrLen()->ArrLenOffset());
+             break;
+         }
+ 
+@@ -544,12 +530,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             Emit(INTOP_MEMBAR);
+             break;
+ 
+-        case GT_XADD:
+-        case GT_XCHG:
+-        case GT_CMPXCHG:
+-            EmitAtomic(node->AsIndir());
+-            break;
+-
+         case GT_ADD:
+         case GT_SUB:
+         case GT_MUL:
+@@ -577,37 +557,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             break;
+         }
+ 
+-        case GT_INTRINSIC:
+-        {
+-            noway_assert(node->AsIntrinsic()->gtIntrinsicName == NI_System_Math_Sqrt);
+-            int32_t srcOffset = UseValue(node->gtGetOp1(), type);
+-            int32_t dstOffset = DefineValue(node);
+-            Emit((type == TYP_FLOAT) ? INTOP_SQRT_R4 : INTOP_SQRT_R8);
+-            Emit(dstOffset);
+-            Emit(srcOffset);
+-            break;
+-        }
+-
+-        case GT_LCLHEAP:
+-        {
+-            // The instruction clears the memory if the method initializes its locals. The return gives it back.
+-            var_types sizeType  = genActualType(node->gtGetOp1());
+-            int32_t   srcOffset = UseValue(node->gtGetOp1(), sizeType);
+-            if (genTypeSize(sizeType) != TARGET_POINTER_SIZE)
+-            {
+-                int32_t sizeOffset = AllocScratchVar();
+-                Emit(INTOP_CONV_I8_U4);
+-                Emit(sizeOffset);
+-                Emit(srcOffset);
+-                srcOffset = sizeOffset;
+-            }
+-            int32_t dstOffset = DefineValue(node);
+-            Emit(INTOP_LOCALLOC);
+-            Emit(dstOffset);
+-            Emit(srcOffset);
+-            break;
+-        }
+-
+         case GT_CAST:
+             EmitCast(node->AsCast());
+             break;
+@@ -1211,60 +1160,6 @@ void InterpCodeGen::ContainElementAddress(GenTreeIndir* node)
+     }
+ }
+ 
+-//------------------------------------------------------------------------
+-// EmitAtomic: Exchange, compare and exchange, or add atomically.
+-//
+-// Notes:
+-//   The instructions check for null. The ones for small types return the old value without its sign.
+-//
+-void InterpCodeGen::EmitAtomic(GenTreeIndir* node)
+-{
+-    const var_types type = node->TypeGet();
+-    InterpOpcode    op;
+-
+-    switch (genTypeSize(type))
+-    {
+-        case 1:
+-            op = node->OperIs(GT_CMPXCHG) ? INTOP_COMPARE_EXCHANGE_U1 : INTOP_EXCHANGE_U1;
+-            break;
+-        case 2:
+-            op = node->OperIs(GT_CMPXCHG) ? INTOP_COMPARE_EXCHANGE_U2 : INTOP_EXCHANGE_U2;
+-            break;
+-        case 4:
+-            op = node->OperIs(GT_CMPXCHG) ? INTOP_COMPARE_EXCHANGE_I4
+-                                          : (node->OperIs(GT_XCHG) ? INTOP_EXCHANGE_I4 : INTOP_EXCHANGEADD_I4);
+-            break;
+-        default:
+-            op = node->OperIs(GT_CMPXCHG) ? INTOP_COMPARE_EXCHANGE_I8
+-                                          : (node->OperIs(GT_XCHG) ? INTOP_EXCHANGE_I8 : INTOP_EXCHANGEADD_I8);
+-            break;
+-    }
+-
+-    int32_t addrOffset      = UseValue(node->Addr(), TYP_I_IMPL);
+-    int32_t valueOffset     = UseValue(node->Data(), genActualType(type));
+-    int32_t comparandOffset = 0;
+-    if (node->OperIs(GT_CMPXCHG))
+-    {
+-        comparandOffset = UseValue(node->AsCmpXchg()->Comparand(), genActualType(type));
+-    }
+-    int32_t dstOffset = DefineValue(node);
+-    Emit(op);
+-    Emit(dstOffset);
+-    Emit(addrOffset);
+-    Emit(valueOffset);
+-    if (node->OperIs(GT_CMPXCHG))
+-    {
+-        Emit(comparandOffset);
+-    }
+-
+-    if ((type == TYP_BYTE) || (type == TYP_SHORT))
+-    {
+-        Emit((type == TYP_BYTE) ? INTOP_CONV_I1_I4 : INTOP_CONV_I2_I4);
+-        Emit(dstOffset);
+-        Emit(dstOffset);
+-    }
+-}
+-
+ //------------------------------------------------------------------------
+ // EmitElementAddress: Compute the address of an array element.
+ //
+@@ -1634,7 +1529,7 @@ void InterpCodeGen::EmitCallArg(int32_t argOffset, CallArg& arg)
+ //   The arguments are copied right before the call, because the nodes that produce them can contain other calls.
+ //   TODO-Interp: produce a value directly in the place of the argument if there is no other call between, as
+ //   InterpCompiler::AllocOffsets does.
+-//   TODO-Interp: tail calls, async calls.
++//   TODO-Interp: native methods, tail calls, async calls.
+ //
+ void InterpCodeGen::EmitCall(GenTreeCall* call)
+ {
+@@ -1664,24 +1559,6 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+             return;
+         }
+ 
+-        if (helperNum == CORINFO_HELP_POLL_GC)
+-        {
+-            Emit(INTOP_SAFEPOINT);
+-            return;
+-        }
+-        if ((helperNum == CORINFO_HELP_FLTREM) || (helperNum == CORINFO_HELP_DBLREM))
+-        {
+-            var_types type       = call->TypeGet();
+-            int32_t   srcOffset1 = UseValue(call->gtArgs.GetArgByIndex(0)->GetNode(), type);
+-            int32_t   srcOffset2 = UseValue(call->gtArgs.GetArgByIndex(1)->GetNode(), type);
+-            int32_t   dstOffset  = DefineValue(call);
+-            Emit((type == TYP_FLOAT) ? INTOP_REM_R4 : INTOP_REM_R8);
+-            Emit(dstOffset);
+-            Emit(srcOffset1);
+-            Emit(srcOffset2);
+-            return;
+-        }
+-
+         CORINFO_CONST_LOOKUP helper;
+         method = NO_METHOD_HANDLE;
+         m_compiler->info.compCompHnd->getHelperFtn(helperNum, &helper, &method);
+@@ -1695,8 +1572,8 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+             Bailout("unsupported helper");
+         }
+     }
+-    else if (((call->gtControlExpr != nullptr) && (call->gtCallType != CT_INDIRECT)) || call->IsVarargs() ||
+-             call->IsTailCall() || call->IsAsync())
++    else if (((call->gtControlExpr != nullptr) && (call->gtCallType != CT_INDIRECT)) || call->IsUnmanaged() ||
++             call->IsPInvoke() || call->IsVarargs() || call->IsTailCall() || call->IsAsync())
+     {
+         Bailout("unsupported kind of call");
+     }
+@@ -1786,11 +1663,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+         AddStructReferences(dstOffset, layout, /* isCallArg */ false, GetCodeOffset());
+     }
+     InterpOpcode op = INTOP_CALL;
+-    if (call->IsUnmanaged())
+-    {
+-        op = INTOP_CALL_PINVOKE;
+-    }
+-    else if (call->IsDelegateInvoke())
++    if (call->IsDelegateInvoke())
+     {
+         op = INTOP_CALLDELEGATE;
+     }
+@@ -1818,8 +1691,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+     {
+         Emit(targetOffset);
+         Emit(GetDataItemIndex(cookie));
+-        Emit((call->IsUnmanaged() ? (int32_t)CalliFlags::PInvoke : 0) |
+-             (call->IsSuppressGCTransition() ? (int32_t)CalliFlags::SuppressGCTransition : 0));
++        Emit(0);
+     }
+     else
+     {
+@@ -1834,15 +1706,6 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+         // The interpreter stores the token for the dispatch and its hash there.
+         Emit(AllocDataItems(2));
+     }
+-    else if (op == INTOP_CALL_PINVOKE)
+-    {
+-        CORINFO_CONST_LOOKUP target;
+-        m_compiler->info.compCompHnd->getAddressOfPInvokeTarget(method, &target);
+-        noway_assert((target.accessType == IAT_VALUE) || (target.accessType == IAT_PVALUE));
+-        Emit(GetDataItemIndex(target.addr));
+-        Emit(((target.accessType == IAT_PVALUE) ? (int32_t)PInvokeCallFlags::Indirect : 0) |
+-             (call->IsSuppressGCTransition() ? (int32_t)PInvokeCallFlags::SuppressGCTransition : 0));
+-    }
+ 
+     if ((retBuf != nullptr) && !isRetBufLocal)
+     {
+@@ -1953,7 +1816,7 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+             Bailout("tail call");
+         }
+ 
+-        Emit(m_compiler->compLocallocUsed ? INTOP_RET_VT_LOCALLOC : INTOP_RET_VT);
++        Emit(INTOP_RET_VT);
+         Emit(GetVarOffset(m_compiler->lvaInterpRetVal));
+         Emit((int32_t)m_compiler->typGetObjLayout(m_compiler->info.compMethodInfo->args.retTypeClass)->GetSize());
+         return;
+@@ -1962,7 +1825,7 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+     GenTree* retVal = node->AsOp()->GetReturnValue();
+     if (retVal == nullptr)
+     {
+-        Emit(m_compiler->compLocallocUsed ? INTOP_RET_VOID_LOCALLOC : INTOP_RET_VOID);
++        Emit(INTOP_RET_VOID);
+         return;
+     }
+ 
+@@ -1999,13 +1862,13 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+             m_compiler->typGetObjLayout(m_compiler->info.compMethodInfo->args.retTypeClass)->GetSize();
+         if (size < INTERP_STACK_SLOT_SIZE)
+         {
+-            Emit(m_compiler->compLocallocUsed ? INTOP_RET_VT_LOCALLOC : INTOP_RET_VT);
++            Emit(INTOP_RET_VT);
+             Emit(srcOffset);
+             Emit((int32_t)size);
+             return;
+         }
+     }
+-    Emit(m_compiler->compLocallocUsed ? INTOP_RET_LOCALLOC : INTOP_RET);
++    Emit(INTOP_RET);
+     Emit(srcOffset);
+ }
+ 
+@@ -2018,7 +1881,8 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+ //
+ bool InterpCodeGen::HasHelperInstruction(GenTreeCall* call)
+ {
+-    unsigned argCount = 0;
++    unsigned argCount  = 0;
++    bool     hasHandle = false;
+     for (CallArg& arg : call->gtArgs.Args())
+     {
+         GenTree* node = arg.GetNode();
+@@ -2026,10 +1890,15 @@ bool InterpCodeGen::HasHelperInstruction(GenTreeCall* call)
+         {
+             return false;
+         }
++        hasHandle |= node->OperIs(GT_CNS_INT);
+         argCount++;
+     }
+-    return !varTypeIsFloating(call) && !varTypeIsStruct(call) && (argCount >= 1) &&
+-           (argCount <= (call->TypeIs(TYP_VOID) ? 3u : 2u));
++
++    if (call->TypeIs(TYP_VOID))
++    {
++        return (argCount >= 1) && (argCount <= 3);
++    }
++    return !varTypeIsFloating(call) && !varTypeIsStruct(call) && ((argCount == 1) || ((argCount == 2) && hasHandle));
+ }
+ 
+ //------------------------------------------------------------------------
+@@ -2097,28 +1966,6 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
+         return;
+     }
+ 
+-    if (!isHandle(0) && !isHandle(1))
+-    {
+-        // The instruction for two values gets the first one by a lookup in the generic context. A lookup without
+-        // indirections is the context itself.
+-        InterpGenericLookup lookup = {};
+-        lookup.lookupType          = InterpGenericLookupType::Method;
+-        static_assert((sizeof(lookup) % sizeof(void*)) == 0);
+-        int32_t lookupIndex = AllocDataItems(sizeof(lookup) / sizeof(void*));
+-        memcpy(&m_dataItems.BottomRef(lookupIndex), &lookup, sizeof(lookup));
+-
+-        int32_t srcOffset1 = UseValue(args[0], genActualType(args[0]));
+-        int32_t srcOffset2 = UseValue(args[1], genActualType(args[1]));
+-        int32_t dstOffset  = DefineValue(call);
+-        Emit(INTOP_CALL_HELPER_P_GS);
+-        Emit(dstOffset);
+-        Emit(srcOffset1);
+-        Emit(srcOffset2);
+-        Emit(helperOperand);
+-        Emit(lookupIndex);
+-        return;
+-    }
+-
+     unsigned handleIndex = isHandle(0) ? 0 : 1;
+     GenTree* other       = args[1 - handleIndex];
+     int32_t  srcOffset   = UseValue(other, genActualType(other));
+@@ -2544,7 +2391,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+ 
+     InterpMethod* pMethod = new (base + interpMethodOffset)
+         InterpMethod(comp->info.compMethodHnd, argsSize, (int32_t)allocaSize, pDataItems, initLocals,
+-                     comp->opts.IsReversePInvoke(), /* publishSecretStubParam */ false, codeSlots);
++                     /* unmanagedCallersOnly */ false, /* publishSecretStubParam */ false, codeSlots);
+ 
+     *(InterpMethod**)(base + headerOffset) = pMethod;
+ 
+@@ -2579,12 +2426,6 @@ void InterpCodeGen::BuildGCInfo()
+     gcInfoEncoder->DefineInterruptibleRange(0, codeLength);
+     gcInfoEncoder->SetSizeOfStackOutgoingAndScratchArea(0);
+ 
+-    if (comp->opts.IsReversePInvoke())
+-    {
+-        // The slot holds no frame. It only tells the VM that native code is the caller, where an exception ends.
+-        gcInfoEncoder->SetReversePInvokeFrameSlot(0);
+-    }
+-
+     if (comp->info.compTypeCtxtArg != BAD_VAR_NUM)
+     {
+         // The VM reads the generic context there, for example for a stack trace. A context that comes from "this" needs
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index d06d5481e6fa6e07432396bb7cf57e3d6df97722..ed47e16fe223dcb4cd4017e05d8631aeb2d57a52 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -171,7 +171,6 @@ class InterpCodeGen
+     void    EmitRangeCheck(var_types type, int32_t indexOffset, int32_t lengthOffset, SpecialCodeKind kind);
+     void    ContainElementAddress(GenTreeIndir* node);
+     void    EmitElementAddress(GenTreeIndexAddr* node);
+-    void    EmitAtomic(GenTreeIndir* node);
+     void    EmitElementAccess(GenTreeIndir* node, int32_t argOffset = -1);
+     void    EmitStructStore(int32_t addrOffset, int32_t srcOffset, int32_t offset, ClassLayout* layout, bool isHeap);
+     void    EmitBinary(GenTree* node);
+diff --git a/src/coreclr/jit/compiler.cpp b/src/coreclr/jit/compiler.cpp
+index eebff8d9293aafcc160d259fb3187f062dd5da99..f14c7268d1b3249165facc0f4fcc087ccf217c90 100644
+--- a/src/coreclr/jit/compiler.cpp
++++ b/src/coreclr/jit/compiler.cpp
+@@ -6462,6 +6462,13 @@ int Compiler::compCompileAfterInit(CORINFO_MODULE_HANDLE classPtr,
+     {
+         return CORJIT_SKIPPED;
+     }
++
++    // TODO-Interp: compile the methods that native code calls. The interpreter switches the GC mode for them, see
++    // InterpMethod::unmanagedCallersOnly, so the JIT must not add its own calls for that.
++    if (compileFlags->IsSet(JitFlags::JIT_FLAG_REVERSE_PINVOKE))
++    {
++        return CORJIT_SKIPPED;
++    }
+ #endif // TARGET_INTERP
+ 
+     // Clean up even if the compilation throws.
+diff --git a/src/coreclr/jit/compiler.h b/src/coreclr/jit/compiler.h
+index 9c0c7b3a48a927c7373fd0c3cf89b85fc634db08..5a34c44f89313c56460c77bda65c3ef3e9ebd3a0 100644
+--- a/src/coreclr/jit/compiler.h
++++ b/src/coreclr/jit/compiler.h
+@@ -11412,9 +11412,6 @@ public:
+ #if defined(TARGET_WASMARCH)
+         INDEBUG(compGSSecurityCheckBlocker = "Not currently enabled for Wasm";)
+         return false;
+-#elif defined(TARGET_INTERP)
+-        INDEBUG(compGSSecurityCheckBlocker = "The interpreter has no check";)
+-        return false;
+ #endif
+ 
+         if (opts.compDbgEnC)
+@@ -12330,12 +12327,7 @@ public:
+     // Returns true if the method requires a PInvoke prolog and epilog
+     bool compMethodRequiresPInvokeFrame()
+     {
+-#ifdef TARGET_INTERP
+-        // The instructions for native calls link the frame.
+-        return false;
+-#else
+         return (info.compUnmanagedCallCountWithGCTransition > 0);
+-#endif // TARGET_INTERP
+     }
+ 
+     // Returns true if address-exposed user variables should be poisoned with a recognizable value
+diff --git a/src/coreclr/jit/flowgraph.cpp b/src/coreclr/jit/flowgraph.cpp
+index 30b51e17f4b6b66581fea600eac0529fb1dbe1de..b2d6dbb80c6992074f52f15a853ae4808cb061dc 100644
+--- a/src/coreclr/jit/flowgraph.cpp
++++ b/src/coreclr/jit/flowgraph.cpp
+@@ -183,11 +183,6 @@ BasicBlock* Compiler::fgCreateGCPoll(GCPollType pollType, BasicBlock* block)
+         pollType = GCPOLL_CALL;
+     }
+ 
+-#ifdef TARGET_INTERP
+-    // One instruction checks and waits.
+-    pollType = GCPOLL_CALL;
+-#endif // TARGET_INTERP
+-
+     // Create the GC_CALL node
+     GenTree* call = gtNewHelperCallNode(CORINFO_HELP_POLL_GC, TYP_VOID);
+     call          = fgMorphCall(call->AsCall());
+@@ -2676,13 +2671,11 @@ PhaseStatus Compiler::fgAddInternal()
+         madeChanges = true;
+     }
+ 
+-#ifndef TARGET_INTERP // The interpreter switches the GC mode itself, see InterpMethod::unmanagedCallersOnly.
+     if (opts.IsReversePInvoke())
+     {
+         fgAddReversePInvokeEnterExit();
+         madeChanges = true;
+     }
+-#endif // !TARGET_INTERP
+ 
+ #ifdef DEBUG
+     if (verbose)
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..6ae1878d1abf4b1c640ae4923ad32f23641af145 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -4539,7 +4539,7 @@ GenTree* Compiler::impIntrinsic(CORINFO_CLASS_HANDLE    clsHnd,
+             }
+ #endif // defined(TARGET_ARM64) || defined(TARGET_RISCV64)
+ 
+-#if defined(TARGET_XARCH) || defined(TARGET_ARM64) || defined(TARGET_RISCV64) || defined(TARGET_INTERP)
++#if defined(TARGET_XARCH) || defined(TARGET_ARM64) || defined(TARGET_RISCV64)
+             // TODO-ARM-CQ: reenable treating InterlockedCmpXchg32 operation as intrinsic
+             case NI_System_Threading_Interlocked_CompareExchange:
+             {
+@@ -4549,12 +4549,12 @@ GenTree* Compiler::impIntrinsic(CORINFO_CLASS_HANDLE    clsHnd,
+                 {
+                     break;
+                 }
+-#if !defined(TARGET_XARCH) && !defined(TARGET_ARM64) && !defined(TARGET_INTERP)
++#if !defined(TARGET_XARCH) && !defined(TARGET_ARM64)
+                 else if (genTypeSize(retType) < 4)
+                 {
+                     break;
+                 }
+-#endif // !defined(TARGET_XARCH) && !defined(TARGET_ARM64) && !defined(TARGET_INTERP)
++#endif // !defined(TARGET_XARCH) && !defined(TARGET_ARM64)
+ 
+                 if ((retType == TYP_REF) &&
+                     (impStackTop(1).val->IsIntegralConst(0) || impStackTop(1).val->IsIconHandle(GTF_ICON_OBJ_HDL)))
+@@ -4595,12 +4595,12 @@ GenTree* Compiler::impIntrinsic(CORINFO_CLASS_HANDLE    clsHnd,
+                 {
+                     break;
+                 }
+-#if !defined(TARGET_XARCH) && !defined(TARGET_ARM64) && !defined(TARGET_INTERP)
++#if !defined(TARGET_XARCH) && !defined(TARGET_ARM64)
+                 else if (genTypeSize(retType) < 4)
+                 {
+                     break;
+                 }
+-#endif // !defined(TARGET_XARCH) && !defined(TARGET_ARM64) && !defined(TARGET_INTERP)
++#endif // !defined(TARGET_XARCH) && !defined(TARGET_ARM64)
+ 
+                 if ((retType == TYP_REF) &&
+                     (impStackTop().val->IsIntegralConst(0) || impStackTop().val->IsIconHandle(GTF_ICON_OBJ_HDL)))
+@@ -4634,7 +4634,7 @@ GenTree* Compiler::impIntrinsic(CORINFO_CLASS_HANDLE    clsHnd,
+                                           callType, op1, op2);
+                 break;
+             }
+-#endif // defined(TARGET_XARCH) || defined(TARGET_ARM64) || defined(TARGET_RISCV64) || defined(TARGET_INTERP)
++#endif // defined(TARGET_XARCH) || defined(TARGET_ARM64) || defined(TARGET_RISCV64)
+ 
+             case NI_System_Threading_Interlocked_MemoryBarrier:
+             {
+@@ -6656,11 +6656,6 @@ GenTree* Compiler::impRotateHelper(var_types baseType, genTreeOps rotateOper)
+ {
+     assert((rotateOper == GT_ROL) || (rotateOper == GT_ROR));
+ 
+-#ifdef TARGET_INTERP
+-    // There is no instruction for a rotation. The method itself uses shifts.
+-    return nullptr;
+-#endif // TARGET_INTERP
+-
+     GenTree* op2 = impStackTop().val;
+ 
+     unsigned rotateMask = varTypeIsLong(baseType) ? 0x3F : 0x1F;
+@@ -9915,9 +9910,6 @@ bool Compiler::IsTargetIntrinsic(NamedIntrinsic intrinsicName)
+         default:
+             return false;
+     }
+-#elif defined(TARGET_INTERP)
+-    // The other functions are called.
+-    return intrinsicName == NI_System_Math_Sqrt;
+ #else
+     // TODO: This portion of logic is not implemented for other arch.
+     // The reason for returning true is that on all other arch the only intrinsic
+diff --git a/src/coreclr/jit/morph.cpp b/src/coreclr/jit/morph.cpp
+index a14b0e264c104d6021003f7cd2fb884ef5860da9..d945dc96e1c39b5ec883885bbb98fda981a22d6d 100644
+--- a/src/coreclr/jit/morph.cpp
++++ b/src/coreclr/jit/morph.cpp
+@@ -12449,12 +12449,7 @@ GenTree* Compiler::fgMorphUModToAndSub(GenTreeOp* tree)
+ 
+ bool Compiler::fgOperIsBitwiseRotationRoot(genTreeOps oper)
+ {
+-#ifdef TARGET_INTERP
+-    // There is no instruction for a rotation, keep the shifts.
+-    return false;
+-#else
+     return (oper == GT_OR) || (oper == GT_XOR);
+-#endif // TARGET_INTERP
+ }
+ 
+ //------------------------------------------------------------------------------

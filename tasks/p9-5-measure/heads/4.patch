@@ -1,0 +1,665 @@
+diff --git a/src/coreclr/interpreter/inc/interpmethod.h b/src/coreclr/interpreter/inc/interpmethod.h
+index 423258ffdc72606a1e5a0b792eeef319c41c270e..520f27d16ab94d5c1c9c2bc0ccb4fe3bb98232b6 100644
+--- a/src/coreclr/interpreter/inc/interpmethod.h
++++ b/src/coreclr/interpreter/inc/interpmethod.h
+@@ -24,11 +24,6 @@ class MethodTable;
+ 
+ struct CallStubHeader;
+ 
+-struct InterpHelperData {
+-    uint32_t addressDataItemIndex : 29;
+-    uint32_t accessType : 3;
+-};
+-
+ struct InterpMethod
+ {
+ #if DEBUG
+diff --git a/src/coreclr/interpreter/inc/interpretershared.h b/src/coreclr/interpreter/inc/interpretershared.h
+index 200a478b4602fbddd7fa803d65542f97bc2c652d..10cb0929806e41e443d05fb52607fa3bf3c31214 100644
+--- a/src/coreclr/interpreter/inc/interpretershared.h
++++ b/src/coreclr/interpreter/inc/interpretershared.h
+@@ -15,6 +15,11 @@
+ #define INTERP_API __attribute__ ((visibility ("default")))
+ #endif // _MSC_VER
+ 
++struct InterpHelperData {
++    uint32_t addressDataItemIndex : 29;
++    uint32_t accessType : 3;
++};
++
+ #ifdef FEATURE_INTERPRETER_DIRECT_CALLS
+ typedef class CInterpreterJitInfo* COMP_HANDLE;
+ #else
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 7bdb571023e3a4904fdc074c7729fe7cf59336ce..9014f5b285cf7e413153c5e85e5de0676d617f38 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -35,16 +35,6 @@ int32_t InterpCodeGen::AllocTempVar()
+     return (int32_t)(m_tempVarBase + m_tempVarCount++ * INTERP_STACK_SLOT_SIZE);
+ }
+ 
+-//------------------------------------------------------------------------
+-// AllocScratchVar: Get a slot that is free again after the current node.
+-//
+-int32_t InterpCodeGen::AllocScratchVar()
+-{
+-    int32_t offset = AllocTempVar();
+-    m_usedTempVars.Push(offset);
+-    return offset;
+-}
+-
+ //------------------------------------------------------------------------
+ // Bailout: Stop generating bytecode for this method. The JIT returns CORJIT_SKIPPED,
+ // so the VM falls back to the next code generator for the method.
+@@ -55,29 +45,6 @@ void InterpCodeGen::Bailout(const char* reason)
+     fatal(CORJIT_SKIPPED);
+ }
+ 
+-//------------------------------------------------------------------------
+-// GetCallArgsBase: Get the end of the locals and temporaries, where the outgoing arguments are.
+-//
+-int32_t InterpCodeGen::GetCallArgsBase()
+-{
+-    return (int32_t)roundUp(m_tempVarBase + m_tempVarCount * INTERP_STACK_SLOT_SIZE, INTERP_STACK_ALIGNMENT);
+-}
+-
+-//------------------------------------------------------------------------
+-// GetDataItemIndex: Get the index of a pointer in the data items of the method.
+-//
+-int32_t InterpCodeGen::GetDataItemIndex(void* value)
+-{
+-    int32_t index;
+-    if (!m_dataItemMap.Lookup(value, &index))
+-    {
+-        index = m_dataItems.Height();
+-        m_dataItems.Push(value);
+-        m_dataItemMap.Set(value, index);
+-    }
+-    return index;
+-}
+-
+ //------------------------------------------------------------------------
+ // EmitConstant: Load a constant into a slot.
+ //
+@@ -228,7 +195,9 @@ int32_t InterpCodeGen::DefineValue(GenTree* node)
+ {
+     if (node->IsUnusedValue())
+     {
+-        return AllocScratchVar();
++        int32_t offset = AllocTempVar();
++        m_usedTempVars.Push(offset);
++        return offset;
+     }
+ 
+     GenTree* next   = node->gtNext;
+@@ -265,7 +234,8 @@ int32_t InterpCodeGen::UseValue(GenTree* node, var_types type)
+         }
+ 
+         assert(node->OperIs(GT_CNS_INT, GT_CNS_DBL));
+-        int32_t offset = AllocScratchVar();
++        int32_t offset = AllocTempVar();
++        m_usedTempVars.Push(offset);
+         EmitConstant(offset, node);
+         return offset;
+     }
+@@ -285,7 +255,7 @@ int32_t InterpCodeGen::UseValue(GenTree* node, var_types type)
+                 m_usedTempVars.Push(value.offset);
+                 if (varTypeIsGC(node))
+                 {
+-                    m_references.Push({value.offset, /* isCallArg */ false, value.codeOffset, UINT_MAX});
++                    m_references.Push({value.offset, value.codeOffset, UINT_MAX});
+                 }
+             }
+             return value.offset;
+@@ -399,15 +369,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             break;
+         }
+ 
+-        case GT_CALL:
+-            EmitCall(node->AsCall());
+-            break;
+-
+-        case GT_KEEPALIVE:
+-            // The GC info reports the slot of a reference for the whole method.
+-            UseValue(node->gtGetOp1(), node->gtGetOp1()->TypeGet());
+-            break;
+-
+         case GT_EQ:
+         case GT_NE:
+         case GT_LT:
+@@ -766,240 +727,6 @@ bool InterpCodeGen::IsUnsignedOrUnordered(GenTree* relop)
+     return isUnordered;
+ }
+ 
+-//------------------------------------------------------------------------
+-// EmitCallArg: Copy an argument to the place where the callee expects it.
+-//
+-void InterpCodeGen::EmitCallArg(int32_t argOffset, CallArg& arg)
+-{
+-    GenTree*  node = arg.GetNode();
+-    var_types type = arg.GetSignatureType();
+-    if (varTypeIsStruct(type))
+-    {
+-        Bailout("struct argument");
+-    }
+-
+-    // The callee gets small integers extended.
+-    int32_t op = (genTypeSize(StackType(type)) == 8) ? INTOP_MOV_8 : INTOP_MOV_4;
+-    if (varTypeIsSmall(type) && !IntegralRange::ForType(type).Contains(IntegralRange::ForNode(node, m_compiler)))
+-    {
+-        switch (type)
+-        {
+-            case TYP_BYTE:
+-                op = INTOP_MOV_I4_I1;
+-                break;
+-            case TYP_UBYTE:
+-                op = INTOP_MOV_I4_U1;
+-                break;
+-            case TYP_SHORT:
+-                op = INTOP_MOV_I4_I2;
+-                break;
+-            default:
+-                op = INTOP_MOV_I4_U2;
+-                break;
+-        }
+-    }
+-
+-    if (node->OperIs(GT_CNS_INT, GT_CNS_DBL) && (op == INTOP_MOV_4 || op == INTOP_MOV_8) &&
+-        (StackType(node->TypeGet()) == StackType(type)))
+-    {
+-        m_callArgRelocs.Push(CurInstrOffset() + 1);
+-        EmitConstant(argOffset, node);
+-        return;
+-    }
+-
+-    int32_t srcOffset = UseValue(node, type);
+-    m_callArgRelocs.Push(CurInstrOffset() + 1);
+-    Emit(op);
+-    Emit(argOffset);
+-    Emit(srcOffset);
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitCall: Call a method or a JIT helper.
+-//
+-// Notes:
+-//   The arguments are copied right before the call, because the nodes that produce them can contain other calls.
+-//   TODO-Interp: produce a value directly in the place of the argument if there is no other call between, as
+-//   InterpCompiler::AllocOffsets does.
+-//   TODO-Interp: virtual calls, calls through a pointer, native methods, tail calls, async calls, hidden arguments.
+-//
+-void InterpCodeGen::EmitCall(GenTreeCall* call)
+-{
+-    CORINFO_METHOD_HANDLE method = call->gtCallMethHnd;
+-    if (call->IsHelperCall())
+-    {
+-        CorInfoHelpFunc helperNum = Compiler::eeGetHelperNum(method);
+-        if (helperNum == CORINFO_HELP_THROW)
+-        {
+-            int32_t srcOffset = UseValue(call->gtArgs.GetArgByIndex(0)->GetNode(), TYP_REF);
+-            Emit(INTOP_THROW);
+-            Emit(srcOffset);
+-            Emit(0);
+-            Emit(0);
+-            return;
+-        }
+-
+-        CORINFO_CONST_LOOKUP helper;
+-        method = NO_METHOD_HANDLE;
+-        m_compiler->info.compCompHnd->getHelperFtn(helperNum, &helper, &method);
+-        if (HasHelperInstruction(call))
+-        {
+-            EmitHelperCall(call, helper);
+-            return;
+-        }
+-        if (method == NO_METHOD_HANDLE)
+-        {
+-            Bailout("unsupported helper");
+-        }
+-    }
+-    else if ((call->gtCallType != CT_USER_FUNC) || call->IsVirtual() || call->IsDelegateInvoke() ||
+-             (call->gtControlExpr != nullptr) || call->IsUnmanaged() || call->IsPInvoke() || call->IsVarargs() ||
+-             call->IsTailCall() || call->IsAsync() || (call->gtRetClsHnd != NO_CLASS_HANDLE))
+-    {
+-        Bailout("unsupported kind of call");
+-    }
+-
+-    int firstArg = m_references.Height();
+-    for (CallArg& arg : call->gtArgs.Args())
+-    {
+-        if ((arg.GetWellKnownArg() != WellKnownArg::None) && (arg.GetWellKnownArg() != WellKnownArg::ThisPointer))
+-        {
+-            Bailout("hidden argument");
+-        }
+-
+-        int32_t argOffset = (int32_t)arg.AbiInfo.Segment(0).GetStackOffset();
+-        EmitCallArg(argOffset, arg);
+-        m_callArgsSize = max(m_callArgsSize, (unsigned)argOffset + INTERP_STACK_SLOT_SIZE);
+-
+-        if (varTypeIsGC(arg.GetSignatureType()) || varTypeIsGC(arg.GetNode()))
+-        {
+-            m_references.Push({argOffset, /* isCallArg */ true, 0, UINT_MAX});
+-        }
+-    }
+-
+-    // Until the frame of the callee exists, for example while it is compiled, this frame reports the arguments.
+-    for (int i = firstArg; i < m_references.Height(); i++)
+-    {
+-        if (m_references.BottomRef(i).isCallArg)
+-        {
+-            m_references.BottomRef(i).startOffset = GetCodeOffset();
+-        }
+-    }
+-
+-    // The instruction has an operand for the result even if there is none.
+-    int32_t dstOffset = call->TypeIs(TYP_VOID) ? AllocScratchVar() : DefineValue(call);
+-    m_callArgRelocs.Push(CurInstrOffset() + 2);
+-    Emit(call->NeedsNullCheck() ? INTOP_CALL_NULLCHECK : INTOP_CALL);
+-    Emit(dstOffset);
+-    Emit(0);
+-    Emit(GetDataItemIndex(method));
+-}
+-
+-//------------------------------------------------------------------------
+-// HasHelperInstruction: Check if the interpreter has an instruction for the signature of a JIT helper.
+-//
+-// Notes:
+-//   For machine code such an instruction is a lot faster than INTOP_CALL, also if the helper is managed. It passes
+-//   whole slots. That is right for an int too, because machine code doesn't rely on the upper half.
+-//
+-bool InterpCodeGen::HasHelperInstruction(GenTreeCall* call)
+-{
+-    unsigned argCount  = 0;
+-    bool     hasHandle = false;
+-    for (CallArg& arg : call->gtArgs.Args())
+-    {
+-        GenTree* node = arg.GetNode();
+-        if (varTypeIsFloating(node) || varTypeIsStruct(node))
+-        {
+-            return false;
+-        }
+-        hasHandle |= node->OperIs(GT_CNS_INT);
+-        argCount++;
+-    }
+-
+-    if (call->TypeIs(TYP_VOID))
+-    {
+-        return (argCount >= 1) && (argCount <= 3);
+-    }
+-    return !varTypeIsFloating(call) && !varTypeIsStruct(call) && ((argCount == 1) || ((argCount == 2) && hasHandle));
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitHelperCall: Call a JIT helper with the instruction for its signature, see HasHelperInstruction.
+-//
+-void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP& helper)
+-{
+-    assert(HasHelperInstruction(call));
+-
+-    GenTree* args[3];
+-    unsigned argCount = 0;
+-    for (CallArg& arg : call->gtArgs.Args())
+-    {
+-        args[argCount++] = arg.GetNode();
+-    }
+-
+-    InterpHelperData helperData     = {};
+-    helperData.addressDataItemIndex = (uint32_t)GetDataItemIndex(helper.addr);
+-    helperData.accessType           = helper.accessType;
+-    int32_t helperOperand;
+-    memcpy(&helperOperand, &helperData, sizeof(helperOperand));
+-
+-    if (call->TypeIs(TYP_VOID) && (argCount > 1))
+-    {
+-        int32_t srcOffsets[ArrLen(args)];
+-        for (unsigned i = 0; i < argCount; i++)
+-        {
+-            srcOffsets[i] = UseValue(args[i], genActualType(args[i]));
+-        }
+-        Emit((argCount == 2) ? INTOP_CALL_HELPER_V_SS : INTOP_CALL_HELPER_V_SSS);
+-        for (unsigned i = 0; i < argCount; i++)
+-        {
+-            Emit(srcOffsets[i]);
+-        }
+-        Emit(helperOperand);
+-        return;
+-    }
+-
+-    // A type handle or another constant is part of the instruction.
+-    auto isHandle = [&](unsigned i) {
+-        return args[i]->OperIs(GT_CNS_INT);
+-    };
+-
+-    if (argCount == 1)
+-    {
+-        // The instruction always writes a value. The managed code of CORINFO_HELP_INITCLASS returns one that the JIT
+-        // doesn't know about.
+-        if (isHandle(0))
+-        {
+-            int32_t dstOffset = call->TypeIs(TYP_VOID) ? AllocScratchVar() : DefineValue(call);
+-            Emit(INTOP_CALL_HELPER_P_P);
+-            Emit(dstOffset);
+-            Emit(helperOperand);
+-            Emit(GetDataItemIndex((void*)args[0]->AsIntCon()->IconValue()));
+-        }
+-        else
+-        {
+-            int32_t srcOffset = UseValue(args[0], genActualType(args[0]));
+-            int32_t dstOffset = call->TypeIs(TYP_VOID) ? AllocScratchVar() : DefineValue(call);
+-            Emit(INTOP_CALL_HELPER_P_S);
+-            Emit(dstOffset);
+-            Emit(srcOffset);
+-            Emit(helperOperand);
+-        }
+-        return;
+-    }
+-
+-    unsigned handleIndex = isHandle(0) ? 0 : 1;
+-    GenTree* other       = args[1 - handleIndex];
+-    int32_t  srcOffset   = UseValue(other, genActualType(other));
+-    int32_t  dstOffset   = DefineValue(call);
+-    Emit((handleIndex == 0) ? INTOP_CALL_HELPER_P_PS : INTOP_CALL_HELPER_P_SP);
+-    Emit(dstOffset);
+-    Emit(srcOffset);
+-    Emit(helperOperand);
+-    Emit(GetDataItemIndex((void*)args[handleIndex]->AsIntCon()->IconValue()));
+-}
+-
+ //------------------------------------------------------------------------
+ // EmitCompare: Emit a comparison that produces 0 or 1.
+ //
+@@ -1032,7 +759,8 @@ void InterpCodeGen::EmitCompare(GenTree* node)
+ 
+     if (isOpposite)
+     {
+-        int32_t zeroOffset = AllocScratchVar();
++        int32_t zeroOffset = AllocTempVar();
++        m_usedTempVars.Push(zeroOffset);
+         Emit(INTOP_LDC_I4_0);
+         Emit(zeroOffset);
+         Emit(INTOP_CEQ_I4);
+@@ -1221,7 +949,7 @@ void InterpCodeGen::EmitCode()
+ 
+     for (BasicBlock* const block : comp->Blocks())
+     {
+-        if (!block->KindIs(BBJ_COND, BBJ_ALWAYS, BBJ_SWITCH, BBJ_RETURN, BBJ_THROW))
++        if (!block->KindIs(BBJ_COND, BBJ_ALWAYS, BBJ_SWITCH, BBJ_RETURN))
+         {
+             Bailout("unsupported block kind");
+         }
+@@ -1241,12 +969,6 @@ void InterpCodeGen::EmitCode()
+         }
+         assert(m_values.Empty());
+ 
+-        if (block->KindIs(BBJ_THROW) && block->IsLast())
+-        {
+-            // Never executed. During a call the frame points to the next instruction, which has to be in the method.
+-            Emit(INTOP_THROW_PNSE);
+-        }
+-
+         // The way out for a condition that is false and for the default case of a switch. It needs a branch too, unless
+         // it falls through.
+         BasicBlock* target = nullptr;
+@@ -1331,17 +1053,6 @@ void InterpCodeGen::PatchBranches()
+     }
+ }
+ 
+-//------------------------------------------------------------------------
+-// PatchCallArgs: Resolve the offsets of outgoing arguments, now that the number of temporaries is known.
+-//
+-void InterpCodeGen::PatchCallArgs()
+-{
+-    for (int i = 0; i < m_callArgRelocs.Height(); i++)
+-    {
+-        m_code.BottomRef(m_callArgRelocs.Bottom(i)) += GetCallArgsBase();
+-    }
+-}
+-
+ //------------------------------------------------------------------------
+ // BuildOutput: Package the bytecode into the interpreter method-data format.
+ //
+@@ -1358,14 +1069,13 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+     uint32_t codeSizeBytes = (uint32_t)codeSlots * sizeof(int32_t);
+ 
+     int32_t  argsSize   = (int32_t)(comp->info.compArgsCount * INTERP_STACK_SLOT_SIZE);
+-    uint32_t allocaSize = roundUp((uint32_t)GetCallArgsBase() + m_callArgsSize, INTERP_STACK_ALIGNMENT);
++    uint32_t allocaSize = roundUp(m_nextVarOffset + m_tempVarCount * INTERP_STACK_SLOT_SIZE, INTERP_STACK_ALIGNMENT);
+     bool     initLocals = comp->info.compInitMem;
+ 
+     uint32_t headerOffset       = 0;
+     uint32_t bytecodeOffset     = roundUp(headerOffset + (uint32_t)sizeof(InterpMethod*), (uint32_t)sizeof(int32_t));
+     uint32_t interpMethodOffset = roundUp(bytecodeOffset + codeSizeBytes, (uint32_t)sizeof(void*));
+-    uint32_t dataItemsOffset    = roundUp(interpMethodOffset + (uint32_t)sizeof(InterpMethod), (uint32_t)sizeof(void*));
+-    uint32_t totalSize          = dataItemsOffset + (uint32_t)m_dataItems.Height() * (uint32_t)sizeof(void*);
++    uint32_t totalSize          = interpMethodOffset + (uint32_t)sizeof(InterpMethod);
+ 
+     AllocMemChunk codeChunk = {};
+     codeChunk.alignment     = sizeof(void*);
+@@ -1383,14 +1093,8 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+     memset(base, 0, totalSize);
+     memcpy(base + bytecodeOffset, m_code.Data(), codeSizeBytes);
+ 
+-    void** pDataItems = (m_dataItems.Height() == 0) ? nullptr : (void**)(base + dataItemsOffset);
+-    for (int i = 0; i < m_dataItems.Height(); i++)
+-    {
+-        pDataItems[i] = m_dataItems.Bottom(i);
+-    }
+-
+     InterpMethod* pMethod = new (base + interpMethodOffset)
+-        InterpMethod(comp->info.compMethodHnd, argsSize, (int32_t)allocaSize, pDataItems, initLocals,
++        InterpMethod(comp->info.compMethodHnd, argsSize, (int32_t)allocaSize, /* pDataItems */ nullptr, initLocals,
+                      /* unmanagedCallersOnly */ false, /* publishSecretStubParam */ false, codeSlots);
+ 
+     *(InterpMethod**)(base + headerOffset) = pMethod;
+@@ -1440,29 +1144,26 @@ void InterpCodeGen::BuildGCInfo()
+         }
+     }
+ 
+-    // A temporary is live from the end of the instruction that writes it to the one that reads it, an argument during
+-    // the call. Instructions that can lead to a GC set the address of the frame to the next instruction or leave it at
+-    // their own, so the lifetimes are not exact at both ends, and the callee reports its arguments too. Therefore these
+-    // slots are reported conservatively, as in the existing interpreter, see InterpGcSlotAllocator.
+-    const GcSlotId noSlot    = (GcSlotId)-1;
+-    const unsigned slotCount = (GetCallArgsBase() + m_callArgsSize - m_tempVarBase) / INTERP_STACK_SLOT_SIZE;
+-    GcSlotId*      slotIds   = new (comp, CMK_GC) GcSlotId[slotCount + 1];
+-    uint32_t*      ends      = new (comp, CMK_GC) uint32_t[slotCount + 1]; // the end of the last lifetime
+-    for (unsigned i = 0; i < slotCount; i++)
++    // A temporary is live from the end of the instruction that writes it to the one that reads it. Instructions that
++    // can lead to a GC set the address of the frame to the next instruction or leave it at their own, so the lifetimes
++    // are not exact at both ends. Therefore these slots are reported conservatively, as in the existing interpreter,
++    // see InterpGcSlotAllocator.
++    const GcSlotId noSlot  = (GcSlotId)-1;
++    GcSlotId*      slotIds = new (comp, CMK_GC) GcSlotId[m_tempVarCount + 1];
++    uint32_t*      ends    = new (comp, CMK_GC) uint32_t[m_tempVarCount + 1]; // the end of the last lifetime
++    for (unsigned i = 0; i < m_tempVarCount; i++)
+     {
+         slotIds[i] = noSlot;
+         ends[i]    = 0;
+     }
+     for (int i = 0; i < m_references.Height(); i++)
+     {
+-        Reference& reference = m_references.BottomRef(i);
+-        reference.offset += reference.isCallArg ? GetCallArgsBase() : 0;
+-        const int32_t slot = (reference.offset - (int32_t)m_tempVarBase) / INTERP_STACK_SLOT_SIZE;
++        const int32_t offset = m_references.BottomRef(i).offset;
++        const int32_t slot   = (offset - (int32_t)m_tempVarBase) / INTERP_STACK_SLOT_SIZE;
+         if (slotIds[slot] == noSlot)
+         {
+-            slotIds[slot] =
+-                gcInfoEncoder->GetStackSlotId(reference.offset, (GcSlotFlags)(GC_SLOT_INTERIOR | GC_SLOT_PINNED),
+-                                              GC_FRAMEREG_REL);
++            slotIds[slot] = gcInfoEncoder->GetStackSlotId(offset, (GcSlotFlags)(GC_SLOT_INTERIOR | GC_SLOT_PINNED),
++                                                          GC_FRAMEREG_REL);
+         }
+     }
+     gcInfoEncoder->FinalizeSlotIds();
+@@ -1481,7 +1182,7 @@ void InterpCodeGen::BuildGCInfo()
+         }
+         ends[slot] = min(reference.endOffset + 1, codeLength);
+     }
+-    for (unsigned slot = 0; slot < slotCount; slot++)
++    for (unsigned slot = 0; slot < m_tempVarCount; slot++)
+     {
+         if (ends[slot] != 0)
+         {
+@@ -1503,11 +1204,6 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+     JITDUMP("*************** In InterpCodeGen::CompileMethod()\n");
+ 
+     // Everything that can bail out must run before BuildOutput allocates the method's memory.
+-    if (m_compiler->lvaRetAddrVar != BAD_VAR_NUM)
+-    {
+-        // An explicit tail call through helpers that change the return address of a native frame.
+-        Bailout("tail call");
+-    }
+     if ((m_compiler->info.compCompHnd->getMethodAttribs(m_compiler->info.compMethodHnd) & CORINFO_FLG_SHAREDINST) != 0)
+     {
+         Bailout("shared generic code");
+@@ -1522,7 +1218,6 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+     AssignVarOffsets();
+     EmitCode();
+     PatchBranches();
+-    PatchCallArgs();
+ 
+ #ifdef DEBUG
+     if (m_compiler->verbose)
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index fd6a775ef961034567419c20297c3113884dc5d2..b9df73da748f005af5e20bf4b2c37a748abb2b5e 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -38,11 +38,10 @@ class InterpCodeGen
+         uint32_t codeOffset; // of the end of the instruction that writes the value
+     };
+ 
+-    // The lifetime of a reference in a temporary or an outgoing argument, code offsets in bytes.
++    // The lifetime of a reference in a temporary, code offsets in bytes.
+     struct Reference
+     {
+-        int32_t  offset; // of an argument: from the first argument
+-        bool     isCallArg;
++        int32_t  offset;
+         uint32_t startOffset;
+         uint32_t endOffset;
+     };
+@@ -67,16 +66,7 @@ class InterpCodeGen
+     ArrayStack<int32_t>   m_freeTempVars; // temporaries that hold no value
+     ArrayStack<int32_t>   m_usedTempVars; // temporaries that are free after the current node
+     ArrayStack<Value>     m_values;       // produced and not used yet
+-    ArrayStack<Reference> m_references;   // in temporaries and arguments, in the order of their last use
+-
+-    // The outgoing arguments are at the end of the frame, because the frame of the callee starts there. The number of
+-    // temporaries is only known at the end, so the operands are patched then.
+-    unsigned            m_callArgsSize = 0; // the most that a call needs, in bytes
+-    ArrayStack<int32_t> m_callArgRelocs;    // position of an operand that is relative to the first argument
+-
+-    typedef JitHashTable<void*, JitPtrKeyFuncs<void>, int32_t> DataItemMap;
+-    ArrayStack<void*> m_dataItems; // pointers that the bytecode has an index for
+-    DataItemMap       m_dataItemMap;
++    ArrayStack<Reference> m_references;   // in temporaries, in the order of their last use
+ 
+     ArrayStack<int32_t> m_code; // the bytecode in slots
+ 
+@@ -120,10 +110,7 @@ class InterpCodeGen
+     }
+ 
+     int32_t  AllocTempVar();
+-    int32_t  AllocScratchVar();
+     uint32_t GetCodeOffset();
+-    int32_t  GetCallArgsBase();
+-    int32_t  GetDataItemIndex(void* value);
+     void     EmitConstant(int32_t dstOffset, GenTree* node);
+     void     EmitBranchTarget(int32_t instrOffset, BasicBlock* target);
+ 
+@@ -141,10 +128,6 @@ class InterpCodeGen
+     bool    IsCheckedByNext(GenTreeIndir* nullCheck);
+     void    EmitBinary(GenTree* node);
+     void    EmitCast(GenTreeCast* cast);
+-    void    EmitCallArg(int32_t argOffset, CallArg& arg);
+-    void    EmitCall(GenTreeCall* call);
+-    bool    HasHelperInstruction(GenTreeCall* call);
+-    void    EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP& helper);
+     void    EmitCompare(GenTree* node);
+     void    EmitJTrue(GenTree* jtrue);
+     void    EmitSwitch(GenTree* node);
+@@ -154,7 +137,6 @@ class InterpCodeGen
+     void RecordILOffset(const DebugInfo& debugInfo);
+     void ReportILOffsets();
+     void PatchBranches();
+-    void PatchCallArgs();
+     void BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize);
+     void BuildGCInfo();
+ 
+@@ -165,9 +147,6 @@ public:
+         , m_usedTempVars(compiler->getAllocator(CMK_Codegen))
+         , m_values(compiler->getAllocator(CMK_Codegen))
+         , m_references(compiler->getAllocator(CMK_GC))
+-        , m_callArgRelocs(compiler->getAllocator(CMK_Codegen))
+-        , m_dataItems(compiler->getAllocator(CMK_Codegen))
+-        , m_dataItemMap(compiler->getAllocator(CMK_Codegen))
+         , m_code(compiler->getAllocator(CMK_Codegen))
+         , m_branchRelocs(compiler->getAllocator(CMK_Codegen))
+         , m_ilOffsets(compiler->getAllocator(CMK_DebugInfo))
+diff --git a/src/coreclr/jit/compiler.cpp b/src/coreclr/jit/compiler.cpp
+index f14c7268d1b3249165facc0f4fcc087ccf217c90..04cbd447f9bfc3ef357d600c0876dfaa186c6ddd 100644
+--- a/src/coreclr/jit/compiler.cpp
++++ b/src/coreclr/jit/compiler.cpp
+@@ -4950,15 +4950,11 @@ void Compiler::compCompile(void** methodCodePtr, uint32_t* methodCodeSize, JitFl
+     // Expand runtime lookups (an optimization but we'd better run it in tier0 too)
+     DoPhase(this, PHASE_EXPAND_RTLOOKUPS, &Compiler::fgExpandRuntimeLookups);
+ 
+-    // The interpreter keeps these helper calls. One instruction calls the helper, which is cheaper than the check for a
+-    // static initialization, and the interpreter has no access to the TLS block.
+-#ifndef TARGET_INTERP
+     // Partially inline static initializations
+     DoPhase(this, PHASE_EXPAND_STATIC_INIT, &Compiler::fgExpandStaticInit);
+ 
+     // Expand thread local access
+     DoPhase(this, PHASE_EXPAND_TLS, &Compiler::fgExpandThreadLocalAccess);
+-#endif // !TARGET_INTERP
+ 
+     // Expand stack allocated arrays
+     DoPhase(this, PHASE_EXPAND_STACK_ARR, &Compiler::fgExpandStackArrayAllocations);
+@@ -6462,13 +6458,6 @@ int Compiler::compCompileAfterInit(CORINFO_MODULE_HANDLE classPtr,
+     {
+         return CORJIT_SKIPPED;
+     }
+-
+-    // TODO-Interp: compile the methods that native code calls. The interpreter switches the GC mode for them, see
+-    // InterpMethod::unmanagedCallersOnly, so the JIT must not add its own calls for that.
+-    if (compileFlags->IsSet(JitFlags::JIT_FLAG_REVERSE_PINVOKE))
+-    {
+-        return CORJIT_SKIPPED;
+-    }
+ #endif // TARGET_INTERP
+ 
+     // Clean up even if the compilation throws.
+diff --git a/src/coreclr/jit/helperexpansion.cpp b/src/coreclr/jit/helperexpansion.cpp
+index 9b6125af104fd22f5be9628bab41648b4c6020f8..14c3519d609d0eedc13df09c274447471c78a755 100644
+--- a/src/coreclr/jit/helperexpansion.cpp
++++ b/src/coreclr/jit/helperexpansion.cpp
+@@ -504,6 +504,11 @@ PhaseStatus Compiler::fgExpandThreadLocalAccess()
+         return result;
+     }
+ 
++#ifdef TARGET_INTERP
++    // TODO-Interp: the interpreter has no access to the TLS block, so the helper call stays.
++    return result;
++#endif // TARGET_INTERP
++
+     // Always expand for NativeAOT because the slow TLS access helper will not be generated by NativeAOT
+     const bool isNativeAOT = IsTargetAbi(CORINFO_NATIVEAOT_ABI);
+     if (isNativeAOT)
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 7d78e136223d5608e107c4c51a4c8302ad08fea3..55912218d1ea2d16ef542fa1af4e24f677cf9765 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -11662,10 +11662,8 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
+         // TODO-Interp: hardware intrinsics aren't supported. "Not supported" would be the wrong answer, though:
+         // precompiled code and the methods left to the JIT get the answer of the hardware, and it must be the same in
+         // the whole process. So leave the method to the JIT too. An inline candidate that asks isn't inlined.
+-        // The same is true for a method that uses an intrinsic without asking.
+         case NI_IsSupported:
+         case NI_IsHardwareAccelerated:
+-        case NI_System_Runtime_Intrinsics_PlatformIntrinsic:
+ 
+         // The results of these functions depend on the processor, and a call must return the same as a delegate.
+         // TODO-Interp: use the instructions of the interpreter when no method is left to the JIT anymore.

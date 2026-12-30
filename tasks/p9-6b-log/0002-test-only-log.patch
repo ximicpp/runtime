@@ -1,0 +1,226 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 5c13960..6cd643b 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -10,6 +10,105 @@
+ #include "codegeninterp.h"
+ #include "interpdump.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++// TEST ONLY. BACKENDLOG=text: one line on stderr for each method whose name contains the text. BACKENDSTAT=file: one line for every method.
++static void BackendLog(Compiler* comp, const char* result, char kind)
++{
++    const char* filter = getenv("BACKENDLOG");
++    const char* stat   = getenv("BACKENDSTAT");
++    if ((filter == nullptr) && (stat == nullptr)) return;
++    const char* name = comp->eeGetMethodFullName(comp->info.compMethodHnd);
++    if ((filter != nullptr) && (strstr(name, filter) != nullptr)) fprintf(stderr, "  [new backend] %s: %s\n", name, result);
++    if (stat != nullptr)
++    {
++        char line[2048];
++        int  n = snprintf(line, sizeof(line), "%c\t%s\t%s\t%u\t%s\n", kind, comp->opts.OptimizationEnabled() ? "opt" : "min", result, comp->info.compILCodeSize, name);
++        FILE* file = fopen(stat, "a");
++        if (file != nullptr) { fwrite(line, 1, (n < (int)sizeof(line)) ? n : (int)sizeof(line) - 1, file); fclose(file); }
++    }
++}
++void BackendHardware(Compiler* comp, bool inlinee) { BackendLog(comp, inlinee ? "hardware query in an inline candidate" : "hardware query", inlinee ? 'h' : 'S'); }
++// TEST ONLY: a local that is read later than its node says, with a store in between; a branch back without a poll
++static void BackendCheck(Compiler* comp)
++{
++    // an address behind a reference that nothing in the method (N) or in the block before (n) has checked for null
++#ifdef DEBUG
++    if (getenv("NULLLINT") != nullptr)
++    {
++        FlowGraphDominatorTree* domTree = nullptr; unsigned count = comp->lvaCount; bool* seen = new (comp, CMK_Codegen) bool[count + 1]();
++        for (int pass = 0; pass < 2; pass++)
++            for (BasicBlock* const block : comp->Blocks())
++            {
++                bool* here = new (comp, CMK_Codegen) bool[count + 1]();
++                for (GenTree* const node : LIR::AsRange(block))
++                {
++                    GenTree* base = nullptr;
++                    if (node->OperIsIndir()) { base = node->AsIndir()->Addr(); if (base->OperIs(GT_ADD) && base->isContained()) base = base->gtGetOp1(); }
++                    else if (node->OperIs(GT_INDEX_ADDR)) base = node->AsIndexAddr()->Arr();
++                    else if (node->OperIs(GT_ARR_LENGTH)) base = node->gtGetOp1();
++                    else if (node->IsCall() && node->AsCall()->NeedsNullCheck() && node->AsCall()->gtArgs.HasThisPointer()) base = node->AsCall()->gtArgs.GetThisArg()->GetNode();
++                    if ((base != nullptr) && base->OperIs(GT_LCL_VAR)) { seen[base->AsLclVar()->GetLclNum()] = true; here[base->AsLclVar()->GetLclNum()] = true; }
++                    if (node->OperIs(GT_STORE_LCL_VAR)) here[node->AsLclVar()->GetLclNum()] = node->AsLclVar()->Data()->IsCall() && node->AsLclVar()->Data()->AsCall()->IsHelperCall();
++                    if ((pass == 0) || !node->OperIs(GT_ADD) || node->isContained() || !node->gtGetOp1()->TypeIs(TYP_REF) || !node->gtGetOp2()->IsCnsIntOrI() || (node->gtGetOp2()->AsIntCon()->IconValue() == 0)) continue;
++                    GenTree* ref = node->gtGetOp1(); LIR::Use use; unsigned user = LIR::AsRange(block).TryGetUse(node, &use) ? (unsigned)use.User()->OperGet() : 0; char text[80];
++                    if (ref->OperIs(GT_LCL_VAR)) { unsigned n = ref->AsLclVar()->GetLclNum(); if (here[n] || (n == comp->info.compThisArg)) continue; 
++                        const char* from = comp->lvaGetDesc(n)->lvIsParam ? "parameter" : "?"; bool test = false; char big[600];
++                        for (BasicBlock* const b2 : comp->Blocks()) for (GenTree* const n2 : LIR::AsRange(b2))
++                        {
++                            if (n2->OperIs(GT_STORE_LCL_VAR) && (n2->AsLclVar()->GetLclNum() == n)) { GenTree* d = n2->AsLclVar()->Data(); from = d->IsCall() ? (d->AsCall()->IsHelperCall() ? "helper" : comp->eeGetMethodFullName(d->AsCall()->gtCallMethHnd)) : GenTree::OpName(d->OperGet()); }
++                            if (n2->OperIsCompare() && n2->gtGetOp1()->OperIs(GT_LCL_VAR) && (n2->gtGetOp1()->AsLclVar()->GetLclNum() == n) && n2->gtGetOp2()->IsIntegralConst(0)) test = true;
++                        }
++                        bool dominated = false;
++                        if (seen[n])
++                        {
++                            if (domTree == nullptr) domTree = FlowGraphDominatorTree::Build(comp->fgComputeDfs());
++                            for (BasicBlock* const b2 : comp->Blocks())
++                            {
++                                if ((b2 == block) || !domTree->Dominates(b2, block)) continue;
++                                for (GenTree* const n2 : LIR::AsRange(b2))
++                                {
++                                    GenTree* b = nullptr;
++                                    if (n2->OperIsIndir()) { b = n2->AsIndir()->Addr(); if (b->OperIs(GT_ADD) && b->isContained()) b = b->gtGetOp1(); }
++                                    else if (n2->OperIs(GT_INDEX_ADDR)) b = n2->AsIndexAddr()->Arr();
++                                    else if (n2->OperIs(GT_ARR_LENGTH)) b = n2->gtGetOp1();
++                                    else if (n2->IsCall() && n2->AsCall()->NeedsNullCheck() && n2->AsCall()->gtArgs.HasThisPointer()) b = n2->AsCall()->gtArgs.GetThisArg()->GetNode();
++                                    if ((b != nullptr) && b->OperIs(GT_LCL_VAR) && (b->AsLclVar()->GetLclNum() == n)) dominated = true;
++                                }
++                            }
++                        }
++                        for (GenTree* n2 = node->gtNext; n2 != nullptr; n2 = n2->gtNext) // later in this block, before anything reads the sum
++                        {
++                            GenTree* b = nullptr;
++                            if (n2->OperIsIndir()) { b = n2->AsIndir()->Addr(); if (b->OperIs(GT_ADD) && b->isContained()) b = b->gtGetOp1(); }
++                            else if (n2->OperIs(GT_ARR_LENGTH)) b = n2->gtGetOp1();
++                            if ((b != nullptr) && b->OperIs(GT_LCL_VAR) && (b->AsLclVar()->GetLclNum() == n)) dominated = true;
++                            if (n2->IsCall() || n2->OperIsStore()) { if (!n2->OperIsLocalStore()) break; }
++                        }
++                        if (dominated) continue;
++                        snprintf(big, sizeof(big), "null lint: local%s from %s, user %s", test ? ", tested" : "", from, GenTree::OpName((genTreeOps)user)); BackendLog(comp, big, seen[n] ? 'n' : 'N'); }
++                    else { snprintf(text, sizeof(text), "null lint: %s, user %s", GenTree::OpName(ref->OperGet()), GenTree::OpName((genTreeOps)user)); BackendLog(comp, text, 'N'); }
++                }
++            }
++    }
++#endif
++    for (BasicBlock* const block : comp->Blocks())
++    {
++        for (GenTree* const node : LIR::AsRange(block))
++        {
++            if (!node->OperIs(GT_LCL_VAR)) continue;
++            GenTree* root = node;
++            LIR::Use use;
++            // the node that gets the value into its instruction: a contained address or a compare of a branch reads it later
++            while (LIR::AsRange(block).TryGetUse(root, &use)) { root = use.User(); if (!root->isContained() && !(root->OperIsCompare() && (root->gtNext != nullptr) && root->gtNext->OperIs(GT_JTRUE))) break; }
++            for (GenTree* n = node; n != root; n = n->gtNext)
++                if (n->OperIsLocalStore() && (n->AsLclVarCommon()->GetLclNum() == node->AsLclVarCommon()->GetLclNum()))
++                    BackendLog(comp, "CHECK stale read", 'X');
++        }
++    }
++}
++
+ #define INTERPRETER_COMPILER_INTERNAL
+ #include "interpmethod.h"
+ 
+@@ -91,6 +190,7 @@ void InterpCodeGen::AddStructReferences(int32_t offset, ClassLayout* layout, boo
+ void InterpCodeGen::Bailout(const char* reason)
+ {
+     JITDUMP("Interpreter codegen bailout: %s\n", reason);
++    BackendLog(m_compiler, reason, 'S');
+     fatal(CORJIT_SKIPPED);
+ }
+ 
+@@ -311,6 +411,7 @@ void InterpCodeGen::ContainOperands(GenTree* node)
+ //
+ void InterpCodeGen::ContainAddress(GenTreeIndir* node)
+ {
++    if ((getenv("NOCONTAIN") != nullptr) && !((getenv("NOCONTAIN")[0] == '2') && node->OperIs(GT_IND) && node->TypeIs(TYP_INT) && node->Addr()->OperIs(GT_ADD) && node->Addr()->gtGetOp2()->IsIntegralConst(8))) return;
+     GenTree* addr = node->Addr();
+     if (!addr->OperIs(GT_ADD) || addr->gtOverflow() || !addr->gtGetOp2()->OperIs(GT_CNS_INT))
+     {
+@@ -381,7 +482,7 @@ int32_t InterpCodeGen::UseValue(GenTree* node, var_types type)
+ {
+     if (StackType(node->TypeGet()) != StackType(type))
+     {
+-        Bailout("operand of another type");
++        { static char why[96]; snprintf(why, sizeof(why), "operand of another type: %u is %s, wants %s", (unsigned)node->OperGet(), varTypeName(node->TypeGet()), varTypeName(type)); Bailout(why); }
+     }
+ 
+     if (node->isContained())
+@@ -592,7 +693,7 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             break;
+ 
+         default:
+-            Bailout("unsupported operator");
++            { static char why[64]; snprintf(why, sizeof(why), "unsupported operator %u", (unsigned)node->OperGet()); Bailout(why); }
+     }
+ 
+     while (!m_usedTempVars.Empty())
+@@ -1309,14 +1410,14 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+         }
+         if (method == NO_METHOD_HANDLE)
+         {
+-            Bailout("unsupported helper");
++            { static char why[64]; snprintf(why, sizeof(why), "unsupported helper %u", (unsigned)Compiler::eeGetHelperNum(call->gtCallMethHnd)); Bailout(why); }
+         }
+     }
+     else if ((call->gtCallType != CT_USER_FUNC) || call->IsVirtual() || call->IsDelegateInvoke() ||
+              (call->gtControlExpr != nullptr) || call->IsUnmanaged() || call->IsPInvoke() || call->IsVarargs() ||
+              call->IsTailCall() || call->IsAsync())
+     {
+-        Bailout("unsupported kind of call");
++        { static char why[64]; snprintf(why, sizeof(why), "call kind:%s%s%s%s%s%s%s%s%s", call->gtCallType == CT_INDIRECT ? " calli" : "", call->IsVirtualStub() ? " stub" : call->IsVirtualVtable() ? " vtable" : "", call->IsDelegateInvoke() ? " delegate" : "", call->gtControlExpr != nullptr ? " expr" : "", call->IsUnmanaged() ? " unmanaged" : call->IsPInvoke() ? " pinvoke" : "", call->IsVarargs() ? " varargs" : "", call->IsTailCall() ? " tail" : "", call->IsAsync() ? " async" : "", (call->gtRetClsHnd != NO_CLASS_HANDLE) ? " struct" : ""); Bailout(why); }
+     }
+ 
+     int      firstArg = m_references.Height();
+@@ -1868,7 +1969,7 @@ void InterpCodeGen::EmitCode()
+     {
+         if (!block->KindIs(BBJ_COND, BBJ_ALWAYS, BBJ_SWITCH, BBJ_RETURN, BBJ_THROW))
+         {
+-            Bailout("unsupported block kind");
++            { static char why[64]; snprintf(why, sizeof(why), "unsupported block kind %u", (unsigned)block->GetKind()); Bailout(why); }
+         }
+ 
+         m_currentBB = block;
+@@ -2196,6 +2297,43 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+ #endif // DEBUG
+ 
+     BuildOutput(methodCodePtr, methodCodeSize);
++    BackendCheck(m_compiler);
++    {
++        static const uint8_t opLen[] = {
++#define OPDEF(name, str, len, dvars, svars, argType) (uint8_t)(len),
++#include "intops.def"
++#undef OPDEF
++        };
++        // walks the bytecode: every branch back has a poll in front of it, every branch goes to an instruction
++        int32_t size = CurInstrOffset(); bool* starts = new (m_compiler, CMK_Codegen) bool[size + 1](); int32_t switches = 0;
++        for (int pass = 0; pass < 2; pass++)
++        {
++            int32_t last = -1;
++            for (int32_t at = 0; at < size;)
++            {
++                int32_t* p = m_code.Data() + at; int32_t len = (p[0] == INTOP_SWITCH) ? 3 + p[2] : opLen[p[0]];
++                if (pass == 0) starts[at] = true;
++                else
++                {
++                    bool isBranch = (p[0] == INTOP_BR) || ((p[0] >= INTOP_BRFALSE_I4) && (p[0] <= INTOP_BLT_UN_R8)), isBack = false;
++                    if (p[0] == INTOP_SWITCH) { switches++; for (int32_t k = 3; k < len; k++) { int32_t to = at + k + p[k]; isBack |= to <= at; if ((to < 0) || (to >= size) || !starts[to]) BackendLog(m_compiler, "CHECK wrong target", 'X'); } }
++                    if (isBranch) { int32_t to = at + p[len - 1]; isBack = to <= at; if ((to < 0) || (to >= size) || !starts[to]) BackendLog(m_compiler, "CHECK wrong target", 'X'); }
++                    if ((p[0] == INTOP_CALL_FINALLY) || (p[0] == INTOP_LEAVE_CATCH)) { int32_t to = at + p[1]; if ((to < 0) || (to >= size) || !starts[to]) BackendLog(m_compiler, "CHECK wrong target", 'X'); }
++                    if (isBack && (last != INTOP_SAFEPOINT)) BackendLog(m_compiler, "CHECK branch back without a poll", 'X');
++                }
++                last = p[0]; at += len;
++            }
++        }
++        // the bytecode itself: size in slots, FNV hash (only comparable if it holds no addresses)
++        uint32_t hash = 2166136261u; for (int32_t at = 0; at < size; at++) hash = (hash ^ (uint32_t)m_code.Data()[at]) * 16777619u;
++        char text[80]; snprintf(text, sizeof(text), "%d %u %08x", (int)size, m_nextVarOffset, hash); BackendLog(m_compiler, text, 'b');
++        { int count = 0, calls = 0, throws = 0; for (int32_t at = 0; at < size;) { int32_t* p = m_code.Data() + at; count++; calls += ((p[0] == INTOP_CALL) || (p[0] == INTOP_CALL_NULLCHECK)) ? 1 : 0; throws += ((p[0] == INTOP_CALL) && (p[1] == 0)) ? 1 : 0; at += (p[0] == INTOP_SWITCH) ? 3 + p[2] : opLen[p[0]]; }
++          int copies = 0; for (int i = 0; i < m_callArgRelocs.Height(); i++) { int32_t op = m_code.Data()[m_callArgRelocs.Bottom(i) - 1]; copies += ((op == INTOP_MOV_4) || (op == INTOP_MOV_8)) ? 1 : 0; }
++          snprintf(text, sizeof(text), "%d %d %d %d %d", count, calls, m_callArgRelocs.Height() - calls, copies, throws); BackendLog(m_compiler, text, 'a'); }
++        if (switches != 0) BackendLog(m_compiler, "has a switch", 'w');
++    }
++    BackendLog(m_compiler, "compiled", 'C');
++    { char why[64]; snprintf(why, sizeof(why), "%u %u %u", (unsigned)(GetCallArgsBase() + m_callArgsSize), (m_compiler->info.compLocalsCount + m_compiler->info.compMaxStack) * 8, (unsigned)m_callArgsSize); BackendLog(m_compiler, why, 'f'); }
+ }
+ 
+ //------------------------------------------------------------------------
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 12091cc..1b61a9f 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -11712,6 +11712,7 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
+         case NI_System_Math_ReciprocalEstimate:
+         case NI_System_Math_ReciprocalSqrtEstimate:
+             JITDUMP("Depends on the hardware, not supported by the interpreter target\n");
++            { extern void BackendHardware(Compiler*, bool); BackendHardware(impInlineRoot(), impInlineRoot() != this); }
+             fatal(CORJIT_SKIPPED);
+ 
+         default:

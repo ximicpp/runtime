@@ -16,6 +16,9 @@ p.add_argument("--measure", action="store_true", help="compile time and size of 
 p.add_argument("--ilmap", action="store_true", help="profiler/instrumentedilmap with the JIT, the backend and the existing interpreter")
 p.add_argument("--step", default="3", help="from 4 on also the programs in step4, from 5 on those in step7")
 p.add_argument("--stress", action="store_true", help="the programs with references and GCStress=3, Checked")
+p.add_argument("--all", action="store_true", help="the 272 programs of the package for steps 4 to 9, for every step")
+p.add_argument("--small", action="store_true", help="small structs that interpreted methods return to compiled code, and methods that native code calls")
+p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
 a = p.parse_args()
@@ -58,13 +61,13 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
 wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.txt").read_text().splitlines() if l.strip()}
 STEP = int(a.step[0])
-NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 250 if a.step == "6b" else 256 if STEP == 8 else 251
+NUMBER = 272 if a.all else 161 if STEP < 4 else 226 if STEP == 4 else 250 if a.step == "6b" else 256 if STEP == 8 else 251
 more = {}
 if STEP >= 4 and (a.programs or a.stress):
     with tarfile.open(here / "step4/random.tar.xz") as t:
         t.extractall(work / "random4", filter="data")
-    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 else []), *(sorted((here / "step8").glob("*.cs")) if STEP == 8 else []), *sorted((work / "random4").glob("*.cs"))]}
-if a.programs or a.measure:  # ctl.dll compiles methods of the random programs
+    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 or a.all else []), *(sorted((here / "step8").glob("*.cs")) if STEP == 8 or a.all else []), *(sorted((here / "step9").glob("*.cs")) if a.all else []), *sorted((work / "random4").glob("*.cs"))]}
+if (a.programs or a.measure) or a.all:  # ctl.dll compiles methods of the random programs
     with tarfile.open(here / "random.tar.xz") as t:
         t.extractall(work / "random", filter="data")
     sources.update({f.stem: f for f in sorted((work / "random").glob("*.cs")) if a.programs or f.stem in wanted})
@@ -129,7 +132,7 @@ if a.programs:
             if s != every:
                 f.write(s.read_bytes())
     opt, small, failed, refused = counted(every)
-    if flavor == "Checked" and STEP >= 6 and set(bad) <= {"nulls opt", "nulls min"} and bad:
+    if flavor == "Checked" and STEP >= 6 and not a.all and set(bad) <= {"nulls opt", "nulls min"} and bad:
         say(f"known, no fault of the step: {bad}")
         bad = []
     say(f"{flavor}, {len(built)} programs, {len(bad)} wrong {bad}; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}")
@@ -211,6 +214,35 @@ if a.native:
                 print(f"=== {name} {mode}", *lines[-60:], "=== END", sep="\n", flush=True)
         print(f"=== {name}, JIT", *ends["jit"][1][:40], "=== END", sep="\n", flush=True)
 
+if a.small:
+    sources["smallret"] = here / "small/smallret.cs"
+    for n in ("ucret", "ucn", "uc3", "ucthrow"):
+        sources[n] = here / f"step9/{n}.cs"
+    for n in ("smallret", "ucret", "ucn", "uc3", "ucthrow"):
+        if not (work / f"{n}.dll").exists() and not compiled(n):
+            wrong.append(f"{n}.cs doesn't compile")
+            continue
+        base = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0"}
+        q = subprocess.run([str(root / "corerun.exe"), str(work / f"{n}.dll")], env=base, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+        jit = q.returncode, q.stdout.decode(errors="replace").splitlines()
+        backend = {**BACKEND, "DOTNET_Interpreter": "Make*" if n == "smallret" else "*"}
+        for title, env in (("optimized", {}), ("not optimized", {"DOTNET_JITMinOpts": "1"}), ("ReadyToRun=0", {"DOTNET_ReadyToRun": "0"}), *((("GCStress=3", {"DOTNET_GCStress": "3"}),) if a.stress else ()), ("existing interpreter", {"DOTNET_InterpreterName": "clrinterpreter.dll"})):
+            stat = work / f"{n}-{title.replace('=', '').replace(' ', '-')}.small"
+            stat.unlink(missing_ok=True)
+            try:
+                q = subprocess.run([str(root / "corerun.exe"), str(work / f"{n}.dll")], env={**base, **backend, "BACKENDSTAT": str(stat), **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600)
+                code, lines = q.returncode, q.stdout.decode(errors="replace").splitlines()
+            except subprocess.TimeoutExpired as e:
+                code, lines = "timeout", (e.stdout or b"").decode(errors="replace").splitlines()
+            opt, small, failed, refused = counted(stat)
+            differ = [(x, y) for x, y in zip(lines, jit[1]) if x != y]
+            behind = sum("WRITTEN" in l for l in lines)
+            say(f"small, {n}, {title}: exit code {code} (JIT {jit[0]}), {len(lines)} lines, {len(differ) + abs(len(lines) - len(jit[1]))} different, compiled {opt} optimized and {small} not optimized, written behind {behind}, failed checks {failed}")
+            if differ or len(lines) != len(jit[1]) or code != jit[0]:
+                print(f"=== small, {n}, {title}", *(f"  JIT {y[:200]}\n  now {x[:200]}" for x, y in differ[:40]), "--- end of the output", *lines[-15:], "=== END", sep="\n", flush=True)
+            if title != "existing interpreter" and (differ or len(lines) != len(jit[1]) or code != jit[0] or behind or failed or n == "smallret" and not opt + small):
+                wrong.append(f"small {n} {title}")
+
 if a.sweep:
     env = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_ReadyToRun": "0", "DOTNET_ContinueOnAssert": "1", **BACKEND}
     began, running = time.time(), []
@@ -245,7 +277,7 @@ if a.measure:
     libraries = {str(a.step): (root / LIBRARY).read_bytes()}
     script = repo / "artifacts/library.cmd"
     script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\nninja -C "{objects}" {LIBRARY[:-4]}\n')
-    for patch in sorted(p for p in (here.parent / f"pr{a.step}-measure/heads").glob("*.patch")):
+    for patch in sorted(p for p in (here.parent / (a.heads or f"pr{a.step}-measure/heads")).glob("*.patch")):
         subprocess.run(["git", "apply", str(patch)], cwd=repo, check=True)
         r = subprocess.run(["cmd", "/d", "/c", str(script)], cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         print(r.stdout[-3000:], flush=True)

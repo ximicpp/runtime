@@ -1,0 +1,556 @@
+diff --git a/src/coreclr/jit/codegen.h b/src/coreclr/jit/codegen.h
+index d5c8920f6e01065bc5ec7f547a39d21d2e75e1c1..63230dd72edbcb8180eabeb17c56ed9c650725e1 100644
+--- a/src/coreclr/jit/codegen.h
++++ b/src/coreclr/jit/codegen.h
+@@ -18,9 +18,6 @@ class CodeGen final : public CodeGenInterface
+ {
+     friend class emitter;
+     friend class DisAssembler;
+-#ifdef TARGET_INTERP
+-    friend class InterpCodeGen;
+-#endif // TARGET_INTERP
+ 
+ public:
+     // This could use further abstraction
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 8b6970cb5a95f607c154628a2f88addf1d3d6027..cd3cbd1cb8bbb80714a5643bd96a264f9807fe6a 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -182,12 +182,7 @@ void InterpCodeGen::EmitConstant(int32_t dstOffset, GenTree* node)
+ //
+ uint32_t InterpCodeGen::GetCodeOffset()
+ {
+-    return ToCodeOffset(CurInstrOffset());
+-}
+-
+-uint32_t InterpCodeGen::ToCodeOffset(int32_t instrOffset)
+-{
+-    return (uint32_t)(instrOffset * sizeof(int32_t) + sizeof(InterpMethod*));
++    return (uint32_t)(CurInstrOffset() * sizeof(int32_t) + sizeof(InterpMethod*));
+ }
+ 
+ void InterpCodeGen::EmitBranchTarget(int32_t instrOffset, BasicBlock* target)
+@@ -260,7 +255,6 @@ bool InterpCodeGen::IsPartOfStruct(LclVarDsc* varDsc)
+ 
+ int32_t InterpCodeGen::GetLocalOffset(GenTreeLclVarCommon* node)
+ {
+-    assert(node->OperIs(GT_LCL_ADDR) || !m_compiler->bbInFilterBBRange(m_currentBB)); // see RewriteFilterLocals
+     return GetVarOffset(node->GetLclNum()) + (int32_t)node->GetLclOffs();
+ }
+ 
+@@ -487,20 +481,9 @@ void InterpCodeGen::EmitNode(GenTree* node)
+         case GT_LCL_ADDR:
+         {
+             int32_t dstOffset = DefineValue(node);
+-            int32_t lclOffset = GetLocalOffset(node->AsLclVarCommon());
+-            if (m_compiler->bbInFilterBBRange(m_currentBB))
+-            {
+-                Emit(INTOP_LOAD_FRAMEVAR);
+-                Emit(dstOffset);
+-                Emit(INTOP_ADD_I8_IMM);
+-                Emit(dstOffset);
+-                Emit(dstOffset);
+-                Emit(lclOffset);
+-                break;
+-            }
+             Emit(INTOP_LDLOCA);
+             Emit(dstOffset);
+-            Emit(lclOffset);
++            Emit(GetLocalOffset(node->AsLclVarCommon()));
+             break;
+         }
+ 
+@@ -647,24 +630,6 @@ void InterpCodeGen::EmitNode(GenTree* node)
+             EmitCall(node->AsCall());
+             break;
+ 
+-        case GT_CATCH_ARG:
+-        {
+-            int32_t dstOffset = DefineValue(node);
+-            Emit(INTOP_LOAD_EXCEPTION);
+-            Emit(dstOffset);
+-            break;
+-        }
+-
+-        case GT_RETFILT:
+-            // The end of a finally or fault has no value, see EmitCode.
+-            if (!node->TypeIs(TYP_VOID))
+-            {
+-                int32_t srcOffset = UseValue(node->gtGetOp1(), TYP_INT);
+-                Emit(INTOP_LEAVE_FILTER);
+-                Emit(srcOffset);
+-            }
+-            break;
+-
+         case GT_KEEPALIVE:
+             // The GC info reports the slot of a reference for the whole method.
+             UseValue(node->gtGetOp1(), node->gtGetOp1()->TypeGet());
+@@ -883,17 +848,7 @@ void InterpCodeGen::EmitLocalStore(GenTreeLclVarCommon* node)
+ //
+ void InterpCodeGen::EmitFieldStores(GenTreeStoreLclVars* node)
+ {
+-    const bool isInFilter  = m_compiler->bbInFilterBBRange(m_currentBB);
+-    int32_t    srcOffset   = UseValue(node->Data(), node->Data()->TypeGet());
+-    int32_t    frameOffset = 0;
+-    if (isInFilter)
+-    {
+-        // See RewriteFilterLocals.
+-        frameOffset = AllocScratchVar();
+-        Emit(INTOP_LOAD_FRAMEVAR);
+-        Emit(frameOffset);
+-    }
+-
++    int32_t srcOffset = UseValue(node->Data(), node->Data()->TypeGet());
+     for (unsigned i = 0; i < node->gtCount; i++)
+     {
+         const GenTreeStoreLclVars::Destination& destination = node->GetDestination(i);
+@@ -901,22 +856,7 @@ void InterpCodeGen::EmitFieldStores(GenTreeStoreLclVars* node)
+         LclVarDsc*    varDsc      = m_compiler->lvaGetDesc(destination.LclNum);
+         const int32_t dstOffset   = GetVarOffset(destination.LclNum);
+         const int32_t fieldOffset = srcOffset + (int32_t)destination.Offset;
+-        if (isInFilter)
+-        {
+-            int32_t   valueOffset = fieldOffset;
+-            var_types type        = varDsc->TypeGet();
+-            if (!IsPartOfStruct(varDsc) && varTypeIsSmall(type))
+-            {
+-                valueOffset = AllocScratchVar();
+-                EmitExtendedMove(type, genTypeSize(type), valueOffset, fieldOffset);
+-                type = TYP_INT;
+-            }
+-            Emit(StoreOpcode(type));
+-            Emit(frameOffset);
+-            Emit(valueOffset);
+-            Emit(dstOffset);
+-        }
+-        else if (IsPartOfStruct(varDsc))
++        if (IsPartOfStruct(varDsc))
+         {
+             EmitMove(genTypeSize(varDsc), dstOffset, fieldOffset);
+         }
+@@ -946,38 +886,6 @@ int32_t InterpCodeGen::UseAddress(GenTreeIndir* node, int32_t* pOffset)
+     return UseValue(addr, TYP_I_IMPL);
+ }
+ 
+-//------------------------------------------------------------------------
+-// LoadOpcode: Get the instruction that loads a value of a type from memory.
+-//
+-int32_t InterpCodeGen::LoadOpcode(var_types type)
+-{
+-    switch (type)
+-    {
+-        case TYP_BYTE:
+-            return INTOP_LDIND_I1;
+-        case TYP_UBYTE:
+-            return INTOP_LDIND_U1;
+-        case TYP_SHORT:
+-            return INTOP_LDIND_I2;
+-        case TYP_USHORT:
+-            return INTOP_LDIND_U2;
+-        default:
+-            return INTOP_LDIND_I4 + TypeIndex(type);
+-    }
+-}
+-
+-//------------------------------------------------------------------------
+-// StoreOpcode: Get the instruction that stores a value of a type to memory.
+-//
+-// Notes:
+-//   The store of a reference has a write barrier. The stores are in the same order as the loads.
+-//
+-int32_t InterpCodeGen::StoreOpcode(var_types type)
+-{
+-    static_assert((INTOP_STIND_R8 - INTOP_STIND_I1) == (INTOP_LDIND_R8 - INTOP_LDIND_I1));
+-    return (type == TYP_REF) ? INTOP_STIND_O : (LoadOpcode(type) - INTOP_LDIND_I1 + INTOP_STIND_I1);
+-}
+-
+ //------------------------------------------------------------------------
+ // IsCheckedByNext: Is the next instruction a load or a store that makes the same null check?
+ //
+@@ -1033,10 +941,30 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+         return;
+     }
+ 
++    int32_t op;
++    switch (node->TypeGet())
++    {
++        case TYP_BYTE:
++            op = INTOP_LDIND_I1;
++            break;
++        case TYP_UBYTE:
++            op = INTOP_LDIND_U1;
++            break;
++        case TYP_SHORT:
++            op = INTOP_LDIND_I2;
++            break;
++        case TYP_USHORT:
++            op = INTOP_LDIND_U2;
++            break;
++        default:
++            op = INTOP_LDIND_I4 + TypeIndex(node->TypeGet());
++            break;
++    }
++
+     if (node->OperIs(GT_IND))
+     {
+         int32_t dstOffset = DefineValue(node);
+-        Emit(LoadOpcode(node->TypeGet()));
++        Emit(op);
+         Emit(dstOffset);
+         Emit(addrOffset);
+         Emit(offset);
+@@ -1052,7 +980,9 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+     {
+         Emit(INTOP_MEMBAR);
+     }
+-    Emit(StoreOpcode(node->TypeGet()));
++    // The store of a reference has a write barrier. The stores are in the same order as the loads.
++    static_assert((INTOP_STIND_R8 - INTOP_STIND_I1) == (INTOP_LDIND_R8 - INTOP_LDIND_I1));
++    Emit(node->TypeIs(TYP_REF) ? INTOP_STIND_O : (op - INTOP_LDIND_I1 + INTOP_STIND_I1));
+     Emit(addrOffset);
+     Emit(srcOffset);
+     Emit(offset);
+@@ -1733,11 +1663,6 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+             Emit(srcOffset);
+             return;
+         }
+-        if (helperNum == CORINFO_HELP_RETHROW)
+-        {
+-            Emit(INTOP_RETHROW);
+-            return;
+-        }
+ 
+         if (helperNum == CORINFO_HELP_POLL_GC)
+         {
+@@ -1918,7 +1843,6 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+         Emit(((target.accessType == IAT_PVALUE) ? (int32_t)PInvokeCallFlags::Indirect : 0) |
+              (call->IsSuppressGCTransition() ? (int32_t)PInvokeCallFlags::SuppressGCTransition : 0));
+     }
+-    m_callEnd = CurInstrOffset();
+ 
+     if ((retBuf != nullptr) && !isRetBufLocal)
+     {
+@@ -1975,7 +1899,7 @@ void InterpCodeGen::EmitDelegateArgSizes(GenTreeCall* call)
+ void InterpCodeGen::ContainReturnBuffer(GenTreeCall* call)
+ {
+     CallArg* retBuf = call->gtArgs.GetRetBufferArg();
+-    if ((retBuf == nullptr) || !retBuf->GetNode()->OperIs(GT_LCL_ADDR) || m_compiler->bbInFilterBBRange(m_currentBB))
++    if ((retBuf == nullptr) || !retBuf->GetNode()->OperIs(GT_LCL_ADDR))
+     {
+         return;
+     }
+@@ -2413,81 +2337,19 @@ void InterpCodeGen::AssignVarOffsets()
+ }
+ 
+ //------------------------------------------------------------------------
+-// RewriteFilterLocals: Let a block of a filter access the locals through their address.
+-//
+-// Notes:
+-//   A filter runs while the frames above the one of the method still exist, so it has a frame of its own. That is as
+-//   large as the one of the method, but only the temporaries and the outgoing arguments in it are used.
++// EmitCode: Walk the nodes of every block in LIR order and emit the bytecode.
+ //
+-void InterpCodeGen::RewriteFilterLocals(LIR::Range& range)
++void InterpCodeGen::EmitCode()
+ {
+     Compiler* comp = m_compiler;
+-    for (GenTree *node = range.FirstNode(), *next; node != nullptr; node = next)
+-    {
+-        next = node->gtNext;
+-        if (!node->OperIs(GT_LCL_VAR, GT_LCL_FLD, GT_STORE_LCL_VAR, GT_STORE_LCL_FLD))
+-        {
+-            continue;
+-        }
+-
+-        GenTreeLclVarCommon* lcl    = node->AsLclVarCommon();
+-        var_types            type   = LocalType(lcl);
+-        ClassLayout*         layout = (type == TYP_STRUCT) ? lcl->GetLayout(comp) : nullptr;
+-        GenTree*             addr   = comp->gtNewLclAddrNode(lcl->GetLclNum(), lcl->GetLclOffs());
+-        GenTree*             access;
+-        if (node->OperIsLocalStore())
+-        {
+-            access = (layout == nullptr) ? comp->gtNewStoreIndNode(type, addr, lcl->Data())
+-                                         : comp->gtNewStoreBlkNode(layout, addr, lcl->Data())->AsIndir();
+-        }
+-        else
+-        {
+-            access = (layout == nullptr) ? comp->gtNewIndir(type, addr) : comp->gtNewBlkIndir(layout, addr);
+ 
+-            LIR::Use use;
+-            if (range.TryGetUse(node, &use))
+-            {
+-                use.ReplaceWith(access);
+-            }
+-            else
+-            {
+-                access->SetUnusedValue();
+-            }
+-        }
+-        range.InsertBefore(node, addr, access);
+-        range.Remove(node);
+-    }
+-}
+-
+-//------------------------------------------------------------------------
+-// IsCatchRetTarget: Check whether a catch returns to a block.
+-//
+-bool InterpCodeGen::IsCatchRetTarget(BasicBlock* block)
+-{
+-    for (BasicBlock* const predBlock : block->PredBlocks())
++    if (comp->compHndBBtabCount != 0)
+     {
+-        if (predBlock->KindIs(BBJ_EHCATCHRET))
+-        {
+-            return true;
+-        }
++        Bailout("exception handling");
+     }
+-    return false;
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitCode: Walk the nodes of every block in LIR order and emit the bytecode.
+-//
+-void InterpCodeGen::EmitCode()
+-{
+-    Compiler* comp = m_compiler;
+ 
+     for (BasicBlock* const block : comp->Blocks())
+     {
+-        m_currentBB = block;
+-        if (comp->bbInFilterBBRange(block))
+-        {
+-            RewriteFilterLocals(LIR::AsRange(block));
+-        }
+         for (GenTree* const node : LIR::AsRange(block))
+         {
+             ContainOperands(node);
+@@ -2512,6 +2374,11 @@ void InterpCodeGen::EmitCode()
+ 
+     for (BasicBlock* const block : comp->Blocks())
+     {
++        if (!block->KindIs(BBJ_COND, BBJ_ALWAYS, BBJ_SWITCH, BBJ_RETURN, BBJ_THROW))
++        {
++            Bailout("unsupported block kind");
++        }
++
+         m_currentBB = block;
+ 
+         m_bbOffsets[block->bbNum] = CurInstrOffset();
+@@ -2521,77 +2388,32 @@ void InterpCodeGen::EmitCode()
+             Emit(INTOP_SAFEPOINT);
+         }
+ 
+-        if ((comp->info.compTypeCtxtArg != BAD_VAR_NUM) && comp->bbInFilterBBRange(block) &&
+-            (comp->ehGetBlockHndDsc(block)->ebdFilter == block))
+-        {
+-            // The VM reads the generic context in the frame of the filter too.
+-            const int32_t slot = GetVarOffset(comp->info.compTypeCtxtArg);
+-            Emit(INTOP_LOAD_FRAMEVAR);
+-            Emit(slot);
+-            Emit(INTOP_LDIND_I8);
+-            Emit(slot);
+-            Emit(slot);
+-            Emit(slot);
+-        }
+-
+         for (GenTree* const node : LIR::AsRange(block))
+         {
+             EmitNode(node);
+         }
+         assert(m_values.Empty());
+ 
+-        if ((CurInstrOffset() == m_bbOffsets[block->bbNum]) && IsCatchRetTarget(block))
++        if (block->KindIs(BBJ_THROW) && block->IsLast())
+         {
+-            // The runtime looks for the EH regions of the block by this address, see
+-            // CodeGen::genIsCatchRetTargetWithoutCode.
+-            Emit(INTOP_SAFEPOINT);
++            // Never executed. During a call the frame points to the next instruction, which has to be in the method.
++            Emit(INTOP_THROW_PNSE);
+         }
+ 
+         // The way out for a condition that is false and for the default case of a switch. It needs a branch too, unless
+         // it falls through.
+-        BasicBlock* target      = nullptr;
+-        int32_t     instrOffset = CurInstrOffset();
+-        switch (block->GetKind())
++        BasicBlock* target = nullptr;
++        if (block->KindIs(BBJ_ALWAYS))
+         {
+-            case BBJ_ALWAYS:
+-            case BBJ_CALLFINALLYRET:
+-                target = block->GetTarget();
+-                break;
+-
+-            case BBJ_COND:
+-                target = block->GetFalseTarget();
+-                break;
+-
+-            case BBJ_SWITCH:
+-                target = block->GetSwitchTargets()->GetDefaultCase()->getDestinationBlock();
+-                break;
+-
+-            case BBJ_CALLFINALLY:
+-                Emit(INTOP_CALL_FINALLY);
+-                EmitBranchTarget(instrOffset, block->GetTarget());
+-                break;
+-
+-            case BBJ_EHFINALLYRET:
+-            case BBJ_EHFAULTRET:
+-                Emit(INTOP_RET_VOID);
+-                break;
+-
+-            case BBJ_EHCATCHRET:
+-                Emit(INTOP_LEAVE_CATCH);
+-                EmitBranchTarget(instrOffset, block->GetTarget());
+-                break;
+-
+-            default:
+-                assert(block->KindIs(BBJ_RETURN, BBJ_THROW, BBJ_EHFILTERRET));
+-                break;
++            target = block->GetTarget();
+         }
+-
+-        if ((block->KindIs(BBJ_THROW) || (block->KindIs(BBJ_CALLFINALLY) && !block->isBBCallFinallyPair())) &&
+-            (block->IsLast() || comp->bbIsFuncletBeg(block->Next())))
++        else if (block->KindIs(BBJ_COND))
+         {
+-            // Never executed. During a call the frame points to the next instruction, which has to be in the same
+-            // function or funclet.
+-            Emit(INTOP_THROW_PNSE);
++            target = block->GetFalseTarget();
++        }
++        else if (block->KindIs(BBJ_SWITCH))
++        {
++            target = block->GetSwitchTargets()->GetDefaultCase()->getDestinationBlock();
+         }
+ 
+         if ((target != nullptr) && !block->NextIs(target))
+@@ -2600,17 +2422,10 @@ void InterpCodeGen::EmitCode()
+             {
+                 Emit(INTOP_SAFEPOINT);
+             }
+-            instrOffset = CurInstrOffset();
++            int32_t instrOffset = CurInstrOffset();
+             Emit(INTOP_BR);
+             EmitBranchTarget(instrOffset, target);
+         }
+-
+-        if ((CurInstrOffset() == m_callEnd) && !BasicBlock::sameEHRegion(block, block->Next()))
+-        {
+-            // If the call throws before the callee runs, for example because a delegate is null or the callee can't be
+-            // compiled, the exception belongs to the instruction behind the call.
+-            Emit(INTOP_SAFEPOINT);
+-        }
+     }
+ }
+ 
+@@ -2713,7 +2528,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+     AllocMemArgs args = {};
+     args.chunks       = &codeChunk;
+     args.chunksCount  = 1;
+-    args.xcptnsCount  = comp->compHndBBtabCount;
++    args.xcptnsCount  = 0;
+     comp->info.compCompHnd->allocMem(&args);
+ 
+     // The interpreter never executes this memory as native code, so block and blockRW are the same.
+@@ -2736,7 +2551,6 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+     *methodCodePtr  = codeChunk.block;
+     *methodCodeSize = totalSize;
+ 
+-    BuildEHInfo();
+     BuildGCInfo();
+     ReportILOffsets();
+ 
+@@ -2744,45 +2558,6 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+             codeSizeBytes, allocaSize, argsSize, totalSize);
+ }
+ 
+-//------------------------------------------------------------------------
+-// BuildEHInfo: Report the EH clauses to the VM, see CodeGen::genReportEH.
+-//
+-// Notes:
+-//   The handlers are funclets that run on the frame of the method, but see RewriteFilterLocals.
+-//
+-void InterpCodeGen::BuildEHInfo()
+-{
+-    Compiler* comp = m_compiler;
+-    if (comp->compHndBBtabCount == 0)
+-    {
+-        return;
+-    }
+-
+-    // The end of a region is the start of the next block or the end of the code.
+-    auto codeOffset = [this](BasicBlock* block) {
+-        return (block == nullptr) ? GetCodeOffset() : ToCodeOffset(m_bbOffsets[block->bbNum]);
+-    };
+-
+-    comp->eeSetEHcount(comp->compHndBBtabCount);
+-    comp->Metrics.EHClauseCount = (int)comp->compHndBBtabCount;
+-
+-    EHClauseInfo* clauses = new (comp, CMK_Codegen) EHClauseInfo[comp->compHndBBtabCount];
+-    for (unsigned i = 0; i < comp->compHndBBtabCount; i++)
+-    {
+-        EHblkDsc* const   ehDsc = comp->ehGetDsc(i);
+-        CORINFO_EH_CLAUSE clause;
+-        clause.ClassToken    = ehDsc->HasFilter() ? codeOffset(ehDsc->ebdFilter) : ehDsc->ebdTyp; // or FilterOffset
+-        clause.Flags         = ToCORINFO_EH_CLAUSE_FLAGS(ehDsc->ebdHandlerType);
+-        clause.TryOffset     = codeOffset(ehDsc->ebdTryBeg);
+-        clause.TryLength     = codeOffset(ehDsc->ebdTryLast->Next());
+-        clause.HandlerOffset = codeOffset(ehDsc->ebdHndBeg);
+-        clause.HandlerLength = codeOffset(ehDsc->ebdHndLast->Next());
+-
+-        clauses[comp->compEHTabOrderToVMClauseOrder[i]] = {clause, ehDsc};
+-    }
+-    static_cast<CodeGen*>(comp->codeGen)->genReportEHClauses(clauses);
+-}
+-
+ //------------------------------------------------------------------------
+ // BuildGCInfo: Report GC info for the method, as InterpCompiler::BuildGCInfo does.
+ //
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index 06394a274e9bde87600752ad370738a67a28e135..d06d5481e6fa6e07432396bb7cf57e3d6df97722 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -82,7 +82,6 @@ class InterpCodeGen
+     // temporaries is only known at the end, so the operands are patched then.
+     unsigned            m_callArgsSize = 0; // the most that a call needs, in bytes
+     ArrayStack<int32_t> m_callArgRelocs;    // position of an operand that is relative to the first argument
+-    int32_t             m_callEnd = -1;     // position behind the last call
+ 
+     typedef JitHashTable<void*, JitPtrKeyFuncs<void>, int32_t> DataItemMap;
+     ArrayStack<void*> m_dataItems; // pointers that the bytecode has an index for
+@@ -134,7 +133,6 @@ class InterpCodeGen
+     int32_t              AllocScratchVar();
+     void                 AddStructReferences(int32_t offset, ClassLayout* layout, bool isCallArg, uint32_t startOffset);
+     uint32_t             GetCodeOffset();
+-    uint32_t             ToCodeOffset(int32_t instrOffset);
+     int32_t              GetCallArgsBase();
+     int32_t              GetDataItemIndex(void* value);
+     int32_t              AllocDataItems(unsigned count);
+@@ -165,8 +163,6 @@ class InterpCodeGen
+     void    ContainReturnBuffer(GenTreeCall* call);
+     void    ContainStructArgs(GenTreeCall* call);
+     int32_t UseAddress(GenTreeIndir* node, int32_t* pOffset);
+-    int32_t LoadOpcode(var_types type);
+-    int32_t StoreOpcode(var_types type);
+     void    EmitIndir(GenTreeIndir* node);
+     bool    IsCheckedByNext(GenTreeIndir* nullCheck);
+     void    EmitStructLoad(GenTreeBlk* node, int32_t argOffset = -1);
+@@ -193,15 +189,12 @@ class InterpCodeGen
+     void    EmitSwitch(GenTree* node);
+ 
+     void AssignVarOffsets();
+-    void RewriteFilterLocals(LIR::Range& range);
+-    bool IsCatchRetTarget(BasicBlock* block);
+     void EmitCode();
+     void RecordILOffset(const DebugInfo& debugInfo);
+     void ReportILOffsets();
+     void PatchBranches();
+     void PatchCallArgs();
+     void BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize);
+-    void BuildEHInfo();
+     void BuildGCInfo();
+ 
+ public:

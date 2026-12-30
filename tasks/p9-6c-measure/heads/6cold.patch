@@ -1,0 +1,436 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 5c13960a44bfdaeef095ddc306b99f06ae9a0bf9..fc4f6a92303667ca4c34b8f1912b3caf609f9f42 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -295,7 +295,6 @@ void InterpCodeGen::ContainOperands(GenTree* node)
+     else if (node->IsCall())
+     {
+         ContainReturnBuffer(node->AsCall());
+-        ContainStructArgs(node->AsCall());
+     }
+ }
+ 
+@@ -471,11 +470,8 @@ void InterpCodeGen::EmitNode(GenTree* node)
+         }
+ 
+         case GT_BLK:
+-            EmitStructLoad(node->AsBlk());
+-            break;
+-
+         case GT_STORE_BLK:
+-            EmitStoreBlock(node->AsBlk());
++            EmitBlock(node->AsBlk());
+             break;
+ 
+         case GT_IND:
+@@ -901,54 +897,40 @@ void InterpCodeGen::EmitIndir(GenTreeIndir* node)
+ }
+ 
+ //------------------------------------------------------------------------
+-// EmitStructLoad: Copy a struct from memory to the frame.
+-//
+-// Arguments:
+-//   node      - the load
+-//   argOffset - the place of the argument if the load is part of a call, else -1
+-//
+-void InterpCodeGen::EmitStructLoad(GenTreeBlk* node, int32_t argOffset)
+-{
+-    int32_t size = (int32_t)node->Size();
+-    int32_t offset;
+-    int32_t addrOffset = UseAddress(node, &offset);
+-    int32_t dstOffset  = (argOffset == -1) ? DefineValue(node) : argOffset;
+-    if (argOffset != -1)
+-    {
+-        m_callArgRelocs.Push(CurInstrOffset() + 1);
+-    }
+-
+-    if ((size == 4) || (size == 8))
+-    {
+-        Emit((size == 8) ? INTOP_LDIND_I8 : INTOP_LDIND_I4);
+-        Emit(dstOffset);
+-        Emit(addrOffset);
+-        Emit(offset);
+-    }
+-    else
+-    {
+-        Emit(INTOP_LDIND_VT);
+-        Emit(dstOffset);
+-        Emit(addrOffset);
+-        Emit(offset);
+-        Emit(size);
+-    }
+-    if (node->IsVolatile())
+-    {
+-        Emit(INTOP_MEMBAR);
+-    }
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitStoreBlock: Emit the store of a struct or of zeros.
++// EmitBlock: Emit a load or a store of a struct.
+ //
+-void InterpCodeGen::EmitStoreBlock(GenTreeBlk* node)
++void InterpCodeGen::EmitBlock(GenTreeBlk* node)
+ {
+     ClassLayout* layout = node->GetLayout();
+     int32_t      size   = (int32_t)layout->GetSize();
+     int32_t      offset;
+     int32_t      addrOffset = UseAddress(node, &offset);
+ 
++    if (node->OperIs(GT_BLK))
++    {
++        int32_t dstOffset = DefineValue(node);
++        if ((size == 4) || (size == 8))
++        {
++            Emit((size == 8) ? INTOP_LDIND_I8 : INTOP_LDIND_I4);
++            Emit(dstOffset);
++            Emit(addrOffset);
++            Emit(offset);
++        }
++        else
++        {
++            Emit(INTOP_LDIND_VT);
++            Emit(dstOffset);
++            Emit(addrOffset);
++            Emit(offset);
++            Emit(size);
++        }
++        if (node->IsVolatile())
++        {
++            Emit(INTOP_MEMBAR);
++        }
++        return;
++    }
++
+     GenTree* data = node->Data();
+     if (data->IsIntegralConst(0))
+     {
+@@ -1214,12 +1196,6 @@ int32_t InterpCodeGen::EmitStructArg(int32_t argOffset, CallArg& arg)
+         return (int32_t)size;
+     }
+ 
+-    if (node->isContained() && node->OperIs(GT_BLK))
+-    {
+-        EmitStructLoad(node->AsBlk(), argOffset);
+-        return (int32_t)size;
+-    }
+-
+     if (ValueSize(node) < size)
+     {
+         Bailout("struct argument of another type");
+@@ -1302,15 +1278,11 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+         CORINFO_CONST_LOOKUP helper;
+         method = NO_METHOD_HANDLE;
+         m_compiler->info.compCompHnd->getHelperFtn(helperNum, &helper, &method);
+-        if (HasHelperInstruction(call))
++        if (method == NO_METHOD_HANDLE)
+         {
+             EmitHelperCall(call, helper);
+             return;
+         }
+-        if (method == NO_METHOD_HANDLE)
+-        {
+-            Bailout("unsupported helper");
+-        }
+     }
+     else if ((call->gtCallType != CT_USER_FUNC) || call->IsVirtual() || call->IsDelegateInvoke() ||
+              (call->gtControlExpr != nullptr) || call->IsUnmanaged() || call->IsPInvoke() || call->IsVarargs() ||
+@@ -1366,7 +1338,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+     const bool isRetBufLocal =
+         (retBuf != nullptr) && retBuf->GetNode()->OperIs(GT_LCL_ADDR) && retBuf->GetNode()->isContained();
+ 
+-    // The instruction has an operand for the result even if there is none.
++    // The managed code of a helper can return a value even if the JIT expects none, like CORINFO_HELP_INITCLASS.
+     int32_t dstOffset;
+     int32_t addrOffset = 0;
+     if (retBuf == nullptr)
+@@ -1428,23 +1400,6 @@ void InterpCodeGen::ContainReturnBuffer(GenTreeCall* call)
+     }
+ }
+ 
+-//------------------------------------------------------------------------
+-// ContainStructArgs: Let a call load its struct arguments from memory directly to their places.
+-//
+-void InterpCodeGen::ContainStructArgs(GenTreeCall* call)
+-{
+-    for (CallArg& arg : call->gtArgs.Args())
+-    {
+-        GenTree* node = arg.GetNode();
+-        if (node->OperIs(GT_BLK) && varTypeIsStruct(arg.GetSignatureType()) &&
+-            (node->AsBlk()->Size() == arg.GetSignatureLayout()->GetSize()) &&
+-            m_scratchSideEffects.IsLirInvariantInRange(m_compiler, node, call))
+-        {
+-            node->SetContained();
+-        }
+-    }
+-}
+-
+ //------------------------------------------------------------------------
+ // EmitReturn: Return from the method.
+ //
+@@ -1474,7 +1429,7 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+         return;
+     }
+ 
+-    // The value of a smaller struct is in one slot, like a number.
++    // A smaller struct is returned in one slot like a number.
+     int32_t srcOffset;
+     if (node->TypeIs(TYP_STRUCT) && retVal->IsIntegralConst(0))
+     {
+@@ -1499,76 +1454,49 @@ void InterpCodeGen::EmitReturn(GenTree* node)
+     {
+         srcOffset = UseValue(retVal, node->TypeIs(TYP_STRUCT) ? retVal->TypeGet() : node->TypeGet());
+     }
+-
+-    // Machine code can pass a buffer that is only as large as the struct, but INTOP_RET writes a whole slot.
+-    if (varTypeIsStruct(m_compiler->info.compRetType))
+-    {
+-        const unsigned size =
+-            m_compiler->typGetObjLayout(m_compiler->info.compMethodInfo->args.retTypeClass)->GetSize();
+-        if (size < INTERP_STACK_SLOT_SIZE)
+-        {
+-            Emit(INTOP_RET_VT);
+-            Emit(srcOffset);
+-            Emit((int32_t)size);
+-            return;
+-        }
+-    }
+     Emit(INTOP_RET);
+     Emit(srcOffset);
+ }
+ 
+ //------------------------------------------------------------------------
+-// HasHelperInstruction: Check if the interpreter has an instruction for the signature of a JIT helper.
++// EmitHelperCall: Call a JIT helper that is a native function.
+ //
+ // Notes:
+-//   For machine code such an instruction is a lot faster than INTOP_CALL, also if the helper is managed. It passes
+-//   whole slots. That is right for an int too, because machine code doesn't rely on the upper half.
++//   The interpreter has instructions for the most common signatures. They pass whole slots. That is right for an int
++//   too, because a native function doesn't rely on the upper half.
+ //
+-bool InterpCodeGen::HasHelperInstruction(GenTreeCall* call)
++void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP& helper)
+ {
+-    unsigned argCount  = 0;
+-    bool     hasHandle = false;
++    const unsigned maxArgs = 3;
++    GenTree*       args[maxArgs];
++    unsigned       argCount = 0;
+     for (CallArg& arg : call->gtArgs.Args())
+     {
+-        GenTree* node = arg.GetNode();
+-        if (varTypeIsFloating(node) || varTypeIsStruct(node))
++        if (argCount == maxArgs)
+         {
+-            return false;
++            Bailout("unsupported helper");
++        }
++        args[argCount] = arg.GetNode();
++        if (varTypeIsFloating(args[argCount]) || varTypeIsStruct(args[argCount]))
++        {
++            Bailout("unsupported helper");
+         }
+-        hasHandle |= node->OperIs(GT_CNS_INT);
+         argCount++;
+     }
+ 
+-    if (call->TypeIs(TYP_VOID))
+-    {
+-        return (argCount >= 1) && (argCount <= 3);
+-    }
+-    return !varTypeIsFloating(call) && !varTypeIsStruct(call) && ((argCount == 1) || ((argCount == 2) && hasHandle));
+-}
+-
+-//------------------------------------------------------------------------
+-// EmitHelperCall: Call a JIT helper with the instruction for its signature, see HasHelperInstruction.
+-//
+-void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP& helper)
+-{
+-    assert(HasHelperInstruction(call));
+-
+-    GenTree* args[3];
+-    unsigned argCount = 0;
+-    for (CallArg& arg : call->gtArgs.Args())
+-    {
+-        args[argCount++] = arg.GetNode();
+-    }
+-
+     InterpHelperData helperData     = {};
+     helperData.addressDataItemIndex = (uint32_t)GetDataItemIndex(helper.addr);
+     helperData.accessType           = helper.accessType;
+     int32_t helperOperand;
+     memcpy(&helperOperand, &helperData, sizeof(helperOperand));
+ 
+-    if (call->TypeIs(TYP_VOID) && (argCount > 1))
++    if (call->TypeIs(TYP_VOID))
+     {
+-        int32_t srcOffsets[ArrLen(args)];
++        if (argCount < 2)
++        {
++            Bailout("unsupported helper");
++        }
++        int32_t srcOffsets[maxArgs];
+         for (unsigned i = 0; i < argCount; i++)
+         {
+             srcOffsets[i] = UseValue(args[i], genActualType(args[i]));
+@@ -1586,14 +1514,17 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
+     auto isHandle = [&](unsigned i) {
+         return args[i]->OperIs(GT_CNS_INT);
+     };
++    if ((argCount == 0) || (argCount > 2) || varTypeIsFloating(call) ||
++        ((argCount == 2) && !isHandle(0) && !isHandle(1)))
++    {
++        Bailout("unsupported helper");
++    }
+ 
+     if (argCount == 1)
+     {
+-        // The instruction always writes a value. The managed code of CORINFO_HELP_INITCLASS returns one that the JIT
+-        // doesn't know about.
+         if (isHandle(0))
+         {
+-            int32_t dstOffset = call->TypeIs(TYP_VOID) ? AllocScratchVar() : DefineValue(call);
++            int32_t dstOffset = DefineValue(call);
+             Emit(INTOP_CALL_HELPER_P_P);
+             Emit(dstOffset);
+             Emit(helperOperand);
+@@ -1602,7 +1533,7 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
+         else
+         {
+             int32_t srcOffset = UseValue(args[0], genActualType(args[0]));
+-            int32_t dstOffset = call->TypeIs(TYP_VOID) ? AllocScratchVar() : DefineValue(call);
++            int32_t dstOffset = DefineValue(call);
+             Emit(INTOP_CALL_HELPER_P_S);
+             Emit(dstOffset);
+             Emit(srcOffset);
+diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
+index ee2d7ff31084e344519eaf5197a3ca63e0baab32..13ec6e9bcfb44771a05b79e2cd8f1b00bd954915 100644
+--- a/src/coreclr/jit/codegeninterp.h
++++ b/src/coreclr/jit/codegeninterp.h
+@@ -160,12 +160,10 @@ class InterpCodeGen
+     void    EmitExtendedMove(var_types type, unsigned size, int32_t dstOffset, int32_t srcOffset);
+     void    EmitFieldStores(GenTreeStoreLclVars* node);
+     void    ContainReturnBuffer(GenTreeCall* call);
+-    void    ContainStructArgs(GenTreeCall* call);
+     int32_t UseAddress(GenTreeIndir* node, int32_t* pOffset);
+     void    EmitIndir(GenTreeIndir* node);
+     bool    IsCheckedByNext(GenTreeIndir* nullCheck);
+-    void    EmitStructLoad(GenTreeBlk* node, int32_t argOffset = -1);
+-    void    EmitStoreBlock(GenTreeBlk* node);
++    void    EmitBlock(GenTreeBlk* node);
+     void    EmitStructStore(int32_t addrOffset, int32_t srcOffset, int32_t offset, ClassLayout* layout, bool isHeap);
+     void    EmitBinary(GenTree* node);
+     void    EmitCast(GenTreeCast* cast);
+@@ -174,7 +172,6 @@ class InterpCodeGen
+     int32_t EmitStructArg(int32_t argOffset, CallArg& arg);
+     void    EmitCall(GenTreeCall* call);
+     void    EmitReturn(GenTree* node);
+-    bool    HasHelperInstruction(GenTreeCall* call);
+     void    EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP& helper);
+     void    EmitCompare(GenTree* node);
+     void    EmitJTrue(GenTree* jtrue);
+diff --git a/src/coreclr/jit/compiler.cpp b/src/coreclr/jit/compiler.cpp
+index f14c7268d1b3249165facc0f4fcc087ccf217c90..04cbd447f9bfc3ef357d600c0876dfaa186c6ddd 100644
+--- a/src/coreclr/jit/compiler.cpp
++++ b/src/coreclr/jit/compiler.cpp
+@@ -4950,15 +4950,11 @@ void Compiler::compCompile(void** methodCodePtr, uint32_t* methodCodeSize, JitFl
+     // Expand runtime lookups (an optimization but we'd better run it in tier0 too)
+     DoPhase(this, PHASE_EXPAND_RTLOOKUPS, &Compiler::fgExpandRuntimeLookups);
+ 
+-    // The interpreter keeps these helper calls. One instruction calls the helper, which is cheaper than the check for a
+-    // static initialization, and the interpreter has no access to the TLS block.
+-#ifndef TARGET_INTERP
+     // Partially inline static initializations
+     DoPhase(this, PHASE_EXPAND_STATIC_INIT, &Compiler::fgExpandStaticInit);
+ 
+     // Expand thread local access
+     DoPhase(this, PHASE_EXPAND_TLS, &Compiler::fgExpandThreadLocalAccess);
+-#endif // !TARGET_INTERP
+ 
+     // Expand stack allocated arrays
+     DoPhase(this, PHASE_EXPAND_STACK_ARR, &Compiler::fgExpandStackArrayAllocations);
+@@ -6462,13 +6458,6 @@ int Compiler::compCompileAfterInit(CORINFO_MODULE_HANDLE classPtr,
+     {
+         return CORJIT_SKIPPED;
+     }
+-
+-    // TODO-Interp: compile the methods that native code calls. The interpreter switches the GC mode for them, see
+-    // InterpMethod::unmanagedCallersOnly, so the JIT must not add its own calls for that.
+-    if (compileFlags->IsSet(JitFlags::JIT_FLAG_REVERSE_PINVOKE))
+-    {
+-        return CORJIT_SKIPPED;
+-    }
+ #endif // TARGET_INTERP
+ 
+     // Clean up even if the compilation throws.
+diff --git a/src/coreclr/jit/earlyprop.cpp b/src/coreclr/jit/earlyprop.cpp
+index 0b1435f2a4ed7cee0fe814b5154bc0a235894011..4a77fb0740f3e569d388585047f581c882dcd861 100644
+--- a/src/coreclr/jit/earlyprop.cpp
++++ b/src/coreclr/jit/earlyprop.cpp
+@@ -121,12 +121,8 @@ GenTree* Compiler::optEarlyPropRewriteTree(GenTree* tree, LocalNumberToNullCheck
+ 
+     if (tree->OperIsIndirOrArrMetaData())
+     {
+-        // The accesses between a null check and this tree are marked as non-faulting. With a null object they would
+-        // still end the process, because the interpreter only recognizes the address zero as null.
+-#ifndef TARGET_INTERP
+         // optFoldNullCheck takes care of updating statement info if a null check is removed.
+         folded = optFoldNullCheck(tree, nullCheckMap);
+-#endif // !TARGET_INTERP
+     }
+     else
+     {
+diff --git a/src/coreclr/jit/helperexpansion.cpp b/src/coreclr/jit/helperexpansion.cpp
+index 9b6125af104fd22f5be9628bab41648b4c6020f8..14c3519d609d0eedc13df09c274447471c78a755 100644
+--- a/src/coreclr/jit/helperexpansion.cpp
++++ b/src/coreclr/jit/helperexpansion.cpp
+@@ -504,6 +504,11 @@ PhaseStatus Compiler::fgExpandThreadLocalAccess()
+         return result;
+     }
+ 
++#ifdef TARGET_INTERP
++    // TODO-Interp: the interpreter has no access to the TLS block, so the helper call stays.
++    return result;
++#endif // TARGET_INTERP
++
+     // Always expand for NativeAOT because the slow TLS access helper will not be generated by NativeAOT
+     const bool isNativeAOT = IsTargetAbi(CORINFO_NATIVEAOT_ABI);
+     if (isNativeAOT)
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 4454f448fc1758d97241c337858aa1e3bc2fde66..f13cd3923fb235a36fbe407a7b5ec6301eb34afc 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -9637,27 +9637,18 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
+ #ifdef TARGET_INTERP
+     // The interpreter has no vector instructions, so an inlined vector function would run in software. The precompiled
+     // one uses the instructions of the machine, therefore it is called. A vector function that is compiled here has no
+-    // precompiled code, and mostly the ones that it calls have none either, so they are inlined. A wrapper of
+-    // System.Numerics like Vector.Add is different: the operator that it calls often has precompiled code. The lookup
+-    // goes by the name of the class, because many of these methods don't have CORINFO_FLG_INTRINSIC.
++    // precompiled code, and mostly the ones that it calls have none either, so they are inlined. The lookup goes by the
++    // name of the class, because many of these methods don't have CORINFO_FLG_INTRINSIC.
+     auto isVectorFunction = [this](CORINFO_METHOD_HANDLE method) {
+         const NamedIntrinsic ni = lookupNamedIntrinsic(method);
+         // System.Numerics has types like Complex and BigInteger too, they aren't marked as intrinsic.
+         return (ni == NI_System_Runtime_Intrinsics_Intrinsic) ||
+                ((ni == NI_System_Numerics_Intrinsic) && isIntrinsicType(info.compCompHnd->getMethodClass(method)));
+     };
+-    if (isVectorFunction(fncHandle))
++    if (isVectorFunction(fncHandle) && !isVectorFunction(impInlineRoot()->info.compMethodHnd))
+     {
+-        const Compiler* const       root             = impInlineRoot();
+-        const CORINFO_METHOD_HANDLE rootHnd          = root->info.compMethodHnd;
+-        const unsigned              maxWrapperILSize = 10; // four arguments, a call and a return
+-        const bool                  isWrapper        = (root->info.compILCodeSize <= maxWrapperILSize) &&
+-                               (lookupNamedIntrinsic(rootHnd) == NI_System_Numerics_Intrinsic);
+-        if (isWrapper || !isVectorFunction(rootHnd))
+-        {
+-            inlineResult->NoteFatal(InlineObservation::CALLSITE_NOT_PROFITABLE_INLINE);
+-            return;
+-        }
++        inlineResult->NoteFatal(InlineObservation::CALLSITE_NOT_PROFITABLE_INLINE);
++        return;
+     }
+ #endif // TARGET_INTERP
+ 

@@ -1,0 +1,38 @@
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index 4454f448fc1758d97241c337858aa1e3bc2fde66..12091cc34904529be207a4b15d593ffc50f19c91 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -9634,33 +9634,6 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
+         }
+     }
+ 
+-#ifdef TARGET_INTERP
+-    // The interpreter has no vector instructions, so an inlined vector function would run in software. The precompiled
+-    // one uses the instructions of the machine, therefore it is called. A vector function that is compiled here has no
+-    // precompiled code, and mostly the ones that it calls have none either, so they are inlined. A wrapper of
+-    // System.Numerics like Vector.Add is different: the operator that it calls often has precompiled code. The lookup
+-    // goes by the name of the class, because many of these methods don't have CORINFO_FLG_INTRINSIC.
+-    auto isVectorFunction = [this](CORINFO_METHOD_HANDLE method) {
+-        const NamedIntrinsic ni = lookupNamedIntrinsic(method);
+-        // System.Numerics has types like Complex and BigInteger too, they aren't marked as intrinsic.
+-        return (ni == NI_System_Runtime_Intrinsics_Intrinsic) ||
+-               ((ni == NI_System_Numerics_Intrinsic) && isIntrinsicType(info.compCompHnd->getMethodClass(method)));
+-    };
+-    if (isVectorFunction(fncHandle))
+-    {
+-        const Compiler* const       root             = impInlineRoot();
+-        const CORINFO_METHOD_HANDLE rootHnd          = root->info.compMethodHnd;
+-        const unsigned              maxWrapperILSize = 10; // four arguments, a call and a return
+-        const bool                  isWrapper        = (root->info.compILCodeSize <= maxWrapperILSize) &&
+-                               (lookupNamedIntrinsic(rootHnd) == NI_System_Numerics_Intrinsic);
+-        if (isWrapper || !isVectorFunction(rootHnd))
+-        {
+-            inlineResult->NoteFatal(InlineObservation::CALLSITE_NOT_PROFITABLE_INLINE);
+-            return;
+-        }
+-    }
+-#endif // TARGET_INTERP
+-
+     InlineCandidateInfo* inlineCandidateInfo = nullptr;
+     impCheckCanInline(call, candidateIndex, fncHandle, methAttr, exactContextHnd, inlinersContext, &inlineCandidateInfo,
+                       inlineResult);
