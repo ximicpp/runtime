@@ -12,12 +12,15 @@ here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
 flavor = "Checked" if "Checked" in str(tests) else "Release"
-LIBRARY = f"clrjit_universal_interp_{'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'}.dll"
+WINDOWS = os.name == "nt"
+ARCH = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+library = lambda name: f"{name}.dll" if WINDOWS else f"lib{name}.so"
+LIBRARY, SCRIPT, EXE = library(f"clrjit_universal_interp_{ARCH}"), ".cmd" if WINDOWS else ".sh", ".exe" if WINDOWS else ""
 if not (root / LIBRARY).exists():
-    shutil.copy2(next((repo / "artifacts/bin/coreclr").glob(f"windows.*.{flavor}/{LIBRARY}")), root / LIBRARY)
+    shutil.copy2(next((repo / "artifacts/bin/coreclr").glob(f"{'windows' if WINDOWS else 'linux'}.*.{flavor}/{LIBRARY}")), root / LIBRARY)
     print("copied", LIBRARY, "into Core_Root", flush=True)
 print(platform.platform(), platform.machine(), platform.processor(), os.cpu_count(), "CPUs", flavor, flush=True)
-for f in ("coreclr.dll", "clrjit.dll", "clrinterpreter.dll", LIBRARY):
+for f in (*map(library, ("coreclr", "clrjit", "clrinterpreter")), LIBRARY):
     print(f, (root / f).stat().st_size, hashlib.sha256((root / f).read_bytes()).hexdigest()[:16], flush=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 clean.update(CORE_ROOT=str(root), CORE_LIBRARIES=str(root), DOTNET_DbgEnableMiniDump="0", PATH=str(repo / ".dotnet") + os.pathsep + clean.get("PATH", os.environ["PATH"]), DOTNET_ROOT=str(repo / ".dotnet"))
@@ -34,39 +37,46 @@ def say(text):
     summary.append("- " + text)
 
 
-work = pathlib.Path(r"C:\q1")
+work = pathlib.Path(r"C:\q1") if WINDOWS else pathlib.Path.home() / "q1"
 work.mkdir()
+
+
+def link(target, name):
+    if WINDOWS:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(name))
+    else:
+        name.symlink_to(target)
 
 
 def one(job):
     test, setting, again = job
-    script = tests / test / f"{test.rsplit('/', 1)[1]}.cmd"
+    script = tests / test / f"{test.rsplit('/', 1)[1]}{SCRIPT}"
     place, began = work / f"{setting}{again}{abs(hash(test))}", time.time()
     place.mkdir()
-    import _winapi
     links = []
     for f in script.parent.parent.iterdir():
         if f.is_dir() and f != script.parent:
             links.append(place / f.name)
-            _winapi.CreateJunction(str(f), str(links[-1]))
+            link(f, links[-1])
     target = place / script.parent.name
     shutil.copytree(script.parent, target, ignore=shutil.ignore_patterns("*.pdb"))
     proof, log = place / "proof.txt", out / f"{setting}{again}-{re.sub('[^A-Za-z0-9_.]+', '-', test)}.log"
     # The repeats without the list of the methods: the JIT closes this file at exit while a thread may still write
     env = {**clean, **SETTINGS[setting], **({} if again else {"DOTNET_JitStdOutFile": str(proof), "DOTNET_JitDisasmSummary": "1"})}
     with open(log, "wb") as f:
-        q = subprocess.Popen(["cmd", "/d", "/c", str(target / script.name)], cwd=target, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        q = subprocess.Popen([*(["cmd", "/d", "/c"] if WINDOWS else ["bash"]), str(target / script.name)], cwd=target, start_new_session=not WINDOWS, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
         try:
             code = q.wait(a.timeout)
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True) if WINDOWS else os.killpg(q.pid, 9)
             q.wait()
             code = "timeout"
     text = log.read_text(errors="replace")
     made = len(re.findall(r"JIT compiled .*\[Tier1", proof.read_text(errors="replace"))) if proof.exists() else 0
     state = "Skip" if code == 0 and re.search("(?i)skipping execution", text) else "Pass" if code in (0, 100) else "Fail"
-    for link in links:  # only the links, not what they point to
-        link.rmdir()
+    for made_link in links:  # only the links, not what they point to
+        made_link.rmdir() if WINDOWS else made_link.unlink()
     shutil.rmtree(place, ignore_errors=True)
     if state != "Fail":
         log.unlink()
@@ -74,7 +84,7 @@ def one(job):
 
 
 rows = [l.split("\t") for l in (here / "quick.tsv").read_text().splitlines()]
-missing = [t for t, _ in rows if not (tests / t / f"{t.rsplit('/', 1)[1]}.cmd").exists()]
+missing = [t for t, _ in rows if not (tests / t / f"{t.rsplit('/', 1)[1]}{SCRIPT}").exists()]
 jobs = [(t, s, "") for t, settings in rows if t not in missing for s in settings.split(",") if flavor == "Checked" or s != "G"]
 say(f"{flavor}: {len(rows)} tests in the set, {len(missing)} not built: {missing[:60]}")
 began, results = time.time(), []
@@ -110,11 +120,11 @@ say(f"{len(jobs)} runs in {time.time() - began:.0f} s, {len(failed)} fail, {len(
 # Is a collectible assembly only released late (exceptionstacktrace in B), or never? Alone and four at once, with the list of the methods as in the first pass
 csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 (work / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
-subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{work / 'ul.dll'}", f"@{work / 'refs.rsp'}", str(here / "ul.cs")], check=True, env=clean)
+subprocess.run([str(repo / f".dotnet/dotnet{EXE}"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{work / 'ul.dll'}", f"@{work / 'refs.rsp'}", str(here / "ul.cs")], check=True, env=clean)
 
 
 def unload(k):
-    q = subprocess.run([str(root / "corerun.exe"), str(work / "ul.dll"), "20"], env={**clean, **SETTINGS["B"], "DOTNET_JitStdOutFile": str(work / f"ul{k}.txt"), "DOTNET_JitDisasmSummary": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+    q = subprocess.run([str(root / f"corerun{EXE}"), str(work / "ul.dll"), "20"], env={**clean, **SETTINGS["B"], "DOTNET_JitStdOutFile": str(work / f"ul{k}.txt"), "DOTNET_JitDisasmSummary": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
     return q.returncode, q.stdout
 
 
@@ -130,7 +140,7 @@ with open(out / "results.tsv", "w", encoding="utf-8") as f:
 optimized = sum(r[4] for r in results if r[1] in ("A", "B", "X", "Y"))
 if optimized < 1000:
     wrong.append(f"only {optimized} methods were optimized")
-if new or len(missing) > 60:
+if new or len(missing) > (60 if WINDOWS else 250):
     wrong.append(f"{len(new)} new failures, {len(missing)} tests not built")
 result = f"RESULT: {'all right' if not wrong else f'NOT as expected: {wrong}'}"
 (out / "summary.md").write_text("\n".join([*summary, "", result]) + "\n", encoding="utf-8")

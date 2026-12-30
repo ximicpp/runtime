@@ -353,7 +353,7 @@ if a.list:
         text = log.read_text(errors="replace")
         print(f"=== {name} with the existing interpreter, exit code {code}", text[:1500], "...", text[-3000:], "=== END", sep="\n", flush=True)
         say(f"with DOTNET_InterpMode=1 and no backend, {name}: {states[name]}, exit code {code}, {re.findall('failures=.*', text)}")
-    say(f"stress3-64bit: { {t: dict(v) for t, v in table.items() if 'stress3-64bit' in t} or 'not in this list'}")
+    say(f"stress3-64bit: { {t: dict(v) for t, v in table.items() if 'stress3_64bit' in t} or 'not in this list'}")
     skipped = collections.Counter(t.split(" | ")[0] for t, v in table.items() if v.get("jit") == "Pass" and v.get("backend") not in ("Pass", "Fail"))
     say(f"skipped or missing with the backend, by group: {dict(skipped.most_common(40))}")
     with open(out / "results.tsv", "w", encoding="utf-8") as f:

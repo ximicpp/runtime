@@ -1,0 +1,585 @@
+0 System.Numerics.Matrix4x4.Add(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+1 System.Numerics.Matrix4x4.Create(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+2 System.Numerics.Matrix4x4.Create(System.Single) System.Numerics.Matrix4x4
+3 System.Numerics.Matrix4x4.Create(System.Numerics.Matrix3x2) System.Numerics.Matrix4x4
+4 System.Numerics.Matrix4x4.Create(System.Numerics.Vector4, System.Numerics.Vector4, System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Matrix4x4
+5 System.Numerics.Matrix4x4.Create(System.Numerics.Vector4) System.Numerics.Matrix4x4
+6 System.Numerics.Matrix4x4.CreateBillboard(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+7 System.Numerics.Matrix4x4.CreateBillboardLeftHanded(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+8 System.Numerics.Matrix4x4.CreateConstrainedBillboard(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+9 System.Numerics.Matrix4x4.CreateConstrainedBillboardLeftHanded(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+10 System.Numerics.Matrix4x4.CreateFromAxisAngle(System.Numerics.Vector3, System.Single) System.Numerics.Matrix4x4
+11 System.Numerics.Matrix4x4.CreateFromQuaternion(System.Numerics.Quaternion) System.Numerics.Matrix4x4
+12 System.Numerics.Matrix4x4.CreateFromYawPitchRoll(System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+13 System.Numerics.Matrix4x4.CreateLookAt(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+14 System.Numerics.Matrix4x4.CreateLookAtLeftHanded(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+15 System.Numerics.Matrix4x4.CreateLookTo(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+16 System.Numerics.Matrix4x4.CreateLookToLeftHanded(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+17 System.Numerics.Matrix4x4.CreateOrthographic(System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+18 System.Numerics.Matrix4x4.CreateOrthographicLeftHanded(System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+19 System.Numerics.Matrix4x4.CreateOrthographicOffCenter(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+20 System.Numerics.Matrix4x4.CreateOrthographicOffCenterLeftHanded(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+21 System.Numerics.Matrix4x4.CreatePerspective(System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+22 System.Numerics.Matrix4x4.CreatePerspectiveFieldOfView(System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+23 System.Numerics.Matrix4x4.CreatePerspectiveFieldOfViewLeftHanded(System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+24 System.Numerics.Matrix4x4.CreatePerspectiveLeftHanded(System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+25 System.Numerics.Matrix4x4.CreatePerspectiveOffCenter(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+26 System.Numerics.Matrix4x4.CreatePerspectiveOffCenterLeftHanded(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+27 System.Numerics.Matrix4x4.CreateReflection(System.Numerics.Plane) System.Numerics.Matrix4x4
+28 System.Numerics.Matrix4x4.CreateRotationX(System.Single, System.Numerics.Vector3) System.Numerics.Matrix4x4
+29 System.Numerics.Matrix4x4.CreateRotationX(System.Single) System.Numerics.Matrix4x4
+30 System.Numerics.Matrix4x4.CreateRotationY(System.Single, System.Numerics.Vector3) System.Numerics.Matrix4x4
+31 System.Numerics.Matrix4x4.CreateRotationY(System.Single) System.Numerics.Matrix4x4
+32 System.Numerics.Matrix4x4.CreateRotationZ(System.Single, System.Numerics.Vector3) System.Numerics.Matrix4x4
+33 System.Numerics.Matrix4x4.CreateRotationZ(System.Single) System.Numerics.Matrix4x4
+34 System.Numerics.Matrix4x4.CreateScale(System.Single, System.Single, System.Single, System.Numerics.Vector3) System.Numerics.Matrix4x4
+35 System.Numerics.Matrix4x4.CreateScale(System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+36 System.Numerics.Matrix4x4.CreateScale(System.Single, System.Numerics.Vector3) System.Numerics.Matrix4x4
+37 System.Numerics.Matrix4x4.CreateScale(System.Single) System.Numerics.Matrix4x4
+38 System.Numerics.Matrix4x4.CreateScale(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+39 System.Numerics.Matrix4x4.CreateScale(System.Numerics.Vector3) System.Numerics.Matrix4x4
+40 System.Numerics.Matrix4x4.CreateShadow(System.Numerics.Vector3, System.Numerics.Plane) System.Numerics.Matrix4x4
+41 System.Numerics.Matrix4x4.CreateTranslation(System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+42 System.Numerics.Matrix4x4.CreateTranslation(System.Numerics.Vector3) System.Numerics.Matrix4x4
+43 System.Numerics.Matrix4x4.CreateViewport(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+44 System.Numerics.Matrix4x4.CreateViewportLeftHanded(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+45 System.Numerics.Matrix4x4.CreateWorld(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Matrix4x4
+46 System.Numerics.Matrix4x4.Equals this(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) bool
+47 System.Numerics.Matrix4x4.get_Identity() System.Numerics.Matrix4x4
+48 System.Numerics.Matrix4x4.get_IsIdentity(System.Numerics.Matrix4x4) bool
+49 System.Numerics.Matrix4x4.get_Translation(System.Numerics.Matrix4x4) System.Numerics.Vector3
+50 System.Numerics.Matrix4x4.get_W(System.Numerics.Matrix4x4) System.Numerics.Vector4
+51 System.Numerics.Matrix4x4.get_X(System.Numerics.Matrix4x4) System.Numerics.Vector4
+52 System.Numerics.Matrix4x4.get_Y(System.Numerics.Matrix4x4) System.Numerics.Vector4
+53 System.Numerics.Matrix4x4.get_Z(System.Numerics.Matrix4x4) System.Numerics.Vector4
+54 System.Numerics.Matrix4x4.GetDeterminant this(System.Numerics.Matrix4x4) System.Single
+55 System.Numerics.Matrix4x4.GetElement this(System.Numerics.Matrix4x4, System.Int32, System.Int32) System.Single
+56 System.Numerics.Matrix4x4.GetRow this(System.Numerics.Matrix4x4, System.Int32) System.Numerics.Vector4
+57 System.Numerics.Matrix4x4.Lerp(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4, System.Single) System.Numerics.Matrix4x4
+58 System.Numerics.Matrix4x4.Multiply(System.Numerics.Matrix4x4, System.Single) System.Numerics.Matrix4x4
+59 System.Numerics.Matrix4x4.Multiply(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+60 System.Numerics.Matrix4x4.Negate(System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+61 System.Numerics.Matrix4x4.op_Addition(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+62 System.Numerics.Matrix4x4.op_Equality(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) bool
+63 System.Numerics.Matrix4x4.op_Inequality(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) bool
+64 System.Numerics.Matrix4x4.op_Multiply(System.Numerics.Matrix4x4, System.Single) System.Numerics.Matrix4x4
+65 System.Numerics.Matrix4x4.op_Multiply(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+66 System.Numerics.Matrix4x4.op_Subtraction(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+67 System.Numerics.Matrix4x4.op_UnaryNegation(System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+68 System.Numerics.Matrix4x4.Subtract(System.Numerics.Matrix4x4, System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+69 System.Numerics.Matrix4x4.Transform(System.Numerics.Matrix4x4, System.Numerics.Quaternion) System.Numerics.Matrix4x4
+70 System.Numerics.Matrix4x4.Transpose(System.Numerics.Matrix4x4) System.Numerics.Matrix4x4
+71 System.Numerics.Matrix4x4.WithElement this(System.Numerics.Matrix4x4, System.Int32, System.Int32, System.Single) System.Numerics.Matrix4x4
+72 System.Numerics.Matrix4x4.WithRow this(System.Numerics.Matrix4x4, System.Int32, System.Numerics.Vector4) System.Numerics.Matrix4x4
+73 System.Numerics.Matrix4x4.ctor(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix4x4
+74 System.Numerics.Matrix4x4.ctor(System.Numerics.Matrix3x2) System.Numerics.Matrix4x4
+75 System.Numerics.Matrix3x2.Add(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+76 System.Numerics.Matrix3x2.Create(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix3x2
+77 System.Numerics.Matrix3x2.Create(System.Single) System.Numerics.Matrix3x2
+78 System.Numerics.Matrix3x2.Create(System.Numerics.Vector2, System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Matrix3x2
+79 System.Numerics.Matrix3x2.Create(System.Numerics.Vector2) System.Numerics.Matrix3x2
+80 System.Numerics.Matrix3x2.CreateRotation(System.Single, System.Numerics.Vector2) System.Numerics.Matrix3x2
+81 System.Numerics.Matrix3x2.CreateRotation(System.Single) System.Numerics.Matrix3x2
+82 System.Numerics.Matrix3x2.CreateScale(System.Single, System.Single, System.Numerics.Vector2) System.Numerics.Matrix3x2
+83 System.Numerics.Matrix3x2.CreateScale(System.Single, System.Single) System.Numerics.Matrix3x2
+84 System.Numerics.Matrix3x2.CreateScale(System.Single, System.Numerics.Vector2) System.Numerics.Matrix3x2
+85 System.Numerics.Matrix3x2.CreateScale(System.Single) System.Numerics.Matrix3x2
+86 System.Numerics.Matrix3x2.CreateScale(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Matrix3x2
+87 System.Numerics.Matrix3x2.CreateScale(System.Numerics.Vector2) System.Numerics.Matrix3x2
+88 System.Numerics.Matrix3x2.CreateSkew(System.Single, System.Single, System.Numerics.Vector2) System.Numerics.Matrix3x2
+89 System.Numerics.Matrix3x2.CreateSkew(System.Single, System.Single) System.Numerics.Matrix3x2
+90 System.Numerics.Matrix3x2.CreateTranslation(System.Single, System.Single) System.Numerics.Matrix3x2
+91 System.Numerics.Matrix3x2.CreateTranslation(System.Numerics.Vector2) System.Numerics.Matrix3x2
+92 System.Numerics.Matrix3x2.Equals this(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) bool
+93 System.Numerics.Matrix3x2.get_Identity() System.Numerics.Matrix3x2
+94 System.Numerics.Matrix3x2.get_IsIdentity(System.Numerics.Matrix3x2) bool
+95 System.Numerics.Matrix3x2.get_Translation(System.Numerics.Matrix3x2) System.Numerics.Vector2
+96 System.Numerics.Matrix3x2.get_X(System.Numerics.Matrix3x2) System.Numerics.Vector2
+97 System.Numerics.Matrix3x2.get_Y(System.Numerics.Matrix3x2) System.Numerics.Vector2
+98 System.Numerics.Matrix3x2.get_Z(System.Numerics.Matrix3x2) System.Numerics.Vector2
+99 System.Numerics.Matrix3x2.GetDeterminant this(System.Numerics.Matrix3x2) System.Single
+100 System.Numerics.Matrix3x2.GetElement this(System.Numerics.Matrix3x2, System.Int32, System.Int32) System.Single
+101 System.Numerics.Matrix3x2.GetRow this(System.Numerics.Matrix3x2, System.Int32) System.Numerics.Vector2
+102 System.Numerics.Matrix3x2.Lerp(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2, System.Single) System.Numerics.Matrix3x2
+103 System.Numerics.Matrix3x2.Multiply(System.Numerics.Matrix3x2, System.Single) System.Numerics.Matrix3x2
+104 System.Numerics.Matrix3x2.Multiply(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+105 System.Numerics.Matrix3x2.Negate(System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+106 System.Numerics.Matrix3x2.op_Addition(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+107 System.Numerics.Matrix3x2.op_Equality(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) bool
+108 System.Numerics.Matrix3x2.op_Inequality(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) bool
+109 System.Numerics.Matrix3x2.op_Multiply(System.Numerics.Matrix3x2, System.Single) System.Numerics.Matrix3x2
+110 System.Numerics.Matrix3x2.op_Multiply(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+111 System.Numerics.Matrix3x2.op_Subtraction(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+112 System.Numerics.Matrix3x2.op_UnaryNegation(System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+113 System.Numerics.Matrix3x2.Subtract(System.Numerics.Matrix3x2, System.Numerics.Matrix3x2) System.Numerics.Matrix3x2
+114 System.Numerics.Matrix3x2.WithElement this(System.Numerics.Matrix3x2, System.Int32, System.Int32, System.Single) System.Numerics.Matrix3x2
+115 System.Numerics.Matrix3x2.WithRow this(System.Numerics.Matrix3x2, System.Int32, System.Numerics.Vector2) System.Numerics.Matrix3x2
+116 System.Numerics.Matrix3x2.ctor(System.Single, System.Single, System.Single, System.Single, System.Single, System.Single) System.Numerics.Matrix3x2
+117 System.Numerics.Vector2.Abs(System.Numerics.Vector2) System.Numerics.Vector2
+118 System.Numerics.Vector2.Add(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+119 System.Numerics.Vector2.All(System.Numerics.Vector2, System.Single) bool
+120 System.Numerics.Vector2.AllWhereAllBitsSet(System.Numerics.Vector2) bool
+121 System.Numerics.Vector2.AndNot(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+122 System.Numerics.Vector2.Any(System.Numerics.Vector2, System.Single) bool
+123 System.Numerics.Vector2.AnyWhereAllBitsSet(System.Numerics.Vector2) bool
+124 System.Numerics.Vector2.BitwiseAnd(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+125 System.Numerics.Vector2.BitwiseOr(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+126 System.Numerics.Vector2.Clamp(System.Numerics.Vector2, System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+127 System.Numerics.Vector2.ConditionalSelect(System.Numerics.Vector2, System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+128 System.Numerics.Vector2.CopySign(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+129 System.Numerics.Vector2.Cos(System.Numerics.Vector2) System.Numerics.Vector2
+130 System.Numerics.Vector2.Count(System.Numerics.Vector2, System.Single) System.Int32
+131 System.Numerics.Vector2.CountWhereAllBitsSet(System.Numerics.Vector2) System.Int32
+132 System.Numerics.Vector2.Create(System.Single, System.Single) System.Numerics.Vector2
+133 System.Numerics.Vector2.Create(System.Single) System.Numerics.Vector2
+134 System.Numerics.Vector2.CreateScalar(System.Single) System.Numerics.Vector2
+135 System.Numerics.Vector2.CreateScalarUnsafe(System.Single) System.Numerics.Vector2
+136 System.Numerics.Vector2.Cross(System.Numerics.Vector2, System.Numerics.Vector2) System.Single
+137 System.Numerics.Vector2.DegreesToRadians(System.Numerics.Vector2) System.Numerics.Vector2
+138 System.Numerics.Vector2.Distance(System.Numerics.Vector2, System.Numerics.Vector2) System.Single
+139 System.Numerics.Vector2.DistanceSquared(System.Numerics.Vector2, System.Numerics.Vector2) System.Single
+140 System.Numerics.Vector2.Divide(System.Numerics.Vector2, System.Single) System.Numerics.Vector2
+141 System.Numerics.Vector2.Divide(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+142 System.Numerics.Vector2.Dot(System.Numerics.Vector2, System.Numerics.Vector2) System.Single
+143 System.Numerics.Vector2.Equals this(System.Numerics.Vector2, System.Numerics.Vector2) bool
+144 System.Numerics.Vector2.Equals(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+145 System.Numerics.Vector2.EqualsAll(System.Numerics.Vector2, System.Numerics.Vector2) bool
+146 System.Numerics.Vector2.EqualsAny(System.Numerics.Vector2, System.Numerics.Vector2) bool
+147 System.Numerics.Vector2.Exp(System.Numerics.Vector2) System.Numerics.Vector2
+148 System.Numerics.Vector2.FusedMultiplyAdd(System.Numerics.Vector2, System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+149 System.Numerics.Vector2.get_AllBitsSet() System.Numerics.Vector2
+150 System.Numerics.Vector2.get_E() System.Numerics.Vector2
+151 System.Numerics.Vector2.get_Epsilon() System.Numerics.Vector2
+152 System.Numerics.Vector2.get_NaN() System.Numerics.Vector2
+153 System.Numerics.Vector2.get_NegativeInfinity() System.Numerics.Vector2
+154 System.Numerics.Vector2.get_NegativeZero() System.Numerics.Vector2
+155 System.Numerics.Vector2.get_One() System.Numerics.Vector2
+156 System.Numerics.Vector2.get_Pi() System.Numerics.Vector2
+157 System.Numerics.Vector2.get_PositiveInfinity() System.Numerics.Vector2
+158 System.Numerics.Vector2.get_Tau() System.Numerics.Vector2
+159 System.Numerics.Vector2.get_UnitX() System.Numerics.Vector2
+160 System.Numerics.Vector2.get_UnitY() System.Numerics.Vector2
+161 System.Numerics.Vector2.get_Zero() System.Numerics.Vector2
+162 System.Numerics.Vector2.GreaterThan(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+163 System.Numerics.Vector2.GreaterThanAll(System.Numerics.Vector2, System.Numerics.Vector2) bool
+164 System.Numerics.Vector2.GreaterThanAny(System.Numerics.Vector2, System.Numerics.Vector2) bool
+165 System.Numerics.Vector2.GreaterThanOrEqual(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+166 System.Numerics.Vector2.GreaterThanOrEqualAll(System.Numerics.Vector2, System.Numerics.Vector2) bool
+167 System.Numerics.Vector2.GreaterThanOrEqualAny(System.Numerics.Vector2, System.Numerics.Vector2) bool
+168 System.Numerics.Vector2.Hypot(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+169 System.Numerics.Vector2.IndexOf(System.Numerics.Vector2, System.Single) System.Int32
+170 System.Numerics.Vector2.IndexOfWhereAllBitsSet(System.Numerics.Vector2) System.Int32
+171 System.Numerics.Vector2.IsEvenInteger(System.Numerics.Vector2) System.Numerics.Vector2
+172 System.Numerics.Vector2.IsFinite(System.Numerics.Vector2) System.Numerics.Vector2
+173 System.Numerics.Vector2.IsInfinity(System.Numerics.Vector2) System.Numerics.Vector2
+174 System.Numerics.Vector2.IsInteger(System.Numerics.Vector2) System.Numerics.Vector2
+175 System.Numerics.Vector2.IsNaN(System.Numerics.Vector2) System.Numerics.Vector2
+176 System.Numerics.Vector2.IsNegative(System.Numerics.Vector2) System.Numerics.Vector2
+177 System.Numerics.Vector2.IsNegativeInfinity(System.Numerics.Vector2) System.Numerics.Vector2
+178 System.Numerics.Vector2.IsNormal(System.Numerics.Vector2) System.Numerics.Vector2
+179 System.Numerics.Vector2.IsOddInteger(System.Numerics.Vector2) System.Numerics.Vector2
+180 System.Numerics.Vector2.IsPositive(System.Numerics.Vector2) System.Numerics.Vector2
+181 System.Numerics.Vector2.IsPositiveInfinity(System.Numerics.Vector2) System.Numerics.Vector2
+182 System.Numerics.Vector2.IsSubnormal(System.Numerics.Vector2) System.Numerics.Vector2
+183 System.Numerics.Vector2.IsZero(System.Numerics.Vector2) System.Numerics.Vector2
+184 System.Numerics.Vector2.LastIndexOf(System.Numerics.Vector2, System.Single) System.Int32
+185 System.Numerics.Vector2.LastIndexOfWhereAllBitsSet(System.Numerics.Vector2) System.Int32
+186 System.Numerics.Vector2.Length this(System.Numerics.Vector2) System.Single
+187 System.Numerics.Vector2.LengthSquared this(System.Numerics.Vector2) System.Single
+188 System.Numerics.Vector2.Lerp(System.Numerics.Vector2, System.Numerics.Vector2, System.Single) System.Numerics.Vector2
+189 System.Numerics.Vector2.Lerp(System.Numerics.Vector2, System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+190 System.Numerics.Vector2.LessThan(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+191 System.Numerics.Vector2.LessThanAll(System.Numerics.Vector2, System.Numerics.Vector2) bool
+192 System.Numerics.Vector2.LessThanAny(System.Numerics.Vector2, System.Numerics.Vector2) bool
+193 System.Numerics.Vector2.LessThanOrEqual(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+194 System.Numerics.Vector2.LessThanOrEqualAll(System.Numerics.Vector2, System.Numerics.Vector2) bool
+195 System.Numerics.Vector2.LessThanOrEqualAny(System.Numerics.Vector2, System.Numerics.Vector2) bool
+196 System.Numerics.Vector2.Load(System.Single*) System.Numerics.Vector2
+197 System.Numerics.Vector2.LoadAligned(System.Single*) System.Numerics.Vector2
+198 System.Numerics.Vector2.LoadAlignedNonTemporal(System.Single*) System.Numerics.Vector2
+199 System.Numerics.Vector2.LoadUnsafe(ref System.Single, nuint) System.Numerics.Vector2
+200 System.Numerics.Vector2.LoadUnsafe(ref System.Single) System.Numerics.Vector2
+201 System.Numerics.Vector2.Log(System.Numerics.Vector2) System.Numerics.Vector2
+202 System.Numerics.Vector2.Log2(System.Numerics.Vector2) System.Numerics.Vector2
+203 System.Numerics.Vector2.Max(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+204 System.Numerics.Vector2.MaxMagnitude(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+205 System.Numerics.Vector2.MaxMagnitudeNumber(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+206 System.Numerics.Vector2.MaxNumber(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+207 System.Numerics.Vector2.Min(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+208 System.Numerics.Vector2.MinMagnitude(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+209 System.Numerics.Vector2.MinMagnitudeNumber(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+210 System.Numerics.Vector2.MinNumber(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+211 System.Numerics.Vector2.Multiply(System.Single, System.Numerics.Vector2) System.Numerics.Vector2
+212 System.Numerics.Vector2.Multiply(System.Numerics.Vector2, System.Single) System.Numerics.Vector2
+213 System.Numerics.Vector2.Multiply(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+214 System.Numerics.Vector2.Negate(System.Numerics.Vector2) System.Numerics.Vector2
+215 System.Numerics.Vector2.None(System.Numerics.Vector2, System.Single) bool
+216 System.Numerics.Vector2.NoneWhereAllBitsSet(System.Numerics.Vector2) bool
+217 System.Numerics.Vector2.Normalize(System.Numerics.Vector2) System.Numerics.Vector2
+218 System.Numerics.Vector2.OnesComplement(System.Numerics.Vector2) System.Numerics.Vector2
+219 System.Numerics.Vector2.op_Addition(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+220 System.Numerics.Vector2.op_BitwiseAnd(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+221 System.Numerics.Vector2.op_BitwiseOr(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+222 System.Numerics.Vector2.op_Division(System.Numerics.Vector2, System.Single) System.Numerics.Vector2
+223 System.Numerics.Vector2.op_Division(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+224 System.Numerics.Vector2.op_Equality(System.Numerics.Vector2, System.Numerics.Vector2) bool
+225 System.Numerics.Vector2.op_ExclusiveOr(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+226 System.Numerics.Vector2.op_Inequality(System.Numerics.Vector2, System.Numerics.Vector2) bool
+227 System.Numerics.Vector2.op_LeftShift(System.Numerics.Vector2, System.Int32) System.Numerics.Vector2
+228 System.Numerics.Vector2.op_Multiply(System.Single, System.Numerics.Vector2) System.Numerics.Vector2
+229 System.Numerics.Vector2.op_Multiply(System.Numerics.Vector2, System.Single) System.Numerics.Vector2
+230 System.Numerics.Vector2.op_Multiply(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+231 System.Numerics.Vector2.op_OnesComplement(System.Numerics.Vector2) System.Numerics.Vector2
+232 System.Numerics.Vector2.op_RightShift(System.Numerics.Vector2, System.Int32) System.Numerics.Vector2
+233 System.Numerics.Vector2.op_Subtraction(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+234 System.Numerics.Vector2.op_UnaryNegation(System.Numerics.Vector2) System.Numerics.Vector2
+235 System.Numerics.Vector2.op_UnaryPlus(System.Numerics.Vector2) System.Numerics.Vector2
+236 System.Numerics.Vector2.op_UnsignedRightShift(System.Numerics.Vector2, System.Int32) System.Numerics.Vector2
+237 System.Numerics.Vector2.RadiansToDegrees(System.Numerics.Vector2) System.Numerics.Vector2
+238 System.Numerics.Vector2.Reflect(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+239 System.Numerics.Vector2.Round(System.Numerics.Vector2) System.Numerics.Vector2
+240 System.Numerics.Vector2.Shuffle(System.Numerics.Vector2, System.Byte, System.Byte) System.Numerics.Vector2
+241 System.Numerics.Vector2.Sin(System.Numerics.Vector2) System.Numerics.Vector2
+242 System.Numerics.Vector2.SquareRoot(System.Numerics.Vector2) System.Numerics.Vector2
+243 System.Numerics.Vector2.Subtract(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+244 System.Numerics.Vector2.Sum(System.Numerics.Vector2) System.Single
+245 System.Numerics.Vector2.Transform(System.Numerics.Vector2, System.Numerics.Matrix3x2) System.Numerics.Vector2
+246 System.Numerics.Vector2.Transform(System.Numerics.Vector2, System.Numerics.Matrix4x4) System.Numerics.Vector2
+247 System.Numerics.Vector2.Transform(System.Numerics.Vector2, System.Numerics.Quaternion) System.Numerics.Vector2
+248 System.Numerics.Vector2.TransformNormal(System.Numerics.Vector2, System.Numerics.Matrix3x2) System.Numerics.Vector2
+249 System.Numerics.Vector2.TransformNormal(System.Numerics.Vector2, System.Numerics.Matrix4x4) System.Numerics.Vector2
+250 System.Numerics.Vector2.Truncate(System.Numerics.Vector2) System.Numerics.Vector2
+251 System.Numerics.Vector2.Xor(System.Numerics.Vector2, System.Numerics.Vector2) System.Numerics.Vector2
+252 System.Numerics.Vector2.ctor(System.Single) System.Numerics.Vector2
+253 System.Numerics.Vector2.ctor(System.Single, System.Single) System.Numerics.Vector2
+254 System.Numerics.Vector3.Abs(System.Numerics.Vector3) System.Numerics.Vector3
+255 System.Numerics.Vector3.Add(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+256 System.Numerics.Vector3.All(System.Numerics.Vector3, System.Single) bool
+257 System.Numerics.Vector3.AllWhereAllBitsSet(System.Numerics.Vector3) bool
+258 System.Numerics.Vector3.AndNot(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+259 System.Numerics.Vector3.Any(System.Numerics.Vector3, System.Single) bool
+260 System.Numerics.Vector3.AnyWhereAllBitsSet(System.Numerics.Vector3) bool
+261 System.Numerics.Vector3.BitwiseAnd(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+262 System.Numerics.Vector3.BitwiseOr(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+263 System.Numerics.Vector3.Clamp(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+264 System.Numerics.Vector3.ConditionalSelect(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+265 System.Numerics.Vector3.CopySign(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+266 System.Numerics.Vector3.Cos(System.Numerics.Vector3) System.Numerics.Vector3
+267 System.Numerics.Vector3.Count(System.Numerics.Vector3, System.Single) System.Int32
+268 System.Numerics.Vector3.CountWhereAllBitsSet(System.Numerics.Vector3) System.Int32
+269 System.Numerics.Vector3.Create(System.Single, System.Single, System.Single) System.Numerics.Vector3
+270 System.Numerics.Vector3.Create(System.Single) System.Numerics.Vector3
+271 System.Numerics.Vector3.Create(System.Numerics.Vector2, System.Single) System.Numerics.Vector3
+272 System.Numerics.Vector3.CreateScalar(System.Single) System.Numerics.Vector3
+273 System.Numerics.Vector3.CreateScalarUnsafe(System.Single) System.Numerics.Vector3
+274 System.Numerics.Vector3.Cross(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+275 System.Numerics.Vector3.DegreesToRadians(System.Numerics.Vector3) System.Numerics.Vector3
+276 System.Numerics.Vector3.Distance(System.Numerics.Vector3, System.Numerics.Vector3) System.Single
+277 System.Numerics.Vector3.DistanceSquared(System.Numerics.Vector3, System.Numerics.Vector3) System.Single
+278 System.Numerics.Vector3.Divide(System.Numerics.Vector3, System.Single) System.Numerics.Vector3
+279 System.Numerics.Vector3.Divide(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+280 System.Numerics.Vector3.Dot(System.Numerics.Vector3, System.Numerics.Vector3) System.Single
+281 System.Numerics.Vector3.Equals this(System.Numerics.Vector3, System.Numerics.Vector3) bool
+282 System.Numerics.Vector3.Equals(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+283 System.Numerics.Vector3.EqualsAll(System.Numerics.Vector3, System.Numerics.Vector3) bool
+284 System.Numerics.Vector3.EqualsAny(System.Numerics.Vector3, System.Numerics.Vector3) bool
+285 System.Numerics.Vector3.Exp(System.Numerics.Vector3) System.Numerics.Vector3
+286 System.Numerics.Vector3.FusedMultiplyAdd(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+287 System.Numerics.Vector3.get_AllBitsSet() System.Numerics.Vector3
+288 System.Numerics.Vector3.get_E() System.Numerics.Vector3
+289 System.Numerics.Vector3.get_Epsilon() System.Numerics.Vector3
+290 System.Numerics.Vector3.get_NaN() System.Numerics.Vector3
+291 System.Numerics.Vector3.get_NegativeInfinity() System.Numerics.Vector3
+292 System.Numerics.Vector3.get_NegativeZero() System.Numerics.Vector3
+293 System.Numerics.Vector3.get_One() System.Numerics.Vector3
+294 System.Numerics.Vector3.get_Pi() System.Numerics.Vector3
+295 System.Numerics.Vector3.get_PositiveInfinity() System.Numerics.Vector3
+296 System.Numerics.Vector3.get_Tau() System.Numerics.Vector3
+297 System.Numerics.Vector3.get_UnitX() System.Numerics.Vector3
+298 System.Numerics.Vector3.get_UnitY() System.Numerics.Vector3
+299 System.Numerics.Vector3.get_UnitZ() System.Numerics.Vector3
+300 System.Numerics.Vector3.get_Zero() System.Numerics.Vector3
+301 System.Numerics.Vector3.GreaterThan(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+302 System.Numerics.Vector3.GreaterThanAll(System.Numerics.Vector3, System.Numerics.Vector3) bool
+303 System.Numerics.Vector3.GreaterThanAny(System.Numerics.Vector3, System.Numerics.Vector3) bool
+304 System.Numerics.Vector3.GreaterThanOrEqual(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+305 System.Numerics.Vector3.GreaterThanOrEqualAll(System.Numerics.Vector3, System.Numerics.Vector3) bool
+306 System.Numerics.Vector3.GreaterThanOrEqualAny(System.Numerics.Vector3, System.Numerics.Vector3) bool
+307 System.Numerics.Vector3.Hypot(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+308 System.Numerics.Vector3.IndexOf(System.Numerics.Vector3, System.Single) System.Int32
+309 System.Numerics.Vector3.IndexOfWhereAllBitsSet(System.Numerics.Vector3) System.Int32
+310 System.Numerics.Vector3.IsEvenInteger(System.Numerics.Vector3) System.Numerics.Vector3
+311 System.Numerics.Vector3.IsFinite(System.Numerics.Vector3) System.Numerics.Vector3
+312 System.Numerics.Vector3.IsInfinity(System.Numerics.Vector3) System.Numerics.Vector3
+313 System.Numerics.Vector3.IsInteger(System.Numerics.Vector3) System.Numerics.Vector3
+314 System.Numerics.Vector3.IsNaN(System.Numerics.Vector3) System.Numerics.Vector3
+315 System.Numerics.Vector3.IsNegative(System.Numerics.Vector3) System.Numerics.Vector3
+316 System.Numerics.Vector3.IsNegativeInfinity(System.Numerics.Vector3) System.Numerics.Vector3
+317 System.Numerics.Vector3.IsNormal(System.Numerics.Vector3) System.Numerics.Vector3
+318 System.Numerics.Vector3.IsOddInteger(System.Numerics.Vector3) System.Numerics.Vector3
+319 System.Numerics.Vector3.IsPositive(System.Numerics.Vector3) System.Numerics.Vector3
+320 System.Numerics.Vector3.IsPositiveInfinity(System.Numerics.Vector3) System.Numerics.Vector3
+321 System.Numerics.Vector3.IsSubnormal(System.Numerics.Vector3) System.Numerics.Vector3
+322 System.Numerics.Vector3.IsZero(System.Numerics.Vector3) System.Numerics.Vector3
+323 System.Numerics.Vector3.LastIndexOf(System.Numerics.Vector3, System.Single) System.Int32
+324 System.Numerics.Vector3.LastIndexOfWhereAllBitsSet(System.Numerics.Vector3) System.Int32
+325 System.Numerics.Vector3.Length this(System.Numerics.Vector3) System.Single
+326 System.Numerics.Vector3.LengthSquared this(System.Numerics.Vector3) System.Single
+327 System.Numerics.Vector3.Lerp(System.Numerics.Vector3, System.Numerics.Vector3, System.Single) System.Numerics.Vector3
+328 System.Numerics.Vector3.Lerp(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+329 System.Numerics.Vector3.LessThan(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+330 System.Numerics.Vector3.LessThanAll(System.Numerics.Vector3, System.Numerics.Vector3) bool
+331 System.Numerics.Vector3.LessThanAny(System.Numerics.Vector3, System.Numerics.Vector3) bool
+332 System.Numerics.Vector3.LessThanOrEqual(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+333 System.Numerics.Vector3.LessThanOrEqualAll(System.Numerics.Vector3, System.Numerics.Vector3) bool
+334 System.Numerics.Vector3.LessThanOrEqualAny(System.Numerics.Vector3, System.Numerics.Vector3) bool
+335 System.Numerics.Vector3.Load(System.Single*) System.Numerics.Vector3
+336 System.Numerics.Vector3.LoadAligned(System.Single*) System.Numerics.Vector3
+337 System.Numerics.Vector3.LoadAlignedNonTemporal(System.Single*) System.Numerics.Vector3
+338 System.Numerics.Vector3.LoadUnsafe(ref System.Single, nuint) System.Numerics.Vector3
+339 System.Numerics.Vector3.LoadUnsafe(ref System.Single) System.Numerics.Vector3
+340 System.Numerics.Vector3.Log(System.Numerics.Vector3) System.Numerics.Vector3
+341 System.Numerics.Vector3.Log2(System.Numerics.Vector3) System.Numerics.Vector3
+342 System.Numerics.Vector3.Max(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+343 System.Numerics.Vector3.MaxMagnitude(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+344 System.Numerics.Vector3.MaxMagnitudeNumber(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+345 System.Numerics.Vector3.MaxNumber(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+346 System.Numerics.Vector3.Min(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+347 System.Numerics.Vector3.MinMagnitude(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+348 System.Numerics.Vector3.MinMagnitudeNumber(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+349 System.Numerics.Vector3.MinNumber(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+350 System.Numerics.Vector3.Multiply(System.Single, System.Numerics.Vector3) System.Numerics.Vector3
+351 System.Numerics.Vector3.Multiply(System.Numerics.Vector3, System.Single) System.Numerics.Vector3
+352 System.Numerics.Vector3.Multiply(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+353 System.Numerics.Vector3.Negate(System.Numerics.Vector3) System.Numerics.Vector3
+354 System.Numerics.Vector3.None(System.Numerics.Vector3, System.Single) bool
+355 System.Numerics.Vector3.NoneWhereAllBitsSet(System.Numerics.Vector3) bool
+356 System.Numerics.Vector3.Normalize(System.Numerics.Vector3) System.Numerics.Vector3
+357 System.Numerics.Vector3.OnesComplement(System.Numerics.Vector3) System.Numerics.Vector3
+358 System.Numerics.Vector3.op_Addition(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+359 System.Numerics.Vector3.op_BitwiseAnd(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+360 System.Numerics.Vector3.op_BitwiseOr(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+361 System.Numerics.Vector3.op_Division(System.Numerics.Vector3, System.Single) System.Numerics.Vector3
+362 System.Numerics.Vector3.op_Division(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+363 System.Numerics.Vector3.op_Equality(System.Numerics.Vector3, System.Numerics.Vector3) bool
+364 System.Numerics.Vector3.op_ExclusiveOr(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+365 System.Numerics.Vector3.op_Inequality(System.Numerics.Vector3, System.Numerics.Vector3) bool
+366 System.Numerics.Vector3.op_LeftShift(System.Numerics.Vector3, System.Int32) System.Numerics.Vector3
+367 System.Numerics.Vector3.op_Multiply(System.Single, System.Numerics.Vector3) System.Numerics.Vector3
+368 System.Numerics.Vector3.op_Multiply(System.Numerics.Vector3, System.Single) System.Numerics.Vector3
+369 System.Numerics.Vector3.op_Multiply(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+370 System.Numerics.Vector3.op_OnesComplement(System.Numerics.Vector3) System.Numerics.Vector3
+371 System.Numerics.Vector3.op_RightShift(System.Numerics.Vector3, System.Int32) System.Numerics.Vector3
+372 System.Numerics.Vector3.op_Subtraction(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+373 System.Numerics.Vector3.op_UnaryNegation(System.Numerics.Vector3) System.Numerics.Vector3
+374 System.Numerics.Vector3.op_UnaryPlus(System.Numerics.Vector3) System.Numerics.Vector3
+375 System.Numerics.Vector3.op_UnsignedRightShift(System.Numerics.Vector3, System.Int32) System.Numerics.Vector3
+376 System.Numerics.Vector3.RadiansToDegrees(System.Numerics.Vector3) System.Numerics.Vector3
+377 System.Numerics.Vector3.Reflect(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+378 System.Numerics.Vector3.Round(System.Numerics.Vector3) System.Numerics.Vector3
+379 System.Numerics.Vector3.Shuffle(System.Numerics.Vector3, System.Byte, System.Byte, System.Byte) System.Numerics.Vector3
+380 System.Numerics.Vector3.Sin(System.Numerics.Vector3) System.Numerics.Vector3
+381 System.Numerics.Vector3.SquareRoot(System.Numerics.Vector3) System.Numerics.Vector3
+382 System.Numerics.Vector3.Subtract(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+383 System.Numerics.Vector3.Sum(System.Numerics.Vector3) System.Single
+384 System.Numerics.Vector3.Transform(System.Numerics.Vector3, System.Numerics.Matrix4x4) System.Numerics.Vector3
+385 System.Numerics.Vector3.Transform(System.Numerics.Vector3, System.Numerics.Quaternion) System.Numerics.Vector3
+386 System.Numerics.Vector3.TransformNormal(System.Numerics.Vector3, System.Numerics.Matrix4x4) System.Numerics.Vector3
+387 System.Numerics.Vector3.Truncate(System.Numerics.Vector3) System.Numerics.Vector3
+388 System.Numerics.Vector3.Xor(System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Vector3
+389 System.Numerics.Vector3.ctor(System.Single) System.Numerics.Vector3
+390 System.Numerics.Vector3.ctor(System.Numerics.Vector2, System.Single) System.Numerics.Vector3
+391 System.Numerics.Vector3.ctor(System.Single, System.Single, System.Single) System.Numerics.Vector3
+392 System.Numerics.Vector4.Abs(System.Numerics.Vector4) System.Numerics.Vector4
+393 System.Numerics.Vector4.Add(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+394 System.Numerics.Vector4.All(System.Numerics.Vector4, System.Single) bool
+395 System.Numerics.Vector4.AllWhereAllBitsSet(System.Numerics.Vector4) bool
+396 System.Numerics.Vector4.AndNot(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+397 System.Numerics.Vector4.Any(System.Numerics.Vector4, System.Single) bool
+398 System.Numerics.Vector4.AnyWhereAllBitsSet(System.Numerics.Vector4) bool
+399 System.Numerics.Vector4.BitwiseAnd(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+400 System.Numerics.Vector4.BitwiseOr(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+401 System.Numerics.Vector4.Clamp(System.Numerics.Vector4, System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+402 System.Numerics.Vector4.ConditionalSelect(System.Numerics.Vector4, System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+403 System.Numerics.Vector4.CopySign(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+404 System.Numerics.Vector4.Cos(System.Numerics.Vector4) System.Numerics.Vector4
+405 System.Numerics.Vector4.Count(System.Numerics.Vector4, System.Single) System.Int32
+406 System.Numerics.Vector4.CountWhereAllBitsSet(System.Numerics.Vector4) System.Int32
+407 System.Numerics.Vector4.Create(System.Single, System.Single, System.Single, System.Single) System.Numerics.Vector4
+408 System.Numerics.Vector4.Create(System.Single) System.Numerics.Vector4
+409 System.Numerics.Vector4.Create(System.Numerics.Vector2, System.Single, System.Single) System.Numerics.Vector4
+410 System.Numerics.Vector4.Create(System.Numerics.Vector3, System.Single) System.Numerics.Vector4
+411 System.Numerics.Vector4.CreateScalar(System.Single) System.Numerics.Vector4
+412 System.Numerics.Vector4.CreateScalarUnsafe(System.Single) System.Numerics.Vector4
+413 System.Numerics.Vector4.Cross(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+414 System.Numerics.Vector4.DegreesToRadians(System.Numerics.Vector4) System.Numerics.Vector4
+415 System.Numerics.Vector4.Distance(System.Numerics.Vector4, System.Numerics.Vector4) System.Single
+416 System.Numerics.Vector4.DistanceSquared(System.Numerics.Vector4, System.Numerics.Vector4) System.Single
+417 System.Numerics.Vector4.Divide(System.Numerics.Vector4, System.Single) System.Numerics.Vector4
+418 System.Numerics.Vector4.Divide(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+419 System.Numerics.Vector4.Dot(System.Numerics.Vector4, System.Numerics.Vector4) System.Single
+420 System.Numerics.Vector4.Equals this(System.Numerics.Vector4, System.Numerics.Vector4) bool
+421 System.Numerics.Vector4.Equals(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+422 System.Numerics.Vector4.EqualsAll(System.Numerics.Vector4, System.Numerics.Vector4) bool
+423 System.Numerics.Vector4.EqualsAny(System.Numerics.Vector4, System.Numerics.Vector4) bool
+424 System.Numerics.Vector4.Exp(System.Numerics.Vector4) System.Numerics.Vector4
+425 System.Numerics.Vector4.FusedMultiplyAdd(System.Numerics.Vector4, System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+426 System.Numerics.Vector4.get_AllBitsSet() System.Numerics.Vector4
+427 System.Numerics.Vector4.get_E() System.Numerics.Vector4
+428 System.Numerics.Vector4.get_Epsilon() System.Numerics.Vector4
+429 System.Numerics.Vector4.get_NaN() System.Numerics.Vector4
+430 System.Numerics.Vector4.get_NegativeInfinity() System.Numerics.Vector4
+431 System.Numerics.Vector4.get_NegativeZero() System.Numerics.Vector4
+432 System.Numerics.Vector4.get_One() System.Numerics.Vector4
+433 System.Numerics.Vector4.get_Pi() System.Numerics.Vector4
+434 System.Numerics.Vector4.get_PositiveInfinity() System.Numerics.Vector4
+435 System.Numerics.Vector4.get_Tau() System.Numerics.Vector4
+436 System.Numerics.Vector4.get_UnitW() System.Numerics.Vector4
+437 System.Numerics.Vector4.get_UnitX() System.Numerics.Vector4
+438 System.Numerics.Vector4.get_UnitY() System.Numerics.Vector4
+439 System.Numerics.Vector4.get_UnitZ() System.Numerics.Vector4
+440 System.Numerics.Vector4.get_Zero() System.Numerics.Vector4
+441 System.Numerics.Vector4.GreaterThan(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+442 System.Numerics.Vector4.GreaterThanAll(System.Numerics.Vector4, System.Numerics.Vector4) bool
+443 System.Numerics.Vector4.GreaterThanAny(System.Numerics.Vector4, System.Numerics.Vector4) bool
+444 System.Numerics.Vector4.GreaterThanOrEqual(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+445 System.Numerics.Vector4.GreaterThanOrEqualAll(System.Numerics.Vector4, System.Numerics.Vector4) bool
+446 System.Numerics.Vector4.GreaterThanOrEqualAny(System.Numerics.Vector4, System.Numerics.Vector4) bool
+447 System.Numerics.Vector4.Hypot(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+448 System.Numerics.Vector4.IndexOf(System.Numerics.Vector4, System.Single) System.Int32
+449 System.Numerics.Vector4.IndexOfWhereAllBitsSet(System.Numerics.Vector4) System.Int32
+450 System.Numerics.Vector4.IsEvenInteger(System.Numerics.Vector4) System.Numerics.Vector4
+451 System.Numerics.Vector4.IsFinite(System.Numerics.Vector4) System.Numerics.Vector4
+452 System.Numerics.Vector4.IsInfinity(System.Numerics.Vector4) System.Numerics.Vector4
+453 System.Numerics.Vector4.IsInteger(System.Numerics.Vector4) System.Numerics.Vector4
+454 System.Numerics.Vector4.IsNaN(System.Numerics.Vector4) System.Numerics.Vector4
+455 System.Numerics.Vector4.IsNegative(System.Numerics.Vector4) System.Numerics.Vector4
+456 System.Numerics.Vector4.IsNegativeInfinity(System.Numerics.Vector4) System.Numerics.Vector4
+457 System.Numerics.Vector4.IsNormal(System.Numerics.Vector4) System.Numerics.Vector4
+458 System.Numerics.Vector4.IsOddInteger(System.Numerics.Vector4) System.Numerics.Vector4
+459 System.Numerics.Vector4.IsPositive(System.Numerics.Vector4) System.Numerics.Vector4
+460 System.Numerics.Vector4.IsPositiveInfinity(System.Numerics.Vector4) System.Numerics.Vector4
+461 System.Numerics.Vector4.IsSubnormal(System.Numerics.Vector4) System.Numerics.Vector4
+462 System.Numerics.Vector4.IsZero(System.Numerics.Vector4) System.Numerics.Vector4
+463 System.Numerics.Vector4.LastIndexOf(System.Numerics.Vector4, System.Single) System.Int32
+464 System.Numerics.Vector4.LastIndexOfWhereAllBitsSet(System.Numerics.Vector4) System.Int32
+465 System.Numerics.Vector4.Length this(System.Numerics.Vector4) System.Single
+466 System.Numerics.Vector4.LengthSquared this(System.Numerics.Vector4) System.Single
+467 System.Numerics.Vector4.Lerp(System.Numerics.Vector4, System.Numerics.Vector4, System.Single) System.Numerics.Vector4
+468 System.Numerics.Vector4.Lerp(System.Numerics.Vector4, System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+469 System.Numerics.Vector4.LessThan(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+470 System.Numerics.Vector4.LessThanAll(System.Numerics.Vector4, System.Numerics.Vector4) bool
+471 System.Numerics.Vector4.LessThanAny(System.Numerics.Vector4, System.Numerics.Vector4) bool
+472 System.Numerics.Vector4.LessThanOrEqual(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+473 System.Numerics.Vector4.LessThanOrEqualAll(System.Numerics.Vector4, System.Numerics.Vector4) bool
+474 System.Numerics.Vector4.LessThanOrEqualAny(System.Numerics.Vector4, System.Numerics.Vector4) bool
+475 System.Numerics.Vector4.Load(System.Single*) System.Numerics.Vector4
+476 System.Numerics.Vector4.LoadAligned(System.Single*) System.Numerics.Vector4
+477 System.Numerics.Vector4.LoadAlignedNonTemporal(System.Single*) System.Numerics.Vector4
+478 System.Numerics.Vector4.LoadUnsafe(ref System.Single, nuint) System.Numerics.Vector4
+479 System.Numerics.Vector4.LoadUnsafe(ref System.Single) System.Numerics.Vector4
+480 System.Numerics.Vector4.Log(System.Numerics.Vector4) System.Numerics.Vector4
+481 System.Numerics.Vector4.Log2(System.Numerics.Vector4) System.Numerics.Vector4
+482 System.Numerics.Vector4.Max(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+483 System.Numerics.Vector4.MaxMagnitude(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+484 System.Numerics.Vector4.MaxMagnitudeNumber(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+485 System.Numerics.Vector4.MaxNumber(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+486 System.Numerics.Vector4.Min(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+487 System.Numerics.Vector4.MinMagnitude(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+488 System.Numerics.Vector4.MinMagnitudeNumber(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+489 System.Numerics.Vector4.MinNumber(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+490 System.Numerics.Vector4.Multiply(System.Single, System.Numerics.Vector4) System.Numerics.Vector4
+491 System.Numerics.Vector4.Multiply(System.Numerics.Vector4, System.Single) System.Numerics.Vector4
+492 System.Numerics.Vector4.Multiply(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+493 System.Numerics.Vector4.Negate(System.Numerics.Vector4) System.Numerics.Vector4
+494 System.Numerics.Vector4.None(System.Numerics.Vector4, System.Single) bool
+495 System.Numerics.Vector4.NoneWhereAllBitsSet(System.Numerics.Vector4) bool
+496 System.Numerics.Vector4.Normalize(System.Numerics.Vector4) System.Numerics.Vector4
+497 System.Numerics.Vector4.OnesComplement(System.Numerics.Vector4) System.Numerics.Vector4
+498 System.Numerics.Vector4.op_Addition(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+499 System.Numerics.Vector4.op_BitwiseAnd(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+500 System.Numerics.Vector4.op_BitwiseOr(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+501 System.Numerics.Vector4.op_Division(System.Numerics.Vector4, System.Single) System.Numerics.Vector4
+502 System.Numerics.Vector4.op_Division(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+503 System.Numerics.Vector4.op_Equality(System.Numerics.Vector4, System.Numerics.Vector4) bool
+504 System.Numerics.Vector4.op_ExclusiveOr(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+505 System.Numerics.Vector4.op_Inequality(System.Numerics.Vector4, System.Numerics.Vector4) bool
+506 System.Numerics.Vector4.op_LeftShift(System.Numerics.Vector4, System.Int32) System.Numerics.Vector4
+507 System.Numerics.Vector4.op_Multiply(System.Single, System.Numerics.Vector4) System.Numerics.Vector4
+508 System.Numerics.Vector4.op_Multiply(System.Numerics.Vector4, System.Single) System.Numerics.Vector4
+509 System.Numerics.Vector4.op_Multiply(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+510 System.Numerics.Vector4.op_OnesComplement(System.Numerics.Vector4) System.Numerics.Vector4
+511 System.Numerics.Vector4.op_RightShift(System.Numerics.Vector4, System.Int32) System.Numerics.Vector4
+512 System.Numerics.Vector4.op_Subtraction(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+513 System.Numerics.Vector4.op_UnaryNegation(System.Numerics.Vector4) System.Numerics.Vector4
+514 System.Numerics.Vector4.op_UnaryPlus(System.Numerics.Vector4) System.Numerics.Vector4
+515 System.Numerics.Vector4.op_UnsignedRightShift(System.Numerics.Vector4, System.Int32) System.Numerics.Vector4
+516 System.Numerics.Vector4.RadiansToDegrees(System.Numerics.Vector4) System.Numerics.Vector4
+517 System.Numerics.Vector4.Round(System.Numerics.Vector4) System.Numerics.Vector4
+518 System.Numerics.Vector4.Shuffle(System.Numerics.Vector4, System.Byte, System.Byte, System.Byte, System.Byte) System.Numerics.Vector4
+519 System.Numerics.Vector4.Sin(System.Numerics.Vector4) System.Numerics.Vector4
+520 System.Numerics.Vector4.SquareRoot(System.Numerics.Vector4) System.Numerics.Vector4
+521 System.Numerics.Vector4.Subtract(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+522 System.Numerics.Vector4.Sum(System.Numerics.Vector4) System.Single
+523 System.Numerics.Vector4.Transform(System.Numerics.Vector2, System.Numerics.Matrix4x4) System.Numerics.Vector4
+524 System.Numerics.Vector4.Transform(System.Numerics.Vector2, System.Numerics.Quaternion) System.Numerics.Vector4
+525 System.Numerics.Vector4.Transform(System.Numerics.Vector3, System.Numerics.Matrix4x4) System.Numerics.Vector4
+526 System.Numerics.Vector4.Transform(System.Numerics.Vector3, System.Numerics.Quaternion) System.Numerics.Vector4
+527 System.Numerics.Vector4.Transform(System.Numerics.Vector4, System.Numerics.Matrix4x4) System.Numerics.Vector4
+528 System.Numerics.Vector4.Transform(System.Numerics.Vector4, System.Numerics.Quaternion) System.Numerics.Vector4
+529 System.Numerics.Vector4.Truncate(System.Numerics.Vector4) System.Numerics.Vector4
+530 System.Numerics.Vector4.Xor(System.Numerics.Vector4, System.Numerics.Vector4) System.Numerics.Vector4
+531 System.Numerics.Vector4.ctor(System.Single) System.Numerics.Vector4
+532 System.Numerics.Vector4.ctor(System.Numerics.Vector2, System.Single, System.Single) System.Numerics.Vector4
+533 System.Numerics.Vector4.ctor(System.Numerics.Vector3, System.Single) System.Numerics.Vector4
+534 System.Numerics.Vector4.ctor(System.Single, System.Single, System.Single, System.Single) System.Numerics.Vector4
+535 System.Numerics.Quaternion.Add(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+536 System.Numerics.Quaternion.Concatenate(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+537 System.Numerics.Quaternion.Conjugate(System.Numerics.Quaternion) System.Numerics.Quaternion
+538 System.Numerics.Quaternion.Create(System.Single, System.Single, System.Single, System.Single) System.Numerics.Quaternion
+539 System.Numerics.Quaternion.Create(System.Numerics.Vector3, System.Single) System.Numerics.Quaternion
+540 System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3, System.Single) System.Numerics.Quaternion
+541 System.Numerics.Quaternion.CreateFromRotationMatrix(System.Numerics.Matrix4x4) System.Numerics.Quaternion
+542 System.Numerics.Quaternion.CreateFromYawPitchRoll(System.Single, System.Single, System.Single) System.Numerics.Quaternion
+543 System.Numerics.Quaternion.Divide(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+544 System.Numerics.Quaternion.Dot(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Single
+545 System.Numerics.Quaternion.Equals this(System.Numerics.Quaternion, System.Numerics.Quaternion) bool
+546 System.Numerics.Quaternion.get_Identity() System.Numerics.Quaternion
+547 System.Numerics.Quaternion.get_IsIdentity(System.Numerics.Quaternion) bool
+548 System.Numerics.Quaternion.get_Zero() System.Numerics.Quaternion
+549 System.Numerics.Quaternion.Inverse(System.Numerics.Quaternion) System.Numerics.Quaternion
+550 System.Numerics.Quaternion.Length this(System.Numerics.Quaternion) System.Single
+551 System.Numerics.Quaternion.LengthSquared this(System.Numerics.Quaternion) System.Single
+552 System.Numerics.Quaternion.Lerp(System.Numerics.Quaternion, System.Numerics.Quaternion, System.Single) System.Numerics.Quaternion
+553 System.Numerics.Quaternion.Multiply(System.Numerics.Quaternion, System.Single) System.Numerics.Quaternion
+554 System.Numerics.Quaternion.Multiply(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+555 System.Numerics.Quaternion.Negate(System.Numerics.Quaternion) System.Numerics.Quaternion
+556 System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion) System.Numerics.Quaternion
+557 System.Numerics.Quaternion.op_Addition(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+558 System.Numerics.Quaternion.op_Division(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+559 System.Numerics.Quaternion.op_Equality(System.Numerics.Quaternion, System.Numerics.Quaternion) bool
+560 System.Numerics.Quaternion.op_Inequality(System.Numerics.Quaternion, System.Numerics.Quaternion) bool
+561 System.Numerics.Quaternion.op_Multiply(System.Numerics.Quaternion, System.Single) System.Numerics.Quaternion
+562 System.Numerics.Quaternion.op_Multiply(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+563 System.Numerics.Quaternion.op_Subtraction(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+564 System.Numerics.Quaternion.op_UnaryNegation(System.Numerics.Quaternion) System.Numerics.Quaternion
+565 System.Numerics.Quaternion.Slerp(System.Numerics.Quaternion, System.Numerics.Quaternion, System.Single) System.Numerics.Quaternion
+566 System.Numerics.Quaternion.Subtract(System.Numerics.Quaternion, System.Numerics.Quaternion) System.Numerics.Quaternion
+567 System.Numerics.Quaternion.ctor(System.Single, System.Single, System.Single, System.Single) System.Numerics.Quaternion
+568 System.Numerics.Quaternion.ctor(System.Numerics.Vector3, System.Single) System.Numerics.Quaternion
+569 System.Numerics.Plane.Create(System.Single, System.Single, System.Single, System.Single) System.Numerics.Plane
+570 System.Numerics.Plane.Create(System.Numerics.Vector3, System.Single) System.Numerics.Plane
+571 System.Numerics.Plane.Create(System.Numerics.Vector4) System.Numerics.Plane
+572 System.Numerics.Plane.CreateFromVertices(System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3) System.Numerics.Plane
+573 System.Numerics.Plane.Dot(System.Numerics.Plane, System.Numerics.Vector4) System.Single
+574 System.Numerics.Plane.DotCoordinate(System.Numerics.Plane, System.Numerics.Vector3) System.Single
+575 System.Numerics.Plane.DotNormal(System.Numerics.Plane, System.Numerics.Vector3) System.Single
+576 System.Numerics.Plane.Equals this(System.Numerics.Plane, System.Numerics.Plane) bool
+577 System.Numerics.Plane.Normalize(System.Numerics.Plane) System.Numerics.Plane
+578 System.Numerics.Plane.op_Equality(System.Numerics.Plane, System.Numerics.Plane) bool
+579 System.Numerics.Plane.op_Inequality(System.Numerics.Plane, System.Numerics.Plane) bool
+580 System.Numerics.Plane.Transform(System.Numerics.Plane, System.Numerics.Matrix4x4) System.Numerics.Plane
+581 System.Numerics.Plane.Transform(System.Numerics.Plane, System.Numerics.Quaternion) System.Numerics.Plane
+582 System.Numerics.Plane.ctor(System.Single, System.Single, System.Single, System.Single) System.Numerics.Plane
+583 System.Numerics.Plane.ctor(System.Numerics.Vector3, System.Single) System.Numerics.Plane
+584 System.Numerics.Plane.ctor(System.Numerics.Vector4) System.Numerics.Plane

@@ -1,0 +1,16 @@
+jit: exit code 100, 585 operations
+first: exit code 100, 585 operations
+optimized: exit code 100, 585 operations
+first against the JIT: 9 operations differ, 0 of them not only in the bits of a NaN
+optimized against the JIT: 17 operations differ, 0 of them not only in the bits of a NaN
+jit without AVX2: exit code 100, 585 operations
+first without AVX2: exit code 100, 585 operations
+optimized without AVX2: exit code 100, 585 operations
+first without AVX2 against the JIT: 5 operations differ, 0 of them not only in the bits of a NaN
+optimized without AVX2 against the JIT: 18 operations differ, 0 of them not only in the bits of a NaN
+jit without FMA: exit code 100, 585 operations
+first without FMA: exit code 100, 585 operations
+optimized without FMA: exit code 100, 585 operations
+first without FMA against the JIT: 9 operations differ, 0 of them not only in the bits of a NaN
+optimized without FMA against the JIT: 17 operations differ, 0 of them not only in the bits of a NaN
+PASSED
