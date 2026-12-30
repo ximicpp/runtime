@@ -1,9 +1,6 @@
-[{"task": "p11-dc-release", "arch": "x64", "os": "windows-2022"},
- {"task": "p11-dc-checked", "arch": "x64", "os": "windows-2022"},
- {"task": "p11-dc-list-1", "arch": "x64", "os": "windows-2022"},
- {"task": "p11-dc-list-2", "arch": "x64", "os": "windows-2022"},
- {"task": "p11-dc-arm-release", "arch": "arm64", "os": "windows-11-arm"},
- {"task": "p11-dc-arm-checked", "arch": "arm64", "os": "windows-11-arm"},
- {"task": "p11-dc-plain-checked-x64", "arch": "x64", "os": "windows-2022"},
- {"task": "p11-dc-plain-release-arm64", "arch": "arm64", "os": "windows-11-arm"},
- {"task": "p11-dc-plain-checked-arm64", "arch": "arm64", "os": "windows-11-arm"}]
+[{"task":"p12-dc-first-checked","arch":"x64","os":"windows-2022"},
+ {"task":"p12-dc-first-release","arch":"x64","os":"windows-2022"},
+ {"task":"p12-dc-checked","arch":"x64","os":"windows-2022"},
+ {"task":"p12-dc-arm-checked","arch":"arm64","os":"windows-11-arm"},
+ {"task":"p12-dc-plain-checked-x64","arch":"x64","os":"windows-2022"},
+ {"task":"p12-dc-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
