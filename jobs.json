@@ -1,2 +1,2 @@
-[{"task":"p9-9b-edges","arch":"x64","os":"windows-2022"}]
-
+[{"task":"bytecode-files-unload","arch":"x64","os":"windows-2022"},
+ {"task":"bytecode-files-unload","arch":"arm64","os":"windows-11-arm"}]

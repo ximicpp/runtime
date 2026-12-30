@@ -1,0 +1,38 @@
+"""check.py ... unload: is an unloadable assembly whose methods come from a file released? Then JIT/Regression_2/Runtime_100437 alone, 20 times in each of B and ZB:
+it allows only about a millisecond, while the background optimizer may still compile a method of the assembly"""
+import argparse, collections, os, pathlib, platform, re, shutil, subprocess, sys
+
+p = argparse.ArgumentParser()
+for name in ("repo", "phase", "out", "core-root", "tests"):
+    p.add_argument(f"--{name}")
+a = p.parse_args()
+here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
+out = pathlib.Path(a.out).resolve() / a.phase
+out.mkdir(parents=True, exist_ok=True)
+arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+product, backend = repo / f"artifacts/bin/coreclr/windows.{arch}.Release", f"clrjit_universal_interp_{arch}.dll"
+if not (root / backend).exists():
+    shutil.copy2(product / backend, root / backend)
+lines, bad = [f"- {platform.platform()}, {platform.processor()}, {os.cpu_count()} CPUs"], []
+command = [sys.executable, "-u", str(here / "aot-check/check.py"), str(root), str(repo / ".dotnet/dotnet.exe"), str(product / "crossgen2")]
+q = subprocess.run([*command, "unload"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+print(q.stdout.replace("RESULT ", "PART: "), flush=True)
+lines += [f"- {l}" for l in q.stdout.splitlines()]
+if q.returncode or "0 wrong" not in q.stdout or "NOT COLLECTED" in q.stdout:
+    bad.append("unload")
+test = next(f for f in tests.rglob("Runtime_100437.dll") if "obj" not in f.relative_to(tests).parts)
+q = subprocess.run([*command, "files", str(test.parent)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+lines.append(f"- files of the test: {(q.stdout.strip().splitlines() or ['nothing'])[-1]}")
+clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
+clean.update(CORE_ROOT=str(root), CORE_LIBRARIES=str(root), DOTNET_DbgEnableMiniDump="0")
+B = {"DOTNET_InterpMode": "1", "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpTieringThreshold": "1"}
+Z = {**B, "DOTNET_InterpPrecompiledPath": "."}
+for title, env in (("B, without files", B), ("ZB, optimized again at the second call", {**Z, "DOTNET_InterpPrecompiledCalls": "1"}), ("with files, never optimized again", {**Z, "DOTNET_InterpPrecompiledCalls": "0"}),
+                   ("X, optimized on the calling thread", {**Z, "DOTNET_InterpTieredCompilation": "2"})):
+    codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(test)], cwd=test.parent, env={**clean, **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for _ in range(20))
+    lines.append(f"- Runtime_100437, {title}, 20 times one after the other: exit codes {dict(codes)}")
+    print(lines[-1], flush=True)
+result = f"RESULT: {'all right' if not bad else f'NOT all right: {bad}'}"
+(out / "summary.md").write_text("\n".join([*lines, "", result]) + "\n", encoding="utf-8")
+print("\n".join([*lines, result]))
+sys.exit(bool(bad))
