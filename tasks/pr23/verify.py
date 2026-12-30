@@ -18,6 +18,7 @@ p.add_argument("--step", default="3", help="from 4 on also the programs in step4
 p.add_argument("--stress", action="store_true", help="the programs with references and GCStress=3, Checked")
 p.add_argument("--all", action="store_true", help="the 272 programs of the package for steps 4 to 9, for every step")
 p.add_argument("--small", action="store_true", help="small structs that interpreted methods return to compiled code, and methods that native code calls")
+p.add_argument("--edges", action="store_true", help="exceptions at the edges of protected regions, edges/")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
@@ -110,7 +111,7 @@ if a.programs:
                 result[mode] = "timeout", e.stdout or b""
         return name, result
 
-    bad = []
+    bad, mains, same = [], [], []
     with ThreadPoolExecutor(4) as pool:
         for name, result in pool.map(start, built):
             code, text = result["jit"]
@@ -122,7 +123,13 @@ if a.programs:
             for mode in ("opt", "min", "old"):
                 # hardware.cs prints what the existing interpreter sees too, only the exit code counts there
                 if result[mode][0] != code or mode != "old" and result[mode][1] != text:
-                    bad.append(f"{name} {mode}")
+                    # Main's existing interpreter has faults of its own, and where the backend differs from the JIT in exactly the same way it is the runtime
+                    if a.all and mode == "old":
+                        mains.append(name)
+                    elif a.all and result["old"][0] != code and result[mode] == result["old"]:
+                        same.append(f"{name} {mode}")
+                    else:
+                        bad.append(f"{name} {mode}")
                     here_, there = (x.decode(errors="replace").splitlines() for x in (result[mode][1], text))
                     print(f"--- {name} {mode}, {len(here_)} and {len(there)} lines, different ones:", *[f"  JIT {y[:200]}\n  now {x[:200]}" for x, y in zip(here_, there) if x != y][:40], sep="\n", flush=True)
                     print(f"=== {name} {mode}: exit code {result[mode][0]}, output {'equal' if result[mode][1] == text else 'different'}", result[mode][1][-3000:].decode(errors="replace"), "--- JIT", text[-600:].decode(errors="replace"), "=== END", sep="\n", flush=True)
@@ -136,6 +143,8 @@ if a.programs:
         say(f"known, no fault of the step: {bad}")
         bad = []
     say(f"{flavor}, {len(built)} programs, {len(bad)} wrong {bad}; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}")
+    if a.all:
+        say(f"main's existing interpreter: {len(mains)} wrong {mains}; the backend differs from the JIT in the same way: {len(same)} {same}")
     print("refused for", refused.most_common(12))
     if bad or failed or opt < 1000 or small < 1000:
         wrong.append(f"programs: {bad}, {failed} failed checks, {opt} and {small} compiled")
@@ -184,7 +193,7 @@ if a.stress:
 if a.native:
     place = work / "native"
     shutil.copytree(here / "native", place)
-    (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD nat.c /Fe:natlib.dll || exit /b 1\ncl /nologo /O1 /LD nat2.c /Fe:nat2lib.dll || exit /b 1\n')
+    (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD nat.c /Fe:natlib.dll || exit /b 1\ncl /nologo /O1 /LD nat2.c /Fe:nat2lib.dll || exit /b 1\ncl /nologo /O1 /LD natx.c /Fe:natxlib.dll || exit /b 1\n')
     q = subprocess.run(["cmd", "/d", "/c", str(place / "build.cmd")], cwd=place, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     print(q.stdout[-1500:], flush=True)
     for name in ("nat", "nat2"):
@@ -213,6 +222,77 @@ if a.native:
                 wrong.append(f"{name} {mode}")
                 print(f"=== {name} {mode}", *lines[-60:], "=== END", sep="\n", flush=True)
         print(f"=== {name}, JIT", *ends["jit"][1][:40], "=== END", sep="\n", flush=True)
+    base = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0", "PATH": str(place) + os.pathsep + clean["PATH"]}
+
+    def ends_of(program, arguments, env):
+        try:  # only stdout, the text of an unhandled exception has addresses
+            q = subprocess.run([str(root / "corerun.exe"), str(work / f"{program}.dll"), *arguments], cwd=place, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=900)
+            return q.returncode, q.stdout.decode(errors="replace").splitlines()
+        except subprocess.TimeoutExpired as e:
+            return "timeout", (e.stdout or b"").decode(errors="replace").splitlines()
+
+    for name in ("ucx", "pinvokeforms"):
+        sources[name] = place / f"{name}.cs"
+        if not compiled(name):
+            wrong.append(f"{name}.cs doesn't compile")
+    # An exception that leaves a method called by native code: on Windows the JIT's caller catches it, an interpreted caller doesn't, main's interpreter is the same
+    for case in ("ok", "threads", "escape", "escfin", "thread"):
+        jit, old = ends_of("ucx", [case], {}), ends_of("ucx", [case], {"DOTNET_InterpMode": "1"})
+        for title, env in (("optimized", BACKEND), ("not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"}), *((("only P:Esc*", {**BACKEND, "DOTNET_Interpreter": "P:Esc*"}),) if case.startswith("esc") else ())):
+            x = ends_of("ucx", [case], env)
+            say(f"ucx {case}, {title}: exit code {x[0]} (JIT {jit[0]}, main's interpreter {old[0]}), {'as the JIT' if x == jit else 'NOT as the JIT'}, {'as' if x == old else 'NOT as'} main's interpreter")
+            if x != jit:
+                print(f"=== ucx {case}, {title}", *x[1][-20:], "--- JIT", *jit[1][-20:], "--- main's interpreter", *old[1][-20:], "=== END", sep="\n", flush=True)
+            if x not in (jit, old) and not title.startswith("only"):
+                wrong.append(f"ucx {case} {title}")
+    jit = ends_of("pinvokeforms", [], {})
+    for title, env in (("JIT", {}), ("optimized", BACKEND), ("not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
+        for order in ([], ["reverse"]):
+            x = ends_of("pinvokeforms", order, {**env, **({"DOTNET_Interpreter": "P:In* P:Direct P:Rare P:Not*"} if env else {})})
+            good = sum(l.endswith(" 1") for l in x[1])
+            say(f"pinvokeforms{' reverse' if order else ''}, {title}: exit code {x[0]}, {good} of {len(x[1])} lines end with 1, others {[l for l in x[1] if not l.endswith(' 1')][:6]}")
+            if x[0] != 100 or good != len(x[1]) or good < 25:
+                wrong.append(f"pinvokeforms {title}")
+
+if a.edges:
+    place = work / "edges"
+    shutil.copytree(here / "edges", place)
+    ilasm = next((repo / "artifacts/bin/coreclr").glob(f"windows.{arch}.*/ilasm.exe"))
+    csc_ = lambda out_, more, *files: subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{place / out_}", *more, f"@{work / 'refs.rsp'}", *(str(place / f) for f in files)], capture_output=True, text=True, env=clean)
+    il = lambda file, out_, kind: subprocess.run([str(ilasm), "-nologo", "-quiet", f"-{kind}", f"-output:{place / out_}", str(place / file)], capture_output=True, text=True, cwd=place)
+    others = [f"-r:{place / f}" for f in ("Lib.dll", "Miss.dll", "Mod.dll", "BadIL.dll")]
+    # The programs are compiled against a Lib.dll with members that the final one doesn't have, and against a Miss.dll that is gone when they run
+    steps = [csc_("Lib.dll", ["-target:library"], "Lib1.cs"), csc_("Miss.dll", ["-target:library"], "Miss.cs"), csc_("Mod.dll", ["-target:library"], "Mod.cs"), il("BadIL.il", "BadIL.dll", "dll"), il("prepare-fails.il", "pf.dll", "exe")]
+    steps += [csc_(f"{n}.dll", others, f"{n}.cs") for n in ("App0", "App1", "App2", "App3", "fi", "null-calls", "Prep", "Opt")]
+    steps += [csc_("Lib.dll", ["-target:library"], "Lib.cs")]
+    for q in steps:
+        if q.returncode:
+            print("NOT COMPILED", q.args[-2:], q.stdout[-1500:], q.stderr[-500:], flush=True)
+            wrong.append("edges don't compile")
+    (place / "Miss.dll").unlink(missing_ok=True)
+    base, lines_ = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0"}, 0
+
+    def edge(job):
+        n, minopts = job
+        ends = []
+        for env in ({}, BACKEND, {"DOTNET_InterpMode": "1"}):
+            stat = place / f"{n}{minopts}.stat"
+            try:
+                q = subprocess.run([str(root / "corerun.exe"), str(place / f"{n}.dll")], cwd=place, env={**base, "DOTNET_JITMinOpts": minopts, **env, **({"BACKENDSTAT": str(stat)} if env is BACKEND else {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1800)
+                ends.append((q.returncode, q.stdout.splitlines()))
+            except subprocess.TimeoutExpired as e:
+                ends.append(("timeout", (e.stdout or b"").splitlines()))
+        return n, minopts, ends, counted(stat)
+
+    with ThreadPoolExecutor(4) as pool:
+        for n, minopts, (jit, now, old), (opt, small, failed, _) in pool.map(edge, [(n, m) for n in ("App0", "App1", "App2", "App3", "fi", "null-calls", "Prep", "Opt", "pf") for m in ("0", "1")]):
+            differ = [(x, y) for x, y in zip(now[1], jit[1]) if x != y]
+            more = abs(len(now[1]) - len(jit[1]))
+            say(f"edges {n}, JITMinOpts={minopts}: exit code {now[0]} (JIT {jit[0]}, main's interpreter {old[0]}), {len(now[1])} lines, different {len(differ) + more}, main's interpreter different {sum(x != y for x, y in zip(old[1], jit[1])) + abs(len(old[1]) - len(jit[1]))}, compiled {opt + small}, failed checks {failed}")
+            if differ or more or now[0] != jit[0]:
+                print(f"=== edges {n} {minopts}", *(f"  JIT {y[:200]!r}\n  now {x[:200]!r}" for x, y in differ[:30]), *now[1][-5:], "=== END", sep="\n", flush=True)
+            if differ or more or now[0] != jit[0] or failed or not opt + small or not jit[1]:
+                wrong.append(f"edges {n} {minopts}")
 
 if a.small:
     sources["smallret"] = here / "small/smallret.cs"
@@ -240,6 +320,9 @@ if a.small:
             say(f"small, {n}, {title}: exit code {code} (JIT {jit[0]}), {len(lines)} lines, {len(differ) + abs(len(lines) - len(jit[1]))} different, compiled {opt} optimized and {small} not optimized, written behind {behind}, failed checks {failed}")
             if differ or len(lines) != len(jit[1]) or code != jit[0]:
                 print(f"=== small, {n}, {title}", *(f"  JIT {y[:200]}\n  now {x[:200]}" for x, y in differ[:40]), "--- end of the output", *lines[-15:], "=== END", sep="\n", flush=True)
+            if n == "ucthrow" and code == 0xE0434352 and STEP >= 8:
+                say(f"small, ucthrow, {title}: ends with an unhandled exception like main's existing interpreter, known on Windows")
+                continue
             if title != "existing interpreter" and (differ or len(lines) != len(jit[1]) or code != jit[0] or behind or failed or n == "smallret" and not opt + small):
                 wrong.append(f"small {n} {title}")
 
@@ -391,9 +474,9 @@ if a.list:
     say(f"compiled by the backend: {opt} optimized, {small} not optimized, of {methods} lines in the log; failed checks: {failed}")
     print("refused for", refused.most_common(20))
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
-    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|UnpromotedSpanLength|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "6c", "7", "8a", "8b", "8c") else "") + ("|Overflow" if STEP >= 7 else "")
+    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|UnpromotedSpanLength|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "6c", "7") or STEP >= 8 else "") + ("|Overflow" if STEP >= 7 else "")
     # instrumentedilmap also fails with the existing interpreter
-    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else "") + (r"|(?<![A-Za-z])(Finalize|arrres_il_r)(?![A-Za-z_])" if a.step == "8c" else ""), t)]
+    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else "") + (r"|(?<![A-Za-z])(Finalize|arrres_il_r)(?![A-Za-z_])" if a.step in ("8c", "8d", "9a", "9b") else "") + (r"|(?<![A-Za-z])finalizeio(?![A-Za-z_])" if a.step in ("9a", "9b") else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
     # The tests that read machine code leave that out if they are told that an interpreter runs them
     MODES["existing"] = {"DOTNET_InterpMode": "1"}

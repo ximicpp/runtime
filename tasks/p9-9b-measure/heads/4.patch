@@ -3325,7 +3325,7 @@ index 4dbd1c0506ec824bb947ae4c084788a01cff9e83..23505a45ad18e62adbf3e8662874a642
          op2 = impStoreStructPtr(retBuffAddr, op2, CHECK_SPILL_ALL, GTF_IND_TGT_NOT_HEAP);
          impAppendTree(op2, CHECK_SPILL_NONE, impCurStmtDI);
 diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
-index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f677cf9765 100644
+index 2e4f90f9605efed0ef90074bb8601ff7ff97c5a6..55912218d1ea2d16ef542fa1af4e24f677cf9765 100644
 --- a/src/coreclr/jit/importercalls.cpp
 +++ b/src/coreclr/jit/importercalls.cpp
 @@ -616,20 +616,6 @@ var_types Compiler::impImportCall(OPCODE                  opcode,
@@ -3422,7 +3422,29 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f6
      GenTree* op2 = impStackTop().val;
  
      unsigned rotateMask = varTypeIsLong(baseType) ? 0x3F : 0x1F;
-@@ -9653,33 +9634,6 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
+@@ -7818,13 +7799,6 @@ void Compiler::impCheckForPInvokeCall(
+     }
+     else
+     {
+-#ifdef TARGET_INTERP
+-        // All calls of a P/Invoke share a call stub, so their form must not depend on the call site.
+-        if (opts.compNoPInvokeInlineCB)
+-        {
+-            return;
+-        }
+-#else
+         // Check legality
+         if (!impCanPInvokeInlineCallSite(block))
+         {
+@@ -7852,7 +7826,6 @@ void Compiler::impCheckForPInvokeCall(
+                 return;
+             }
+         }
+-#endif // TARGET_INTERP
+ 
+         // The expensive check should be last
+         if (info.compCompHnd->pInvokeMarshalingRequired(methHnd, sig))
+@@ -9661,33 +9634,6 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
          }
      }
  
@@ -3456,7 +3478,7 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f6
      InlineCandidateInfo* inlineCandidateInfo = nullptr;
      impCheckCanInline(call, candidateIndex, fncHandle, methAttr, exactContextHnd, inlinersContext, &inlineCandidateInfo,
                        inlineResult);
-@@ -9915,9 +9869,6 @@ bool Compiler::IsTargetIntrinsic(NamedIntrinsic intrinsicName)
+@@ -9923,9 +9869,6 @@ bool Compiler::IsTargetIntrinsic(NamedIntrinsic intrinsicName)
          default:
              return false;
      }
@@ -3466,7 +3488,7 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f6
  #else
      // TODO: This portion of logic is not implemented for other arch.
      // The reason for returning true is that on all other arch the only intrinsic
-@@ -10215,12 +10166,7 @@ void Compiler::impDevirtualizeCall(GenTreeCall*            call,
+@@ -10223,12 +10166,7 @@ void Compiler::impDevirtualizeCall(GenTreeCall*            call,
      // It may or may not know enough to devirtualize...
      if (isInterface)
      {
@@ -3479,7 +3501,7 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f6
          JITDUMP("--- base class is interface\n");
      }
  
-@@ -10614,30 +10560,9 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
+@@ -10622,30 +10560,9 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
                      }
                  }
  
@@ -3511,7 +3533,7 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f6
                  {
                      if (((SIZE_T)dcInfo->tokenLookupContext & CORINFO_CONTEXTFLAGS_MASK) == CORINFO_CONTEXTFLAGS_METHOD)
                      {
-@@ -10693,23 +10618,8 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
+@@ -10701,23 +10618,8 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
                          // receiver does not escape.
                          //
                          GenTree* const payloadOffset = gtNewIconNode(TARGET_POINTER_SIZE, TYP_I_IMPL);
@@ -3537,7 +3559,7 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f6
  
                          thisArg->SetEarlyNode(boxPayload);
                      }
-@@ -11752,10 +11662,8 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
+@@ -11760,10 +11662,8 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
          // TODO-Interp: hardware intrinsics aren't supported. "Not supported" would be the wrong answer, though:
          // precompiled code and the methods left to the JIT get the answer of the hardware, and it must be the same in
          // the whole process. So leave the method to the JIT too. An inline candidate that asks isn't inlined.
@@ -3548,7 +3570,7 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..55912218d1ea2d16ef542fa1af4e24f6
  
          // The results of these functions depend on the processor, and a call must return the same as a delegate.
          // TODO-Interp: use the instructions of the interpreter when no method is left to the JIT anymore.
-@@ -12807,14 +12715,6 @@ NamedIntrinsic Compiler::lookupNamedIntrinsic(CORINFO_METHOD_HANDLE method)
+@@ -12815,14 +12715,6 @@ NamedIntrinsic Compiler::lookupNamedIntrinsic(CORINFO_METHOD_HANDLE method)
                              {
                                  result = NI_System_Runtime_Intrinsics_PlatformIntrinsic;
                              }

@@ -1,0 +1,1 @@
+public struct MissV { public int a, b, c; } public class MissC { public int f; public MissC() { } public void M() { } public static int S; public virtual int V() => 1; } public enum MissE { A } public interface MissI { } 

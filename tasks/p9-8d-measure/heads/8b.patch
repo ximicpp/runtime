@@ -547,7 +547,7 @@ index 30b51e17f4b6b66581fea600eac0529fb1dbe1de..b2d6dbb80c6992074f52f15a853ae480
  #ifdef DEBUG
      if (verbose)
 diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
-index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..6ae1878d1abf4b1c640ae4923ad32f23641af145 100644
+index 2e4f90f9605efed0ef90074bb8601ff7ff97c5a6..6ae1878d1abf4b1c640ae4923ad32f23641af145 100644
 --- a/src/coreclr/jit/importercalls.cpp
 +++ b/src/coreclr/jit/importercalls.cpp
 @@ -4539,7 +4539,7 @@ GenTree* Compiler::impIntrinsic(CORINFO_CLASS_HANDLE    clsHnd,
@@ -610,7 +610,29 @@ index 044fdc2df87185eb0b81178d99ec8887a7b6d6bc..6ae1878d1abf4b1c640ae4923ad32f23
      GenTree* op2 = impStackTop().val;
  
      unsigned rotateMask = varTypeIsLong(baseType) ? 0x3F : 0x1F;
-@@ -9915,9 +9910,6 @@ bool Compiler::IsTargetIntrinsic(NamedIntrinsic intrinsicName)
+@@ -7818,13 +7813,6 @@ void Compiler::impCheckForPInvokeCall(
+     }
+     else
+     {
+-#ifdef TARGET_INTERP
+-        // All calls of a P/Invoke share a call stub, so their form must not depend on the call site.
+-        if (opts.compNoPInvokeInlineCB)
+-        {
+-            return;
+-        }
+-#else
+         // Check legality
+         if (!impCanPInvokeInlineCallSite(block))
+         {
+@@ -7852,7 +7840,6 @@ void Compiler::impCheckForPInvokeCall(
+                 return;
+             }
+         }
+-#endif // TARGET_INTERP
+ 
+         // The expensive check should be last
+         if (info.compCompHnd->pInvokeMarshalingRequired(methHnd, sig))
+@@ -9923,9 +9910,6 @@ bool Compiler::IsTargetIntrinsic(NamedIntrinsic intrinsicName)
          default:
              return false;
      }
