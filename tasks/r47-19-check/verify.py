@@ -4,6 +4,7 @@ import argparse, hashlib, os, pathlib, platform, re, shutil, subprocess, sys
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--ia", action="store_true", help="DOTNET_InterpAssemblies: which compiler gets which method, ia/")
 p.add_argument("--only", nargs="*", default=[])
 a = p.parse_args()
 here, repo, root = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve()
@@ -39,8 +40,41 @@ for d in sorted((work / "programs").iterdir()):
     made[d.name] = len(re.findall(r"JIT compiled .*\[Tier1", proof.read_text(errors="replace"))) if proof.exists() else 0
 print("- lines of optimized methods with 'main optimized at the first call':", made)
 total = re.search(r"(\d+) runs, (\d+) wrong", text)
-good = code == 0 and total and int(total[1]) == (127 if not a.only else 7) and total[2] == "0" and all(made.values())
+extra = []
+if a.ia:
+    place, dotnet, wrong = out / "ia", repo / ".dotnet" / f"dotnet{exe}", []
+    shutil.copytree(here / "ia", place)
+    csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
+    refs = [f"-r:{f}" for f in [*root.glob("System*.dll"), *root.glob("Microsoft*.dll"), *root.glob("netstandard.dll")] if ".Native." not in f.name]
+    for name, more in (("HotB", ["-target:library"]), ("HotA", ["-target:library", "-r:HotB.dll"]), ("Prog", ["-r:HotA.dll", "-r:HotB.dll"])):
+        q = subprocess.run([str(dotnet), str(csc), "-nologo", "-o+", "-nowarn:CS1701,CS1702,CS8981", f"-out:{name}.dll", *more, *refs, f"{name}.cs"], cwd=place, capture_output=True, text=True)
+        if q.returncode:
+            wrong.append(f"{name}.cs doesn't compile: {q.stdout[:600]}")
+    base = {**clean, "CORE_ROOT": str(root), "DOTNET_DbgEnableMiniDump": "0", "DOTNET_TieredCompilation": "0"}
+    start = lambda env: subprocess.run([str(root / f"corerun{exe}"), str(place / "Prog.dll")], cwd=place, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    want = start({})
+    extra.append(f"InterpAssemblies, the JIT alone: exit code {want.returncode}, {len(want.stdout)} bytes")
+    if want.returncode != 100 or not want.stdout:
+        wrong.append("the JIT alone")
+    for names in ("HotA", "HotB", "HotA;HotB", "HotA;HotB;Prog", "hota", "Nothing"):
+        for tiering in ("2", "0", "1"):
+            log = place / f"m-{names.replace(';', '-')}-{tiering}.txt"
+            got = start({"DOTNET_InterpMode": "1", "DOTNET_InterpAssemblies": names, "DOTNET_InterpTieredCompilation": tiering, "DOTNET_InterpTieringThreshold": "1", "DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(log)})
+            jit, ours = ([l for l in log.read_text(errors="replace").splitlines() if re.search(k, l)] if log.exists() else [] for k in (r"FullOpts|Instrumented|Tier0", r"\[Tier1"))
+            count = lambda lines: ", ".join(f"{n} {sum(bool(re.search(p, l)) for l in lines)}" for n, p in (("HotA", r"HotA\."), ("HotB", r"HotB\."), ("Prog", r"Prog[+:]"))) + f", other {sum(not re.search(r'HotA[.]|HotB[.]|Prog[+:]', l) for l in lines)}"
+            same = got.returncode == 100 and got.stdout == want.stdout
+            extra.append(f"InterpAssemblies={names}, tiering={tiering}: exit={got.returncode} {'same' if same else 'DIFFERENT'} | by the JIT: {count(jit)} | by the optimizer: {count(ours)}")
+            if not same:
+                wrong.append(f"{names} {tiering}")
+                print(got.stdout[-3000:].decode(errors="replace"), "--- JIT", want.stdout[-1000:].decode(errors="replace"), sep="\n", flush=True)
+            for n in ("HotA", "HotB"):  # the proof: selected assemblies reach the optimizer, others don't
+                k = sum(f"{n}." in l for l in ours)
+                if tiering == "2" and (n in names.split(";") and not k or names == "Nothing" and k):
+                    wrong.append(f"{names} {tiering}: {k} methods of {n} by the optimizer")
+    extra.append(f"InterpAssemblies: {len(wrong)} wrong {wrong}")
+    print(*("- " + l for l in extra), sep="\n", flush=True)
+good = not (a.ia and wrong) and code == 0 and total and int(total[1]) == (127 if not a.only else 7) and total[2] == "0" and all(made.values())
 result = f"RESULT: {'all right' if good else 'NOT all right'}, {total[0] if total else 'no end'}, exit code {code}"
-(out / "summary.md").write_text(result + "\n" + "\n".join(l for l in text.splitlines() if l.startswith(("WRONG", "NOT"))) + "\n", encoding="utf-8")
+(out / "summary.md").write_text(result + "\n" + "\n".join(l for l in text.splitlines() if l.startswith(("WRONG", "NOT"))) + "".join(f"\n- {l}" for l in extra) + "\n", encoding="utf-8")
 print(result)
 sys.exit(not good)
