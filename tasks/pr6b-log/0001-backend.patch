@@ -1094,10 +1094,10 @@ index 47b29bc2610f10e36cc05ee67a08f33385c3388c..fdfff91b0392c9c1da4ca5e3f899155a
  #error Unsupported target architecture
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..967f87815099839179e0773b715c7fb687556c46
+index 0000000000000000000000000000000000000000..fc4f6a92303667ca4c34b8f1912b3caf609f9f42
 --- /dev/null
 +++ b/src/coreclr/jit/codegeninterp.cpp
-@@ -0,0 +1,2311 @@
+@@ -0,0 +1,2314 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -3209,6 +3209,9 @@ index 0000000000000000000000000000000000000000..967f87815099839179e0773b715c7fb6
 +        Bailout("hidden parameter");
 +    }
 +
++    // The optimizations have removed uses of locals since the last count. A local without a use needs no slot.
++    m_compiler->lvaComputeRefCounts(/* isRecompute */ true, /* setSlotNumbers */ false);
++
 +    AssignVarOffsets();
 +    EmitCode();
 +    PatchBranches();
@@ -4997,7 +5000,7 @@ index 197283192f4e5250b4119048a51068553b5518e8..2639d6f36a36598800916624a03251e4
  RELEASE_CONFIG_INTEGER(JitEnregStructLocals, "JitEnregStructLocals", 1)
  
 diff --git a/src/coreclr/jit/lclvars.cpp b/src/coreclr/jit/lclvars.cpp
-index 618271e7e3b5762cbee9f93d4af0d692da03bddd..a46ab2b534d0c2bb0749c4d459aa055ab4ce293c 100644
+index 618271e7e3b5762cbee9f93d4af0d692da03bddd..abb3e8e68d3a652cc3dbc447024de8c715db3f6f 100644
 --- a/src/coreclr/jit/lclvars.cpp
 +++ b/src/coreclr/jit/lclvars.cpp
 @@ -335,6 +335,10 @@ void Compiler::lvaInitTypeRef()
@@ -5028,8 +5031,8 @@ index 618271e7e3b5762cbee9f93d4af0d692da03bddd..a46ab2b534d0c2bb0749c4d459aa055a
 +{
 +    if (info.compRetBuffArg != BAD_VAR_NUM)
 +    {
-+        // Short-lived: every return stores the whole struct first.
-+        lvaInterpRetVal = lvaGrabTemp(true DEBUGARG("Struct to return"));
++        // Short-lived: every return stores the whole struct first. The return itself reads it without a node for that.
++        lvaInterpRetVal = lvaGrabTempWithImplicitUse(true DEBUGARG("Struct to return"));
 +        lvaSetStruct(lvaInterpRetVal, info.compMethodInfo->args.retTypeClass, /* unsafeValueClsCheck */ false);
 +        lvaSetVarAddrExposed(lvaInterpRetVal DEBUGARG(AddressExposedReason::ESCAPE_ADDRESS));
 +    }

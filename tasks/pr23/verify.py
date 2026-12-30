@@ -57,7 +57,7 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
 wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.txt").read_text().splitlines() if l.strip()}
 STEP = int(a.step[0])
-NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 242
+NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 250
 more = {}
 if STEP >= 4 and (a.programs or a.stress):
     with tarfile.open(here / "step4/random.tar.xz") as t:
@@ -325,7 +325,7 @@ if a.list:
     say(f"compiled by the backend: {opt} optimized, {small} not optimized, of {methods} lines in the log; failed checks: {failed}")
     print("refused for", refused.most_common(20))
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
-    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|stress3-64bit|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "7") else "") + ("|Overflow" if a.step == "7" else "")
+    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "7") else "") + ("|Overflow" if a.step == "7" else "")
     # instrumentedilmap also fails with the existing interpreter
     known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
@@ -348,6 +348,7 @@ if a.list:
         text = log.read_text(errors="replace")
         print(f"=== {name} with the existing interpreter, exit code {code}", text[:1500], "...", text[-3000:], "=== END", sep="\n", flush=True)
         say(f"with DOTNET_InterpMode=1 and no backend, {name}: {states[name]}, exit code {code}, {re.findall('failures=.*', text)}")
+    say(f"stress3-64bit: { {t: dict(v) for t, v in table.items() if 'stress3-64bit' in t} or 'not in this list'}")
     skipped = collections.Counter(t.split(" | ")[0] for t, v in table.items() if v.get("jit") == "Pass" and v.get("backend") not in ("Pass", "Fail"))
     say(f"skipped or missing with the backend, by group: {dict(skipped.most_common(40))}")
     with open(out / "results.tsv", "w", encoding="utf-8") as f:

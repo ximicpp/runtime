@@ -1,0 +1,8 @@
+using System; using System.Runtime.CompilerServices;
+// a handler with a filter: exceptions, rethrow and collections inside the handler, called functions look for the start of the funclet
+class P { const MethodImplOptions N=MethodImplOptions.NoInlining; static string l=""; [MethodImpl(N)] static bool F(object o){ GC.Collect(); return true; } [MethodImpl(N)] static object O(int k)=>"o"+k; [MethodImpl(N)] static void T(int k){ GC.Collect(); if(k>=0) throw new InvalidOperationException("t"+k); }
+ [MethodImpl(N)] static string A(int k){ object a=O(k); try { T(k); } catch(Exception e) when(F(e)){ object b=O(k+1); try { T(k+2); } catch(Exception g) when(F(g)){ GC.Collect(); return ""+a+b+e.Message+g.Message; } finally { l+=b; } } return "n"; }
+ [MethodImpl(N)] static string B(int k){ object a=O(k); try { try { T(k); } catch(Exception e) when(F(e)){ object b=O(k+1); l+=b; T(k+3); } } catch(Exception g) when(F(g)){ return ""+a+g.Message+g.StackTrace.Split('\n').Length; } return "n"; }
+ [MethodImpl(N)] static string C(int k){ object a=O(k); try { try { T(k); } catch(Exception e) when(F(e)){ object b=O(k+1); l+=b; GC.Collect(); throw; } } catch(Exception g) when(F(g)){ return ""+a+g.Message+g.StackTrace.Split('\n').Length; } return "n"; }
+ [MethodImpl(N)] static string D(int k){ object a=O(k); int n=0; for(int i=0;i<4;i++) try { T(i); } catch(Exception e) when(F(e)&&i!=5){ object b=O(k+i); try { try { T(i); } finally { l+=b; GC.Collect(); } } catch(Exception g){ n+=g.Message.Length; l+=a; } } return ""+a+n; }
+ static void Main(){ System.Environment.ExitCode=100; for(int k=0;k<3;k++) Console.WriteLine(A(k)+" "+B(k)+" "+C(k)+" "+D(k)+" "+l.GetHashCode()%1+l.Length); } }

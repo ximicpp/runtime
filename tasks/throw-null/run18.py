@@ -16,8 +16,8 @@ comp('klib.dll','library',J(H,'src','klib.cs')); comp('m18.dll','exe','-r:'+J(O,
 for f in refs:
     if os.path.basename(f).startswith('xunit.'): shutil.copy(f,O)
 S=[('default',{}),('no tiering',{'DOTNET_TieredCompilation':'0'}),('MinOpts',{'DOTNET_JITMinOpts':'1'}),('GCStress 3',{'DOTNET_GCStress':'3'}),('JIT only',None),('InterpMode 1',{'DOTNET_InterpMode':'1'}),('InterpMode 3',{'DOTNET_InterpMode':'3'})]
-# In the program only m18.dll is interpreted, klib.dll is compiled (DOTNET_Interpreter takes the assembly of the first method that has the name)
-T=[('T.dll','InterpretedCatch',l,e) for l,e in S]+[(f'm18.dll {i}','Main',l,e) for l,e in S[:4] for i in range(1,14)]
+# In the program only m18.dll is interpreted, klib.dll is compiled. P:* instead of a method name, so that it also works after dotnet/runtime#139956
+T=[('T.dll','InterpretedCatch',l,e) for l,e in S]+[(f'm18.dll {i}','P:*',l,e) for l,e in S[:4] for i in range(1,14)]
 def run(x):
     b,(c,pat,l,e)=x; env={k:v for k,v in os.environ.items() if not k.upper().startswith(('DOTNET_','COMPLUS_'))}; env.update(CORE_ROOT=B[b],CORE_LIBRARIES=B[b],DOTNET_DbgEnableMiniDump='0')
     if e is not None: env.update(e,DOTNET_Interpreter=pat)

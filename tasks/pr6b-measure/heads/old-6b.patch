@@ -1,0 +1,29 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index fc4f6a92303667ca4c34b8f1912b3caf609f9f42..967f87815099839179e0773b715c7fb687556c46 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -2109,9 +2109,6 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+         Bailout("hidden parameter");
+     }
+ 
+-    // The optimizations have removed uses of locals since the last count. A local without a use needs no slot.
+-    m_compiler->lvaComputeRefCounts(/* isRecompute */ true, /* setSlotNumbers */ false);
+-
+     AssignVarOffsets();
+     EmitCode();
+     PatchBranches();
+diff --git a/src/coreclr/jit/lclvars.cpp b/src/coreclr/jit/lclvars.cpp
+index abb3e8e68d3a652cc3dbc447024de8c715db3f6f..a46ab2b534d0c2bb0749c4d459aa055ab4ce293c 100644
+--- a/src/coreclr/jit/lclvars.cpp
++++ b/src/coreclr/jit/lclvars.cpp
+@@ -521,8 +521,8 @@ void Compiler::lvaAllocInterpRetVal()
+ {
+     if (info.compRetBuffArg != BAD_VAR_NUM)
+     {
+-        // Short-lived: every return stores the whole struct first. The return itself reads it without a node for that.
+-        lvaInterpRetVal = lvaGrabTempWithImplicitUse(true DEBUGARG("Struct to return"));
++        // Short-lived: every return stores the whole struct first.
++        lvaInterpRetVal = lvaGrabTemp(true DEBUGARG("Struct to return"));
+         lvaSetStruct(lvaInterpRetVal, info.compMethodInfo->args.retTypeClass, /* unsafeValueClsCheck */ false);
+         lvaSetVarAddrExposed(lvaInterpRetVal DEBUGARG(AddressExposedReason::ESCAPE_ADDRESS));
+     }
