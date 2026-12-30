@@ -1,14 +1,2 @@
-[{"task":"pure9-p","arch":"x64","os":"windows-2022"},
- {"task":"pure9-d","arch":"x64","os":"windows-2022"},
- {"task":"pure9-debugger","arch":"x64","os":"windows-2022"},
- {"task":"pure9-il","arch":"x64","os":"windows-2022"},
- {"task":"pure9-cs-1","arch":"x64","os":"windows-2022"},
- {"task":"pure9-cs-2","arch":"x64","os":"windows-2022"},
- {"task":"pure9-cs-3","arch":"x64","os":"windows-2022"},
- {"task":"pure9-cs-4","arch":"x64","os":"windows-2022"},
- {"task":"pure9-p-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pure9-d-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pure9-p-two","arch":"arm64","os":"windows-11-arm"},
- {"task":"pure9-p-clang20","arch":"arm64","os":"ubuntu-24.04-arm"},
- {"task":"pure9-d-clang20","arch":"arm64","os":"ubuntu-24.04-arm"},
- {"task":"pure9-debugger-clang20","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[{"task":"bytecode-files-unload-parts","arch":"arm64","os":"windows-11-arm"},
+ {"task":"bytecode-files-unload-parts","arch":"x64","os":"windows-2022"}]

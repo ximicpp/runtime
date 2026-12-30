@@ -7,6 +7,7 @@ CROSSGEN2  the crossgen2 folder of the same build, artifacts/bin/coreclr/<os>.<a
 --checked  the runtime is a Checked build (its files are different ones)
 Steps: programs (all folders in programs/), refuse, replace, transitions. Without a name: all of them.
 --clrjit LIBRARY  the JIT for machine code of this platform, only needed if the one in CORE_ROOT can't run here (emulator)
+check.py ... unload-parts [20] : which part of the official test Runtime_100437 needs how many collections (a measurement, not a check)
 check.py ... files TREE : makes the files for all DLLs of a folder of built tests, for the quick set (settings in README.md)"""
 import collections, concurrent.futures as cf, glob, hashlib, os, platform, random, re, shutil, struct, subprocess, sys, tempfile, time
 here = os.path.dirname(os.path.abspath(__file__)); a = sys.argv[1:]; jit = None; checked = '--checked' in a
@@ -228,7 +229,26 @@ def files(tree):
             if 'depends on a value' in text: print('DEPENDS ON A VALUE', src, [l for l in text.splitlines() if 'depends' in l][:3], flush=True)
             if done % 100 == 0: print(f'{done} of {len(L)}, {time.time() - t0:.0f} s', flush=True)
     print(f'RESULT {done} DLLs, {failed} failed, {time.time() - t0:.0f} s'); sys.exit(failed > 0)
+def unload_parts(n):
+    """not a check: how many collections each part of the official test Runtime_100437 needs (the test allows 10), one process after the other"""
+    d = tempfile.mkdtemp(prefix='aot-parts-'); dll = d + '/Runtime_100437.dll'
+    if not compile(here + '/unload-parts/main.cs', dll): sys.exit(1)
+    rc, made, text = precompile(dll); print('file made' if made else 'NO FILE: ' + text[-400:], flush=True); short = lambda x: x.replace('NonCollectible', '').replace('CollectibleEmptyArray', 'EmptyArray').replace('InSharedGenericCode', '/shared'); never = 0
+    base_ = {'InterpMode': '1', 'InterpTieringThreshold': '1', 'InterpTieredCompilation': '1'}; f = {'InterpPrecompiledPath': '.'}
+    for name, e in (('B, without files', base_), ('ZB, files, optimized again at the second call', {**base_, **f, 'InterpPrecompiledCalls': '1'}), ('files, default (again after 300 calls)', {**base_, **f}), ('files, never optimized again', {**base_, **f, 'InterpPrecompiledCalls': '0'}), ('X, files, optimized on the calling thread', {**base_, **f, 'InterpTieredCompilation': '2'})):
+        for wait in ('0', '50'):
+            codes = collections.Counter(); parts = collections.OrderedDict(); first = ''
+            for i in range(n):
+                rc, o, _ = run([corerun, dll, wait], env(e), d, 120); codes[rc] += 1; o = o.decode(errors='replace').strip(); first = first or o
+                for m in re.finditer(r'(\w+): (NOT COLLECTED )?(\d+) collections.*?gone after (\d+) us', o): parts.setdefault(short(m[1]), []).append((int(m[3]), int(m[4]))); never += bool(m[2])
+            print(f'{name}, first collection after {wait} ms: exit codes {dict(codes)} (100: the official test passes, 101: it fails, 1: never collected)')
+            for k, v in parts.items(): c = sorted(x for x, _ in v); t = sorted(x for _, x in v); print(f'    {k}: collections median {c[len(c) // 2]}, most {c[-1]}, more than 10 in {sum(x > 10 for x in c)} of {len(c)}; gone after median {t[len(t) // 2]} us, most {t[-1]} us')
+            print('    first run: ' + first, flush=True)
+        js = d + '/compiled.txt'; run([corerun, dll, '0'], env({**e, 'JitStdOutFile': js, 'JitDisasmSummary': '1'}), d, 120)
+        if os.path.exists(js): print('    compiled by the optimizer, in this order: ' + ', '.join(m[1] for m in re.finditer(r'JIT compiled (?:[^:]*:)?([^( ]+)', open(js, errors='replace').read()))); os.remove(js)
+    print(f'RESULT unload-parts: {never} never collected'); shutil.rmtree(d, ignore_errors=True); sys.exit(never > 0)
 if only and only[0] == 'files': files(os.path.abspath(only[1]))
+if only and only[0] == 'unload-parts': unload_parts(int((only + ['20'])[1]))
 print(f'{tos}-{arch}, {"Checked" if checked else "Release"}, {JOBS} at the same time, crossgen2 {hashlib.sha256(open(os.path.join(os.path.dirname(cg2), "ILCompiler.ReadyToRun.dll"), "rb").read()).hexdigest()[:12]}, {os.path.basename(jit)} {hashlib.sha256(open(jit, "rb").read()).hexdigest()[:12]}', flush=True)
 ds = [d for d in sorted(glob.glob(here + '/programs/*')) if not only or 'programs' in only or os.path.basename(d) in only]
 with cf.ThreadPoolExecutor(JOBS) as ex:

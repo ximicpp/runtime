@@ -6,6 +6,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--framework", action="store_true")
+p.add_argument("--parts", action="store_true")
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -18,6 +19,23 @@ import winreg
 name = winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"), "ProcessorNameString")[0].strip()
 lines, bad = [f"- {platform.platform()}, {name}, {platform.processor()}, {os.cpu_count()} CPUs"], []
 command = [sys.executable, "-u", str(here / "aot-check/check.py"), str(root), str(repo / ".dotnet/dotnet.exe"), str(product / "crossgen2")]
+if a.parts:
+    # A measurement: how many collections each part of the test needs, with 0 and with 50 ms before the first one. Expected with 50 ms: 2 everywhere
+    q = subprocess.run([*command, "unload-parts", "20"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    (out / "unload-parts.txt").write_text(q.stdout, encoding="utf-8")
+    lines += [f"- {l}" for l in q.stdout.splitlines()]
+    if q.returncode or "RESULT unload-parts: 0 never collected" not in q.stdout or "NO FILE" in q.stdout:
+        bad.append("unload-parts")
+    pause = None
+    for l in q.stdout.splitlines():
+        if m := re.search(r"first collection after (\d+) ms", l):
+            pause, setting = m[1], l.split(", first collection")[0]
+        elif pause == "50" and (m := re.search(r"most (\d+), more than", l)) and int(m[1]) != 2:
+            lines.append(f"- FINDING, with 50 ms not 2 collections: {setting}: {l.strip()}")
+    result = f"RESULT: {'all right' if not bad else f'NOT all right: {bad}'}"
+    (out / "summary.md").write_text("\n".join([*lines, "", result]) + "\n", encoding="utf-8")
+    print("\n".join([*lines, result]))
+    sys.exit(bool(bad))
 q = subprocess.run([*command, "unload"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 print(q.stdout.replace("RESULT ", "PART: "), flush=True)
 lines += [f"- {l}" for l in q.stdout.splitlines()]
