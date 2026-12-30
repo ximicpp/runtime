@@ -1,2 +1,1 @@
-[{"task":"bytecode-files-checked","arch":"x64","os":"windows-2022"},
- {"task":"bytecode-files-quick","arch":"x64","os":"windows-2022"}]
+[{"task":"bytecode-files-crash","arch":"arm64","os":"windows-11-arm"}]
