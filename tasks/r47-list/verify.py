@@ -13,15 +13,17 @@ here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
 arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-LIBRARY = f"clrjit_universal_interp_{arch}.dll"
+WINDOWS = os.name == "nt"
+library = lambda name: f"{name}.dll" if WINDOWS else f"lib{name}.so"
+LIBRARY, SCRIPT, EXE = library(f"clrjit_universal_interp_{arch}"), ".cmd" if WINDOWS else ".sh", ".exe" if WINDOWS else ""
 flavor = "Checked" if "Checked" in str(tests) else "Release"
 if not (root / LIBRARY).exists():
-    shutil.copy2(repo / f"artifacts/bin/coreclr/windows.{arch}.{flavor}" / LIBRARY, root / LIBRARY)
+    shutil.copy2(repo / f"artifacts/bin/coreclr/{'windows' if WINDOWS else 'linux'}.{arch}.{flavor}" / LIBRARY, root / LIBRARY)
     print("copied", LIBRARY, "into Core_Root", flush=True)
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", flavor, flush=True)
-for f in ("coreclr.dll", "clrjit.dll", "clrinterpreter.dll", LIBRARY):
+for f in (*map(library, ("coreclr", "clrjit", "clrinterpreter")), LIBRARY):
     print(f, (root / f).stat().st_size, hashlib.sha256((root / f).read_bytes()).hexdigest()[:16], flush=True)
-print("the library lies in", sorted(str(f.parent.relative_to(repo)) for f in (repo / "artifacts/bin").rglob("clrjit_universal_interp_*.dll")), flush=True)
+print("the library lies in", sorted(str(f.parent.relative_to(repo)) for f in (repo / "artifacts/bin").rglob("*clrjit_universal_interp_*")), flush=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_"))}
 clean.update(CORE_ROOT=str(root), DOTNET_DbgEnableMiniDump="0", PATH=str(repo / ".dotnet") + os.pathsep + clean.get("PATH", os.environ["PATH"]), DOTNET_ROOT=str(repo / ".dotnet"))
 OLD = {"DOTNET_InterpMode": "1", "DOTNET_Interpreter": "*"}
@@ -36,11 +38,19 @@ def say(text):
 
 
 
-work = pathlib.Path(r"C:\l1")
+work = pathlib.Path(r"C:\l1") if WINDOWS else pathlib.Path.home() / "l1"
 work.mkdir()
-scripts = sorted(f for f in tests.rglob("*.cmd") if root not in f.parents and "obj" not in f.relative_to(tests).parts and f.with_suffix(".dll").exists())
+scripts = sorted(f for f in tests.rglob(f"*{SCRIPT}") if root not in f.parents and "obj" not in f.relative_to(tests).parts and f.with_suffix(".dll").exists())
 print(len(scripts), "scripts", flush=True)
 MODES = {"jit": {}, "opt": OPT, "old": OLD}
+
+def link(target, name):
+    if WINDOWS:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(name))
+    else:
+        name.symlink_to(target)
+
 
 def one(job):
     mode, script, again = job
@@ -48,21 +58,20 @@ def one(job):
     name, began = script.relative_to(tests).with_suffix("").as_posix(), time.time()
     place = work / f"{mode}{again}{abs(hash(name))}"
     place.mkdir()
-    import _winapi
     links = []
     for f in script.parent.parent.iterdir():
         if f.is_dir() and f != script.parent:
             links.append(place / f.name)
-            _winapi.CreateJunction(str(f), str(links[-1]))
+            link(f, links[-1])
     target = place / script.parent.name
     shutil.copytree(script.parent, target, ignore=shutil.ignore_patterns("*.testResults.xml", "*.tempLog.xml", "*.testStats.csv", "*.pdb"))
     log = out / f"{mode}{again}-{re.sub('[^A-Za-z0-9_.]+', '-', name)}.log"
     with open(log, "wb") as f:
-        q = subprocess.Popen(["cmd", "/d", "/c", str(target / script.name)], cwd=target, env={**clean, **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        q = subprocess.Popen([*(["cmd", "/d", "/c"] if WINDOWS else ["bash"]), str(target / script.name)], cwd=target, start_new_session=not WINDOWS, env={**clean, **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
         try:
             code = q.wait(a.timeout)
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True) if WINDOWS else os.killpg(q.pid, 9)
             q.wait()
             code = "timeout"
     text, states, results = log.read_text(errors="replace"), {}, target / f"{script.stem}.testResults.xml"
@@ -72,8 +81,8 @@ def one(job):
     for word, test in re.findall(r"(Passed|Failed) test: ([^\r\n]*)", text):
         states.setdefault(f"{name} | {test[:200]}", {"Passed": "Pass", "Failed": "Fail"}[word])
     states[name] = "Skip" if code == 0 and re.search("(?i)skipping execution", text) else "Pass" if code in (0, 100) else "Fail"
-    for link in links:  # only the links, not what they point to
-        link.rmdir()
+    for made_link in links:  # only the links, not what they point to
+        made_link.rmdir() if WINDOWS else made_link.unlink()
     shutil.rmtree(place, ignore_errors=True)
     return mode, name, states, code, log
 
@@ -108,7 +117,7 @@ proof = {}
 for name in sorted(by_name, key=lambda n: -by_name[n].with_suffix(".dll").stat().st_size)[:5]:
     counts = []
     for mode in ("old", "opt"):
-        q = subprocess.run([str(root / "corerun.exe"), str(by_name[name].with_suffix(".dll"))], cwd=by_name[name].parent, env={**clean, **MODES[mode], "DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(work / f"proof-{mode}.txt")}, stdin=subprocess.DEVNULL, capture_output=True, timeout=1800)
+        q = subprocess.run([str(root / f"corerun{EXE}"), str(by_name[name].with_suffix(".dll"))], cwd=by_name[name].parent, env={**clean, **MODES[mode], "DOTNET_JitDisasmSummary": "1", "DOTNET_JitStdOutFile": str(work / f"proof-{mode}.txt")}, stdin=subprocess.DEVNULL, capture_output=True, timeout=1800)
         f = work / f"proof-{mode}.txt"
         counts.append(len(re.findall(r"^ *\d+: JIT compiled ", f.read_text(errors="replace"), re.M)) if f.exists() else 0)
         f.unlink(missing_ok=True)

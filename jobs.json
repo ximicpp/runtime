@@ -1,12 +1,10 @@
-[{"task":"pr8c-release","arch":"x64","os":"windows-2022"},
- {"task":"pr8c-checked","arch":"x64","os":"windows-2022"},
- {"task":"pr8c-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr8c-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr8c-interop","arch":"x64","os":"windows-2022"},
- {"task":"pr8c-list-1","arch":"x64","os":"windows-2022"},
- {"task":"pr8c-list-2","arch":"x64","os":"windows-2022"},
- {"task":"pr8c-measure","arch":"x64","os":"windows-2022"},
- {"task":"pr8c-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"pr8c-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr8c-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
-
+[{"task":"next19-list-1","arch":"x64","os":"windows-2022"},
+ {"task":"next19-list-1","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next19-list-2","arch":"x64","os":"windows-2022"},
+ {"task":"next19-list-2","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next19-read-once","arch":"x64","os":"windows-2022"},
+ {"task":"next19-read-once","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next19-calls","arch":"x64","os":"windows-2022"},
+ {"task":"next19-torn-clang20","arch":"arm64","os":"ubuntu-24.04-arm"},
+ {"task":"next19-list-1-clang20","arch":"arm64","os":"ubuntu-24.04-arm"},
+ {"task":"next19-list-2-clang20","arch":"arm64","os":"ubuntu-24.04-arm"}]
