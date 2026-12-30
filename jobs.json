@@ -1,7 +1,10 @@
-[{"task":"p16-dc-release","arch":"x64","os":"windows-2022"},
- {"task":"p16-dc-arm-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"p16-dc-checked","arch":"x64","os":"windows-2022"},
- {"task":"p16-dc-arm-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"p16-dc-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"p16-dc-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"p16-dc-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-1"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-2"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-3"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-4"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-5"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-6"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-7"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-8"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-9"},
+ {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-10"}]
