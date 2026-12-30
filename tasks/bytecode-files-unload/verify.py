@@ -14,7 +14,9 @@ arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
 product, backend = repo / f"artifacts/bin/coreclr/windows.{arch}.Release", f"clrjit_universal_interp_{arch}.dll"
 if not (root / backend).exists():
     shutil.copy2(product / backend, root / backend)
-lines, bad = [f"- {platform.platform()}, {platform.processor()}, {os.cpu_count()} CPUs"], []
+import winreg
+name = winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"), "ProcessorNameString")[0].strip()
+lines, bad = [f"- {platform.platform()}, {name}, {platform.processor()}, {os.cpu_count()} CPUs"], []
 command = [sys.executable, "-u", str(here / "aot-check/check.py"), str(root), str(repo / ".dotnet/dotnet.exe"), str(product / "crossgen2")]
 q = subprocess.run([*command, "unload"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 print(q.stdout.replace("RESULT ", "PART: "), flush=True)
