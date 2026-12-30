@@ -1,2 +1,2 @@
-[{"task":"bytecode-files-unload-parts","arch":"arm64","os":"windows-11-arm"},
- {"task":"bytecode-files-unload-parts","arch":"x64","os":"windows-2022"}]
+[{"task":"p10-dc-slots-release","arch":"x64","os":"windows-2022"},
+ {"task":"p10-dc-slots-checked","arch":"x64","os":"windows-2022"}]

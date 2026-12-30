@@ -19,6 +19,7 @@ p.add_argument("--stress", action="store_true", help="the programs with referenc
 p.add_argument("--all", action="store_true", help="the 272 programs of the package for steps 4 to 9, for every step")
 p.add_argument("--small", action="store_true", help="small structs that interpreted methods return to compiled code, and methods that native code calls")
 p.add_argument("--edges", action="store_true", help="exceptions at the edges of protected regions, edges/")
+p.add_argument("--slots", action="store_true", help="4,500 calls of machine code with random arguments, slots/slotargs.py")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
@@ -64,7 +65,7 @@ wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.tx
 STEP = int(a.step[0])
 NUMBER = 272 if a.all else 161 if STEP < 4 else 226 if STEP == 4 else 250 if a.step == "6b" else 256 if STEP == 8 else 251
 more = {}
-if STEP >= 4 and (a.programs or a.stress):
+if (STEP >= 4 or a.all) and (a.programs or a.stress):
     with tarfile.open(here / "step4/random.tar.xz") as t:
         t.extractall(work / "random4", filter="data")
     more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 or a.all else []), *(sorted((here / "step8").glob("*.cs")) if STEP == 8 or a.all else []), *(sorted((here / "step9").glob("*.cs")) if a.all else []), *sorted((work / "random4").glob("*.cs"))]}
@@ -96,6 +97,37 @@ with ThreadPoolExecutor(4) as pool:
 if len(built) != len(sources):
     wrong.append(f"only {len(built)} of {len(sources)} programs were built")
 built = [n for n in built if n not in ("sweep", "poll", "ctl", "nr")]
+if a.slots:
+    # "Make*": the callers are interpreted, the targets are machine code. "*": everything is interpreted
+    for seed in ("1", "2", "3"):
+        sources[f"a{seed}"] = work / f"a{seed}.cs"
+        with open(sources[f"a{seed}"], "wb") as f:
+            subprocess.run([sys.executable, str(here / "slots/slotargs.py"), seed, "1500"], stdout=f, check=True)
+        if not compiled(f"a{seed}"):
+            wrong.append(f"a{seed}.cs doesn't compile")
+            continue
+
+        def slots(env):
+            stat = work / "slots.stat"
+            stat.unlink(missing_ok=True)
+            try:
+                q = subprocess.run([str(root / "corerun.exe"), str(work / f"a{seed}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "BACKENDSTAT": str(stat), **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+                return q.returncode, q.stdout.decode(errors="replace").splitlines() or ["nothing"], counted(stat)
+            except subprocess.TimeoutExpired as e:
+                return "timeout", (e.stdout or b"nothing").decode(errors="replace").splitlines(), counted(stat)
+
+        code, lines, _ = slots({})
+        say(f"slots, a{seed}, JIT alone: exit {code}, {lines[-1]}")
+        for methods in ("Make*", "*"):
+            for minopts in ("0", "1"):
+                env = {**BACKEND, "DOTNET_Interpreter": methods, "DOTNET_JITMinOpts": minopts}
+                code, lines, (opt, small, failed, _) = slots(env)
+                say(f"slots, a{seed} {methods} MinOpts={minopts}: exit {code}, {lines[-1]}; compiled {opt} optimized, {small} not optimized, failed checks {failed}")
+                if code != 100 or lines[-1] != "1500 right, 0 wrong" or failed or opt + small < 1000:
+                    wrong.append(f"slots a{seed} {methods} {minopts}")
+                    print(f"=== slots a{seed} {methods} {minopts}", *lines[-40:], "=== END", sep="\n", flush=True)
+                    code, lines, _ = slots({**env, "NOSLOTARGS": "1"})
+                    say(f"slots, a{seed} {methods} MinOpts={minopts} WITHOUT THE NEW CALLS (NOSLOTARGS=1): exit {code}, {lines[-1]}")
 if a.programs:
     if len(built) != NUMBER:
         wrong.append(f"{len(built)} instead of {NUMBER} programs")
@@ -495,7 +527,7 @@ if a.list:
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
     EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|UnpromotedSpanLength|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "6c", "7") or STEP >= 8 else "") + ("|Overflow" if STEP >= 7 else "")
     # instrumentedilmap also fails with the existing interpreter
-    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else "") + (r"|(?<![A-Za-z])(Finalize|arrres_il_r)(?![A-Za-z_])" if a.step in ("8c", "8d", "9a", "9b") else "") + (r"|(?<![A-Za-z])DefaultStackCommit(?![A-Za-z_])" if a.step in ("8d", "9a", "9b") else "") + (r"|(?<![A-Za-z])finalizeio(?![A-Za-z_])" if a.step in ("9a", "9b") else ""), t)]
+    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else "") + (r"|(?<![A-Za-z])(Finalize|arrres_il_r)(?![A-Za-z_])" if a.step in ("8c", "8d", "9a", "9b", "9dc") else "") + (r"|(?<![A-Za-z])DefaultStackCommit(?![A-Za-z_])" if a.step in ("8d", "9a", "9b", "9dc") else "") + (r"|(?<![A-Za-z])finalizeio(?![A-Za-z_])" if a.step in ("9a", "9b", "9dc") else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
     # The tests that read machine code leave that out if they are told that an interpreter runs them
     MODES["existing"] = {"DOTNET_InterpMode": "1"}
