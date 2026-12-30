@@ -1,1 +1,2 @@
-[{"task":"next20-own-checked","arch":"x64","os":"windows-2022"}]
+[{"task":"next19f-frame-release","arch":"x64","os":"windows-2022"},
+ {"task":"next19f-frame-checked","arch":"x64","os":"windows-2022"}]
