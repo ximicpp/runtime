@@ -21,6 +21,7 @@ p.add_argument("--small", action="store_true", help="small structs that interpre
 p.add_argument("--edges", action="store_true", help="exceptions at the edges of protected regions, edges/")
 p.add_argument("--slots", action="store_true", help="4,500 calls of machine code with random arguments, slots/slotargs.py")
 p.add_argument("--frame", action="store_true", help="the stack frame of the interpreter loop, and how deep calls through native code can go")
+p.add_argument("--tiered", action="store_true", help="the library is the second tier of the interpreter, not its replacement")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
@@ -41,6 +42,8 @@ print("the library lies in", sorted(str(f.parent.relative_to(repo)) for f in (re
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "BACKEND"))}
 clean.update(CORE_ROOT=str(root), DOTNET_DbgEnableMiniDump="0", PATH=str(repo / ".dotnet") + os.pathsep + clean.get("PATH", os.environ["PATH"]), DOTNET_ROOT=str(repo / ".dotnet"))
 BACKEND = {"DOTNET_Interpreter": "*", "DOTNET_InterpreterName": LIBRARY}
+if a.tiered:
+    BACKEND = {"DOTNET_InterpMode": "1", "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold": "1"}
 summary, wrong = [], []
 
 
@@ -258,6 +261,16 @@ if a.frame:
             middle = (low + high) // 2
             low, high = (middle, high) if good(middle) else (low, middle)
         say(f"calls through native code, {title}: {low} levels deep, exit codes {ends}")
+    place = work / "frame"
+    shutil.copytree(here / "native", place)
+    (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD natx.c /Fe:natxlib.dll || exit /b 1\n')
+    subprocess.run(["cmd", "/d", "/c", str(place / "build.cmd")], cwd=place, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    sources["ucx"] = place / "ucx.cs"
+    if not (place / "natxlib.dll").exists() or not compiled("ucx"):
+        wrong.append("ucx doesn't compile")
+    for title, env in (("JIT", {}), ("main's interpreter", {"DOTNET_InterpMode": "1"}), ("backend, optimized", BACKEND), ("backend, not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
+        codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(work / "ucx.dll"), "ok"], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place) + os.pathsep + clean["PATH"], **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=900).returncode for _ in range(3))
+        say(f"ucx ok, {title}, 3 times: exit codes {dict(codes)}")
 
 if a.native:
     place = work / "native"

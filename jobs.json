@@ -1,4 +1,2 @@
-[{"task":"p10-9b-frame-release","arch":"x64","os":"windows-2022"},
- {"task":"p10-9b-frame-checked","arch":"x64","os":"windows-2022"},
- {"task":"p10-dc-frame-release","arch":"x64","os":"windows-2022"},
- {"task":"p10-dc-frame-checked","arch":"x64","os":"windows-2022"}]
+[{"task":"next20-frame-release","arch":"x64","os":"windows-2022"},
+ {"task":"next20-frame-checked","arch":"x64","os":"windows-2022"}]
