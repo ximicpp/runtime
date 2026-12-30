@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 9b622a675b6..57dc3a66844 100644
+index d46f3e8941..169d328bdf 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
 @@ -1278,6 +1278,8 @@ void* DoGenericLookup(void* genericVarAsPtr, InterpGenericLookup* pLookup)
@@ -35,7 +35,7 @@ index 9b622a675b6..57dc3a66844 100644
      // Figure out the exact sizes to work with, since we may be copying into a Task<T>
      // and not only into another interpreter continuation
      int32_t returnValueSize = pSuspendData->asyncMethodReturnTypePrimitiveSize;
-@@ -3700,6 +3711,13 @@ SWITCH_OPCODE:
+@@ -3709,6 +3720,13 @@ SWITCH_OPCODE:
                              _ASSERTE(pMethod->CheckIntegrity());
                              stack = pFrame->pStack;
                              ip = pFrame->startIp->GetByteCodes();
@@ -50,7 +50,7 @@ index 9b622a675b6..57dc3a66844 100644
                              INTOP_NEXT;
                          }
 diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
-index 9d000fa2856..da40b746f0b 100644
+index 9d000fa285..da40b746f0 100644
 --- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
 +++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflow.cs
 @@ -108,6 +108,22 @@ static void InfiniteRecursionC2()
@@ -90,7 +90,7 @@ index 9d000fa2856..da40b746f0b 100644
              if (args[1] == "secondary")
              {
 diff --git a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
-index 3d98d9c0218..1ca2de409aa 100644
+index 3d98d9c021..1ca2de409a 100644
 --- a/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
 +++ b/src/tests/baseservices/exceptions/stackoverflow/stackoverflowtester.cs
 @@ -245,6 +245,31 @@ public static void TestStackOverflowLargeFrameSecondaryThread()
