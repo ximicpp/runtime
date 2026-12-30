@@ -1,2 +1,6 @@
-[{"task":"bytecode-files-checked","arch":"x64","os":"windows-2022"},
- {"task":"bytecode-files-quick","arch":"x64","os":"windows-2022"}]
+[{"task":"next19f-own-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next19f-own-release","arch":"x64","os":"windows-2022"},
+ {"task":"next19f-check-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next19f-check-release","arch":"x64","os":"windows-2022"},
+ {"task":"next19f-own-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next19f-check-release","arch":"arm64","os":"windows-11-arm"}]
