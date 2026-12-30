@@ -5,6 +5,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--program", action="store_true")
+p.add_argument("--three", action="store_true", help="three more tests, only in the setting normal")
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -33,8 +34,9 @@ if a.program:
     lines.append(f"- Method118, 5 runs: {ends}")
     result = f"RESULT: {crashed} of 5 runs crash"
 else:
-    settings = "normal" if a.phase == "before" else "normal|no_tiered_compilation|interpmode1|interpmode3|jitstress2|gcstress0x3|gcstress0xc|crossgen2"
-    q = subprocess.Popen([sys.executable, "-u", str(here / "official3.py"), "-j", "4", "-r", settings, "-o", str(out / "runs"), "-t", "2400", "--repo", str(repo), "--tests", str(tests), f"{a.phase}={root}", "--", f"@{here / 'tests-unload.txt'}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    tests_file, count = ("three-more-tests.txt", 3) if a.three else ("tests-unload.txt", 14)
+    settings = "normal" if a.phase == "before" or a.three else "normal|no_tiered_compilation|interpmode1|interpmode3|jitstress2|gcstress0x3|gcstress0xc|crossgen2"
+    q = subprocess.Popen([sys.executable, "-u", str(here / "official3.py"), "-j", "4", "-r", settings, "-o", str(out / "runs"), "-t", "2400", "--repo", str(repo), "--tests", str(tests), f"{a.phase}={root}", "--", f"@{here / tests_file}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     text = ""
     for line in q.stdout:
         print(line, end="", flush=True)
@@ -52,9 +54,9 @@ else:
             print(f"=== {f.name}", t[-3500:], "=== END", sep="\n", flush=True)
     lines += [f"- {l}" for l in text.splitlines() if l.strip()]
     lines.append(f"- tests that fail: {len(failing)} of {len(rows)} {failing}; at the assert SysIsSuspended: {len(at_assert)} {sorted(at_assert)}")
-    if len(rows) != 14 or right + fails == 0:
-        result = f"RESULT: NOT complete, {len(rows)} of 14 tests"
+    if len(rows) != count or right + fails == 0:
+        result = f"RESULT: NOT complete, {len(rows)} of {count} tests"
     else:
-        result = f"RESULT: {len(failing)} of 14 tests fail, {len(at_assert)} at the assert; {right} right, {skipped} skipped, {fails} fails"
+        result = f"RESULT: {len(failing)} of {count} tests fail, {len(at_assert)} at the assert; {right} right, {skipped} skipped, {fails} fails"
 (out / "summary.md").write_text("\n".join([*lines, "", result]) + "\n", encoding="utf-8")
 print("\n".join([*lines, result]))
