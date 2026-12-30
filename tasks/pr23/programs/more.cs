@@ -23,7 +23,7 @@ static unsafe class More {
         delegate* unmanaged<int, int, int> u = &Unmanaged; for (int k = 0; k < 3; k++) Is("UnmanagedCallersOnly", u(3, 4), 7);
         foreach (var (name, f) in new (string, Func<int, int>)[] { ("Spin", Spin), ("Spin2", Spin2), ("Spin3", Spin3) }) {
             f(3); bool started = false, done = false; var t = new Thread(() => { Volatile.Write(ref started, true); f(1000000000); Volatile.Write(ref done, true); }) { IsBackground = true }; t.Start(); while (!Volatile.Read(ref started)) Thread.Yield(); Thread.Sleep(50);
-            var w = Stopwatch.StartNew(); GC.Collect(); double ms = w.Elapsed.TotalMilliseconds; bool d = Volatile.Read(ref done); Is($"GC beside {name} ({(d ? "loop had ended" : "loop still runs")}) under 300 ms", ms < 300 ? 1 : 0, 1);
+            var w = Stopwatch.StartNew(); GC.Collect(); double ms = w.Elapsed.TotalMilliseconds; Is($"GC beside {name} under 300 ms", ms < 300 ? 1 : 0, 1);
         }
         Console.WriteLine(fail == 0 ? "PASS" : $"{fail} wrong"); return fail == 0 ? 100 : 1;
     }

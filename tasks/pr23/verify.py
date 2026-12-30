@@ -275,32 +275,43 @@ if a.edges:
     base, lines_ = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0"}, 0
 
     def edge(job):
-        n, minopts = job
-        ends = []
-        for env in ({}, BACKEND, {"DOTNET_InterpMode": "1"}):
-            stat = place / f"{n}{minopts}.stat"
+        n, minopts, kind = job
+        ends, arguments = [], [] if not kind else ["1", kind] if n == "fi" else [kind]
+        stat = place / f"{n}-{kind}-{minopts}.stat"
+        for title, env in (("jit", {"DOTNET_JITMinOpts": "0"}), ("backend", {**BACKEND, "DOTNET_JITMinOpts": minopts, "BACKENDSTAT": str(stat)}), ("mains", {"DOTNET_InterpMode": "1"})):
             try:
-                q = subprocess.run([str(root / "corerun.exe"), str(place / f"{n}.dll")], cwd=place, env={**base, "DOTNET_JITMinOpts": minopts, **env, **({"BACKENDSTAT": str(stat)} if env is BACKEND else {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1800)
+                q = subprocess.run([str(root / "corerun.exe"), str(place / f"{n}.dll"), *arguments], cwd=place, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1800)
                 ends.append((q.returncode, q.stdout.splitlines()))
             except subprocess.TimeoutExpired as e:
                 ends.append(("timeout", (e.stdout or b"").splitlines()))
-        return n, minopts, ends, counted(stat)
+            with lock:
+                with open(out / f"edges-{n}-{minopts}-{title}.txt", "ab") as f:
+                    f.write(f"### {kind}\n".encode() + b"\n".join(ends[-1][1]) + f"\nexit code {ends[-1][0]}\n".encode())
+        return n, minopts, kind, ends, counted(stat)
 
+    import threading
+    lock, sums = threading.Lock(), collections.defaultdict(collections.Counter)
+    kinds = {n: (here / f"edges/{n}.kinds").read_text().split() for n in ("App3", "fi")}
+    jobs_ = [(n, m, k) for n in ("App0", "App1", "App2", "null-calls", "Prep", "Opt", "pf", "App3", "fi") for m in ("0", "1") for k in kinds.get(n, [""])]
     with ThreadPoolExecutor(4) as pool:
-        for n, minopts, (jit, now, old), (opt, small, failed, _) in pool.map(edge, [(n, m) for n in ("App0", "App1", "App2", "App3", "fi", "null-calls", "Prep", "Opt", "pf") for m in ("0", "1")]):
-            for title, x in (("jit", jit), ("backend", now), ("mains", old)):
-                (out / f"edges-{n}-{minopts}-{title}.txt").write_bytes(b"\n".join(x[1]) + f"\nexit code {x[0]}\n".encode())
+        for n, minopts, kind, (jit, now, old), (opt, small, failed, _) in pool.map(edge, jobs_):
+            pairs = [(x, y) for x, y in zip(now[1], jit[1]) if x != y]
+            differ = len(pairs) + abs(len(now[1]) - len(jit[1]))
             before = dict(l.split(b":", 1) for l in old[1] if b":" in l)
-            unlike = [x for x, y in zip(now[1], jit[1]) if x != y and b":" in x and before.get(x.split(b":", 1)[0]) != x.split(b":", 1)[1]]
-            groups = collections.Counter(x.split(b" ")[0].split(b":")[0].decode(errors="replace").split("_")[0] for x, y in zip(now[1], jit[1]) if x != y)
-            say(f"edges {n}, JITMinOpts={minopts}: of the lines that differ from the JIT, NOT as main's interpreter: {len(unlike)} {[x.decode(errors='replace') for x in unlike[:4]]}; by kind of call {dict(groups)}")
-            differ = [(x, y) for x, y in zip(now[1], jit[1]) if x != y]
-            more = abs(len(now[1]) - len(jit[1]))
-            say(f"edges {n}, JITMinOpts={minopts}: exit code {now[0]} (JIT {jit[0]}, main's interpreter {old[0]}), {len(now[1])} lines, different {len(differ) + more}, main's interpreter different {sum(x != y for x, y in zip(old[1], jit[1])) + abs(len(old[1]) - len(jit[1]))}, compiled {opt + small}, failed checks {failed}")
-            if differ or more or now[0] != jit[0]:
-                print(f"=== edges {n} {minopts}", *(f"  JIT {y[:200]!r}\n  now {x[:200]!r}" for x, y in differ[:30]), *now[1][-5:], "=== END", sep="\n", flush=True)
-            if differ or more or now[0] != jit[0] or failed or not opt + small or not jit[1]:
-                wrong.append(f"edges {n} {minopts}")
+            # Main's existing interpreter has faults of its own here. Only what is neither as the JIT nor as main's interpreter counts
+            unlike = [x for x, y in pairs if b":" not in x or before.get(x.split(b":", 1)[0]) != x.split(b":", 1)[1]]
+            ours = bool(unlike) or now[0] != jit[0] and (now[0] != old[0] or len(now[1]) != len(old[1])) or len(now[1]) != len(jit[1]) and now[0] == jit[0]
+            s_ = sums[n, minopts]
+            s_.update(processes=1, lines=len(now[1]), different=differ, compiled=opt + small, failed_checks=failed, mains_different=sum(x != y for x, y in zip(old[1], jit[1])) + abs(len(old[1]) - len(jit[1])), ours=ours, empty=not jit[1])
+            if differ or now[0] != jit[0]:
+                by = dict(collections.Counter(x.split(b" ")[0].split(b":")[0].decode(errors="replace").split("_")[0] for x, _ in pairs))
+                say(f"edges {n} {kind}, JITMinOpts={minopts}: exit code {now[0]} (JIT {jit[0]}, main's interpreter {old[0]}), {len(now[1])} of {len(jit[1])} lines, different {differ} {by}, {'NOT all as main' + chr(39) + 's interpreter' if ours else 'all as main' + chr(39) + 's interpreter'}")
+                if ours:
+                    print(f"=== edges {n} {kind} {minopts}", *(f"  JIT {y[:200]!r}\n  now {x[:200]!r}" for x, y in pairs[:30]), *now[1][-5:], "=== END", sep="\n", flush=True)
+    for (n, minopts), s_ in sums.items():
+        say(f"edges {n}, JITMinOpts={minopts}: {dict(s_)}")
+        if s_["ours"] or s_["failed_checks"] or not s_["compiled"] or s_["empty"]:
+            wrong.append(f"edges {n} {minopts}")
 
 if a.small:
     sources["smallret"] = here / "small/smallret.cs"
