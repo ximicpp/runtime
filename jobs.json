@@ -1,4 +1,8 @@
-[{"task":"next20b-objects-release","arch":"x64","os":"windows-2022"},
- {"task":"next20b-objects-checked","arch":"x64","os":"windows-2022"},
- {"task":"p10-9b-frame-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"p10-9b-frame-checked","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"next20b-own-release","arch":"x64","os":"windows-2022"},
+ {"task":"next20b-own-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next20b-check-release","arch":"x64","os":"windows-2022"},
+ {"task":"next20b-check-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next20b-quick-release","arch":"x64","os":"windows-2022"},
+ {"task":"next20b-quick-checked","arch":"x64","os":"windows-2022"},
+ {"task":"next20b-own-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"next20b-check-release","arch":"arm64","os":"windows-11-arm"}]
