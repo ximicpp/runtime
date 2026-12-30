@@ -5,7 +5,7 @@ import os, sys, glob, subprocess, concurrent.futures as cf
 here = os.path.dirname(os.path.abspath(__file__)); root, dotnet, only = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3:]
 corerun = os.path.join(root, 'corerun.exe' if os.name == 'nt' else 'corerun')
 csc = sorted(l.split(' [')[1].rstrip(']') + '/' + l.split(' [')[0] for l in subprocess.run([dotnet, '--list-sdks'], capture_output=True, text=True, check=True).stdout.splitlines() if l.strip())[-1] + '/Roslyn/bincore/csc.dll'
-refs = ['-r:' + f for f in glob.glob(root + '/System*.dll') + glob.glob(root + '/Microsoft*.dll') + glob.glob(root + '/netstandard.dll') if '.Native.' not in f and 'coreclr' not in f.lower()]
+refs = ['-r:' + f for f in glob.glob(root + '/System*.dll') + glob.glob(root + '/Microsoft*.dll') + glob.glob(root + '/netstandard.dll') if '.Native.' not in f and 'coreclr' not in os.path.basename(f).lower()]
 MAIN = 'Prog:* P:*'; T = 'InterpTieredCompilation'; H = 'InterpTieringThreshold'
 modes = {'main optimized at the first call': {'Interpreter': MAIN, T: '2', H: '1'},
          'main optimized at the third call': {'Interpreter': MAIN, T: '2', H: '3'},
