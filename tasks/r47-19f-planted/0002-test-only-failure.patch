@@ -1,0 +1,13 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -503,6 +503,9 @@
+     }
+     CONTRACTL_END
+ 
++    // TEST ONLY
++    if (strncmp(pMD->m_pszDebugMethodName, "StubFail", 8) == 0 || strcmp(pMD->m_pszDebugClassName, "StubFailDelegate") == 0) COMPlusThrow(kInvalidProgramException);
++
+     CallStubHeader *header;
+ 
+     GCX_PREEMP_REGION_BEGIN();
