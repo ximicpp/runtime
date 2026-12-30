@@ -1,0 +1,12 @@
+diff --git a/src/coreclr/vm/loaderallocator.cpp b/src/coreclr/vm/loaderallocator.cpp
+index 521d579f890a7821639ed1848547f5e3eb097866..50d437760fedd89aa1f35a2b80749bc501019f3c 100644
+--- a/src/coreclr/vm/loaderallocator.cpp
++++ b/src/coreclr/vm/loaderallocator.cpp
+@@ -642,6 +642,7 @@ void LoaderAllocator::GCLoaderAllocators(LoaderAllocator* pOriginalLoaderAllocat
+ 
+         ExecutionManager::Unload(pDomainLoaderAllocatorDestroyIterator);
+         pDomainLoaderAllocatorDestroyIterator->UninitVirtualCallStubManager();
++        pDomainLoaderAllocatorDestroyIterator->RemovePrecodeRanges();
+ 
+ #ifdef FEATURE_INTERPRETER
+         InterpDispatchCache_ClearForLoaderAllocator(pDomainLoaderAllocatorDestroyIterator);

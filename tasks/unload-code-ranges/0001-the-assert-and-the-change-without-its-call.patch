@@ -1,0 +1,68 @@
+diff --git a/src/coreclr/vm/codeman.cpp b/src/coreclr/vm/codeman.cpp
+index 641e3d4ac6e5022e9d22f202aa9b5d232df23cb5..8e6c996639d5a15e96442596a513ad0188a6f9b8 100644
+--- a/src/coreclr/vm/codeman.cpp
++++ b/src/coreclr/vm/codeman.cpp
+@@ -6077,6 +6077,9 @@ void ExecutionManager::DeleteRange(TADDR pStartRange)
+         GC_NOTRIGGER;
+     } CONTRACTL_END;
+ 
++    // Threads in cooperative mode search the ranges without a lock, see GetScanFlags
++    _ASSERTE(IsAtProcessExit() || ThreadSuspend::SysIsSuspended());
++
+     RangeSection *pCurr = FindCodeRangeWithLock(pStartRange);
+     GetCodeRangeMap()->RemoveRangeSection(pCurr);
+ 
+diff --git a/src/coreclr/vm/loaderallocator.cpp b/src/coreclr/vm/loaderallocator.cpp
+index 784b05d26e8b5e968156bd2ef0463014ecb34687..521d579f890a7821639ed1848547f5e3eb097866 100644
+--- a/src/coreclr/vm/loaderallocator.cpp
++++ b/src/coreclr/vm/loaderallocator.cpp
+@@ -1660,6 +1660,20 @@ void LoaderAllocator::UninitVirtualCallStubManager()
+ }
+ 
+ 
++void LoaderAllocator::RemovePrecodeRanges()
++{
++    CONTRACTL
++    {
++        NOTHROW;
++        GC_NOTRIGGER;
++    }
++    CONTRACTL_END;
++
++    // m_dynamicHelpersRangeList is always empty here, because collectible code does not use ReadyToRun code
++    m_stubPrecodeRangeList.RemoveAllRanges();
++    m_fixupPrecodeRangeList.RemoveAllRanges();
++}
++
+ EEMarshalingData *LoaderAllocator::GetMarshalingData()
+ {
+     CONTRACTL
+diff --git a/src/coreclr/vm/loaderallocator.hpp b/src/coreclr/vm/loaderallocator.hpp
+index cd9411ec8e021258239cbf52148577d8beee85d3..4936bd709a2f43a7fb2a2fba328cc27781de87fa 100644
+--- a/src/coreclr/vm/loaderallocator.hpp
++++ b/src/coreclr/vm/loaderallocator.hpp
+@@ -76,6 +76,14 @@ public:
+         return _rangeListType;
+     }
+ 
++#ifndef DACCESS_COMPILE
++    void RemoveAllRanges()
++    {
++        WRAPPER_NO_CONTRACT;
++        RemoveRangesWorker(_id);
++    }
++#endif // !DACCESS_COMPILE
++
+ private:
+ #ifndef DACCESS_COMPILE
+     void AddRangeWorkerHelper(TADDR start, TADDR end, void* id)
+@@ -831,6 +839,9 @@ public:
+     void InitVirtualCallStubManager();
+     void UninitVirtualCallStubManager();
+ 
++    // The EE has to be suspended, see ExecutionManager::DeleteRange
++    void RemovePrecodeRanges();
++
+     inline PTR_VirtualCallStubManager GetVirtualCallStubManager()
+     {
+         LIMITED_METHOD_CONTRACT;

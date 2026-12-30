@@ -1,3 +1,5 @@
-[{"task":"next20c-own-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"next20c-check-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"next20c-torn-release","arch":"arm64","os":"windows-11-arm"}]
+[{"task": "unload-code-ranges", "arch": "x64", "os": "windows-2022"},
+ {"task": "unload-code-ranges", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "unload-code-ranges-release", "arch": "x64", "os": "windows-2022"},
+ {"task": "unload-code-ranges-release", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p13-dc3-ends-release", "arch": "x64", "os": "windows-2022"}]

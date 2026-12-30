@@ -291,15 +291,16 @@ if a.frame:
                 shutil.copy2(place / "phaselib.dll", work)
             cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{arch}/cdb.exe")), None)
             if cdb:
-                show = ".lastevent; .exr -1; r; !teb; !address @rsp; ub @rip L6; u @rip L3; kn 14; lm m coreclr" if arch == "x64" else ".lastevent; .exr -1; r; !teb; !address @sp; ub @pc L6; u @pc L3; kn 14; lm m coreclr"
+                show = ".echo === EVENT; .lastevent; .exr -1; r; .echo === STACK BASE AND LIMIT, LOWEST ADDRESS, GUARANTEE; dq @$teb+8 L2; dq @$teb+1478 L1; dd @$teb+1748 L1; !vprot @rsp; !vprot @rsp-1000; !vprot @rsp-2000; ub @rip L6; u @rip L3; kn 14; .dump /m /o DUMP" if arch == "x64" else ".lastevent; .exr -1; r; !teb; !address @sp; ub @pc L6; u @pc L3; kn 14; lm m coreclr"
+                show = show.replace("DUMP", str(out / "end.dmp").replace("\\", "\\\\"))
                 (work / "cdb.txt").write_text(f'sxe -c "{show}; q" av\nsxe -c "{show}; q" sov\ng\nq\n')
                 bad_offset = next((o for o, c in moved.items() if c == 0xC0000005), None)
                 if bad_offset is not None:
                     q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(bad_offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
-                    print(f"=== DEBUGGER, phase.dll 2000 {bad_offset}", *[l for l in q.stdout.splitlines() if not l.startswith("ModLoad")][-90:], "=== END", sep="\n", flush=True)
+                    print(f"=== DEBUGGER, phase.dll 2000 {bad_offset}", *[l for l in q.stdout.splitlines() if not l.startswith(("ModLoad", "NatVis", "Deferred", "OK "))][-110:], "=== END", sep="\n", flush=True)
                 for n in dict.fromkeys(x for x in (strange, low + 1) if x):
                     q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / "corerun.exe"), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
-                    print(f"=== DEBUGGER, {n} levels", *[l for l in q.stdout.splitlines() if not l.startswith("ModLoad")][-90:], "=== END", sep="\n", flush=True)
+                    print(f"=== DEBUGGER, {n} levels", *[l for l in q.stdout.splitlines() if not l.startswith(("ModLoad", "NatVis", "Deferred", "OK "))][-110:], "=== END", sep="\n", flush=True)
             else:
                 say("no cdb.exe on this machine")
     place = work / "frame"
