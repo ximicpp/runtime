@@ -114,6 +114,8 @@ if a.programs:
     bad, mains, same = [], [], []
     with ThreadPoolExecutor(4) as pool:
         for name, result in pool.map(start, built):
+            if name == "more":  # it prints whether a loop still ran beside the GC, that depends on the machine
+                result = {m: (c, re.sub(rb"\(loop (still runs|had ended)\)", b"", x)) for m, (c, x) in result.items()}
             code, text = result["jit"]
             if name == "cbase":  # it needs memory at a fixed address
                 print("cbase with the JIT:", text.decode(errors="replace").replace("\n", " | "), flush=True)
