@@ -1,0 +1,38 @@
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -1721,7 +1721,7 @@
+ 
+ // Copy a struct to or from a frame. The most frequent sizes don't need the call of memmove. If the size is 16, 32 or 64, this can
+ // be a vector. Machine code reads and writes it in one piece, so it is copied with vector registers, not slot by slot.
+-static FORCEINLINE void CopyStruct(void* dst, const void* src, int32_t size)
++static NOINLINE void CopyStruct(void* dst, const void* src, int32_t size)
+ {
+     switch (size)
+     {
+@@ -1761,7 +1761,7 @@
+ 
+ // Copy a struct from memory to memory. The structs can overlap, and other threads can see them. So each part is read once and
+ // written once, which memmove doesn't do for most of the small sizes.
+-static FORCEINLINE void CopyBlock(void* dst, const void* src, int32_t size)
++static NOINLINE void CopyBlock(void* dst, const void* src, int32_t size)
+ {
+     switch (size)
+     {
+@@ -1837,7 +1837,7 @@
+ }
+ 
+ // Repeat 8 bytes until the vector is full
+-static FORCEINLINE void FillStruct(int8_t* dst, uint64_t value, int32_t size)
++static NOINLINE void FillStruct(int8_t* dst, uint64_t value, int32_t size)
+ {
+     switch (size)
+     {
+@@ -2412,7 +2412,7 @@
+ }
+ 
+ // The same for arguments that all move by one slot. There are only a few.
+-static FORCEINLINE void MoveSlotsDown(int8_t* args, int32_t size)
++static NOINLINE void MoveSlotsDown(int8_t* args, int32_t size)
+ {
+     LIMITED_METHOD_CONTRACT;
+ 

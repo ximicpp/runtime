@@ -1,0 +1,130 @@
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -19,11 +19,6 @@
+ #include <minipal/memorybarrierprocesswide.h>
+ 
+ #ifdef _MSC_VER
+-#ifdef HOST_ARM64
+-#include <arm64_neon.h>
+-#else
+-#include <emmintrin.h>
+-#endif // HOST_ARM64
+ // common.h makes each memcpy a real call, also for 8 bytes
+ #pragma intrinsic(memcpy)
+ #endif // _MSC_VER
+@@ -1602,33 +1597,9 @@
+     return value;
+ }
+ 
+-#ifdef _MSC_VER
+-// MSVC gives an array or a struct a place in the frame of InterpExecMethod wherever such a function is inlined. A larger frame
+-// allows fewer nested calls between native and managed code, so all copies keep the values in registers.
+-#ifdef HOST_ARM64
+-typedef uint8x16_t Vector16;
+-static FORCEINLINE Vector16 LoadVector16(const void* source) { return vld1q_u8((const uint8_t*)source); }
+-static FORCEINLINE void StoreVector16(void* destination, Vector16 value) { vst1q_u8((uint8_t*)destination, value); }
+-static FORCEINLINE Vector16 RepeatToVector16(uint64_t value) { return vreinterpretq_u8_u64(vdupq_n_u64(value)); }
+-#else
+-typedef __m128i Vector16;
+-static FORCEINLINE Vector16 LoadVector16(const void* source) { return _mm_loadu_si128((const __m128i*)source); }
+-static FORCEINLINE void StoreVector16(void* destination, Vector16 value) { _mm_storeu_si128((__m128i*)destination, value); }
+-static FORCEINLINE Vector16 RepeatToVector16(uint64_t value) { return _mm_set1_epi64x((int64_t)value); }
+-#endif // HOST_ARM64
+-#endif // _MSC_VER
+-
+ // Copy slots that can overlap
+ template <int Count> static FORCEINLINE void CopySlots(void* destination, const void* source)
+ {
+-#ifdef _MSC_VER
+-    const int64_t first = MEMORY(const int64_t, source);
+-    if constexpr (Count > 1)
+-    {
+-        CopySlots<Count - 1>((int64_t*)destination + 1, (const int64_t*)source + 1);
+-    }
+-    MEMORY(int64_t, destination) = first;
+-#else
+     int64_t slots[Count];
+     for (int i = 0; i < Count; i++)
+     {
+@@ -1638,7 +1609,6 @@
+     {
+         MEMORY(int64_t, (int64_t*)destination + i) = slots[i];
+     }
+-#endif // _MSC_VER
+ }
+ 
+ // Copy a struct of 16 bytes that ends with 4 bytes of padding. The two stores that wrote it often had 8 and 4 bytes.
+@@ -1654,12 +1624,9 @@
+ {
+     static_assert((size % 16) == 0);
+ #ifdef _MSC_VER
+-    const Vector16 first = LoadVector16(src);
+-    if constexpr (size > 16)
+-    {
+-        CopyBytes<size - 16>((int8_t*)dst + 16, (const int8_t*)src + 16);
+-    }
+-    StoreVector16(dst, first);
++    struct { int8_t bytes[size]; } value;
++    memcpy(&value, src, size);
++    memcpy(dst, &value, size);
+ #else
+     // The compiler would merge memcpy calls of several sizes into one that is not inlined
+     typedef uint8_t Chunk __attribute__((vector_size(16), aligned(1), may_alias));
+@@ -1688,21 +1655,10 @@
+ static FORCEINLINE void CopyParts(void* dst, const void* src, int32_t size)
+ {
+ #ifdef _MSC_VER
+-    const int8_t*  source      = (const int8_t*)src;
+-    int8_t*        destination = (int8_t*)dst;
+-    const Vector16 first       = LoadVector16(source);
+-    const Vector16 last        = LoadVector16(source + size - 16);
+-    if (size > 32)
+-    {
+-        const Vector16 second = LoadVector16(source + 16);
+-        const Vector16 third  = LoadVector16(source + size - 32);
+-        StoreVector16(destination + 16, second);
+-        StoreVector16(destination + size - 32, third);
+-    }
+-    StoreVector16(destination, first);
+-    StoreVector16(destination + size - 16, last);
++    struct Part { int8_t bytes[16]; };
+ #else
+     typedef uint8_t Part __attribute__((vector_size(16), aligned(1), may_alias));
++#endif
+     const int8_t* source      = (const int8_t*)src;
+     int8_t*       destination = (int8_t*)dst;
+     const Part    first       = *(const Part*)source;
+@@ -1716,7 +1672,6 @@
+     }
+     *(Part*)destination               = first;
+     *(Part*)(destination + size - 16) = last;
+-#endif // _MSC_VER
+ }
+ 
+ // Copy a struct to or from a frame. The most frequent sizes don't need the call of memmove. If the size is 16, 32 or 64, this can
+@@ -1819,21 +1774,17 @@
+ 
+ template <int size> static FORCEINLINE void FillBytes(void* dst, uint64_t value)
+ {
+-#ifdef _MSC_VER
+-    const Vector16 part = RepeatToVector16(value);
+-    for (int offset = 0; offset < size; offset += 16)
+-    {
+-        StoreVector16((int8_t*)dst + offset, part);
+-    }
+-#else
++#ifdef __GNUC__
+     // An array would be written in pieces of 8 bytes, and it takes a processor several times as long to read them as one
+     typedef uint64_t Vector __attribute__((vector_size(16)));
+     const Vector part = {value, value};
++#else
++    const uint64_t part[] = {value, value};
++#endif
+     for (int offset = 0; offset < size; offset += 16)
+     {
+         memcpy((int8_t*)dst + offset, &part, 16);
+     }
+-#endif // _MSC_VER
+ }
+ 
+ // Repeat 8 bytes until the vector is full

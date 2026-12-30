@@ -22,6 +22,7 @@ p.add_argument("--edges", action="store_true", help="exceptions at the edges of 
 p.add_argument("--slots", action="store_true", help="4,500 calls of machine code with random arguments, slots/slotargs.py")
 p.add_argument("--frame", action="store_true", help="the stack frame of the interpreter loop, and how deep calls through native code can go")
 p.add_argument("--tiered", action="store_true", help="the library is the second tier of the interpreter, not its replacement")
+p.add_argument("--variants", action="store_true", help="what takes stack in the interpreter loop, for the source as built and with the patches in variants20/")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
@@ -272,6 +273,32 @@ if a.frame:
     for title, env in (("JIT", {}), ("main's interpreter", {"DOTNET_InterpMode": "1"}), ("backend, optimized", BACKEND), ("backend, not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
         codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(work / "ucx.dll"), "ok"], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place) + os.pathsep + clean["PATH"], **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=900).returncode for _ in range(3))
         say(f"ucx ok, {title}, 3 times: exit codes {dict(codes)}")
+
+if a.variants:
+    file = repo / "src/coreclr/vm/interpexec.cpp"
+    built, objects = file.read_bytes(), next(f for f in (repo / "artifacts/obj/coreclr").glob(f"windows.{arch}.{flavor}*") if (f / "build.ninja").exists())
+    for n in ("b", "a", "c", "d"):  # b is the source as built
+        source = work / f"interpexec-{n}.cpp"
+        if n != "b":
+            q = subprocess.run(["git", "apply", str(here / f"variants20/{n}.patch")], cwd=repo, capture_output=True, text=True)
+            if q.returncode:
+                wrong.append(f"variant {n}: {q.stderr[:300]}")
+                continue
+        shutil.copy2(file, source)
+        file.write_bytes(built)
+        script = work / f"objects-{n}.cmd"
+        script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch} >nul\n@"{sys.executable}" "{here / "msvc-objects.py"}" "{objects}" "{source}" "{out / n}"\n')
+        q = subprocess.run(["cmd", "/d", "/c", str(script)], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        lines = q.stdout.strip().splitlines()
+        print(f"=== VARIANT {n}, exit code {q.returncode}", *lines, sep="\n", flush=True)
+        listing = out / f"{n}-objects.txt"
+        if listing.exists():
+            print(f"=== ALL VARIABLES OF {n}", listing.read_text(errors="replace"), "=== END", sep="\n", flush=True)
+        say(f"variant {n}: {'; '.join(lines[:12])[:900] if not q.returncode else 'FAILED ' + ' '.join(lines)[-600:]}")
+        for f in out.glob(f"{n}.*"):  # the listing is large
+            f.unlink()
+        if q.returncode:
+            wrong.append(f"variant {n}")
 
 if a.native:
     place = work / "native"

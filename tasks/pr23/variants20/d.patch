@@ -1,0 +1,101 @@
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -304,7 +304,7 @@
+ 
+ // Entry points share the table with virtual calls. System.Object has only small slot numbers as tokens, so an address
+ // never matches one of them. The method in the entry can be NULL, see EntryPointToMethodDescSlow.
+-static FORCEINLINE InterpDispatchCacheEntry* FindEntryPointInCache(PCODE entryPoint)
++static NOINLINE InterpDispatchCacheEntry* FindEntryPointInCache(PCODE entryPoint)
+ {
+     WRAPPER_NO_CONTRACT;
+     return g_InterpDispatchCache.Find((size_t)entryPoint, g_pObjectClass, GetEntryPointHash(entryPoint));
+@@ -329,7 +329,7 @@
+ #endif // !FEATURE_PORTABLE_ENTRYPOINTS
+ 
+ // Returns the method that an entry point belongs to if it can be found cheaply, or NULL.
+-static FORCEINLINE MethodDesc* EntryPointToMethodDesc(PCODE entryPoint)
++static NOINLINE MethodDesc* EntryPointToMethodDesc(PCODE entryPoint)
+ {
+     WRAPPER_NO_CONTRACT;
+ 
+@@ -693,7 +693,7 @@
+ }
+ 
+ // Calls a compiled method from the interpreter loop
+-static FORCEINLINE void InvokeCompiledMethod(MethodDesc *pMD, int8_t *pArgs, int8_t *pRet, InterpreterFrame* pInterpreterFrame, InterpThreadContext* pThreadContext)
++static NOINLINE void InvokeCompiledMethod(MethodDesc *pMD, int8_t *pArgs, int8_t *pRet, InterpreterFrame* pInterpreterFrame, InterpThreadContext* pThreadContext)
+ {
+     WRAPPER_NO_CONTRACT;
+ 
+@@ -902,7 +902,7 @@
+     return pHeader;
+ }
+ #else // !TARGET_WASMARCH
+-static FORCEINLINE void InvokeCompiledMethod(MethodDesc *pMD, int8_t *pArgs, int8_t *pRet, InterpreterFrame* pInterpreterFrame, InterpThreadContext* pThreadContext)
++static NOINLINE void InvokeCompiledMethod(MethodDesc *pMD, int8_t *pArgs, int8_t *pRet, InterpreterFrame* pInterpreterFrame, InterpThreadContext* pThreadContext)
+ {
+     WRAPPER_NO_CONTRACT;
+     InvokeManagedMethod(pMD, pArgs, pRet, (PCODE)NULL, pInterpreterFrame->GetContinuationPtr());
+@@ -1408,7 +1408,7 @@
+ // Returns the frame for a method that pFrame calls, or NULL if there is none yet or if the frames already take
+ // INTERP_FRAME_LIST_SIZE. The frame of a finally block is the only one that is added even then. It isn't next to its parent, see
+ // GetSizeOfNewFrame, so the usual case doesn't have to look at frameListEnd.
+-static FORCEINLINE InterpMethodContextFrame* GetChildFrame(InterpMethodContextFrame* pFrame, TADDR frameListEnd)
++static NOINLINE InterpMethodContextFrame* GetChildFrame(InterpMethodContextFrame* pFrame, TADDR frameListEnd)
+ {
+     LIMITED_METHOD_CONTRACT;
+ 
+@@ -1419,7 +1419,7 @@
+ }
+ 
+ // Returns the number of bytes to allocate for a frame. Its address is the lowest one.
+-static FORCEINLINE size_t GetSizeOfNewFrame(InterpMethodContextFrame* pParentFrame, TADDR frameListEnd)
++static NOINLINE size_t GetSizeOfNewFrame(InterpMethodContextFrame* pParentFrame, TADDR frameListEnd)
+ {
+     LIMITED_METHOD_CONTRACT;
+ 
+@@ -1721,7 +1721,7 @@
+ 
+ // Copy a struct to or from a frame. The most frequent sizes don't need the call of memmove. If the size is 16, 32 or 64, this can
+ // be a vector. Machine code reads and writes it in one piece, so it is copied with vector registers, not slot by slot.
+-static FORCEINLINE void CopyStruct(void* dst, const void* src, int32_t size)
++static NOINLINE void CopyStruct(void* dst, const void* src, int32_t size)
+ {
+     switch (size)
+     {
+@@ -1761,7 +1761,7 @@
+ 
+ // Copy a struct from memory to memory. The structs can overlap, and other threads can see them. So each part is read once and
+ // written once, which memmove doesn't do for most of the small sizes.
+-static FORCEINLINE void CopyBlock(void* dst, const void* src, int32_t size)
++static NOINLINE void CopyBlock(void* dst, const void* src, int32_t size)
+ {
+     switch (size)
+     {
+@@ -1837,7 +1837,7 @@
+ }
+ 
+ // Repeat 8 bytes until the vector is full
+-static FORCEINLINE void FillStruct(int8_t* dst, uint64_t value, int32_t size)
++static NOINLINE void FillStruct(int8_t* dst, uint64_t value, int32_t size)
+ {
+     switch (size)
+     {
+@@ -1893,7 +1893,7 @@
+ // Load the value for an integer register. If it has only 4 bytes, the lowest bit of the operand is set: to load 8 bytes
+ // that were just written as 4 takes a processor many times as long.
+ // An operand can also be the position of a constant in the data items, see UseAsOperand.
+-static FORCEINLINE int64_t LoadHelperOperand(const int8_t* stack, const InterpByteCodeStart* pCode, int32_t operand)
++static NOINLINE int64_t LoadHelperOperand(const int8_t* stack, const InterpByteCodeStart* pCode, int32_t operand)
+ {
+ #if defined(TARGET_ARM64) && defined(__GNUC__)
+     // Without a jump. The jumps for a few such operands take longer than the rest of the call.
+@@ -2412,7 +2412,7 @@
+ }
+ 
+ // The same for arguments that all move by one slot. There are only a few.
+-static FORCEINLINE void MoveSlotsDown(int8_t* args, int32_t size)
++static NOINLINE void MoveSlotsDown(int8_t* args, int32_t size)
+ {
+     LIMITED_METHOD_CONTRACT;
+ 
