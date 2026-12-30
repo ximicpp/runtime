@@ -12,6 +12,8 @@ out.mkdir(parents=True, exist_ok=True)
 main, lines, bad = top / "Core_Root_main", [f"- {platform.platform()}, {platform.processor()}, {os.cpu_count()} CPUs"], []
 for f in ("clrjit.dll", *sorted(str(x.relative_to(root)) for x in (root / "crossgen2").glob("clrjit*.dll"))):
     print(a.phase, f, (root / f).stat().st_size, flush=True)
+sources = subprocess.run(["git", "hash-object", "src/coreclr/jit/jiteh.cpp"], cwd=repo, capture_output=True, text=True).stdout.strip()
+print(f"SOURCE of the JIT, {a.phase}: jiteh.cpp is blob {sources}, base", subprocess.run(["git", "rev-parse", "HEAD~1"], cwd=repo, capture_output=True, text=True).stdout.strip(), "differs from it in src/coreclr:", subprocess.run(["git", "diff", "--stat", "HEAD~1", "--", "src/coreclr"], cwd=repo, capture_output=True, text=True).stdout.strip() or "nothing", flush=True)
 if a.phase == "before":
     shutil.copytree(root, main)
     result = "RESULT: kept"

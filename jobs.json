@@ -1,7 +1,3 @@
-[{"task":"next19-list-1","arch":"x64","os":"windows-2022"},
- {"task":"next19-list-1","arch":"arm64","os":"windows-11-arm"},
- {"task":"next19-list-2","arch":"x64","os":"windows-2022"},
- {"task":"next19-list-2","arch":"arm64","os":"windows-11-arm"},
- {"task":"next19-read-once","arch":"x64","os":"windows-2022"},
- {"task":"next19-read-once","arch":"arm64","os":"windows-11-arm"},
- {"task":"next19-calls","arch":"x64","os":"windows-2022"}]
+[{"task":"generic-catch","arch":"x64","os":"windows-2022"},
+ {"task":"generic-catch","arch":"arm64","os":"windows-11-arm"}]
+
