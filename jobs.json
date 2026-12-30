@@ -1,2 +1,3 @@
-[{"task":"bytecode-files-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"bytecode-files-release","arch":"x64","os":"windows-2022"}]
+[{"task":"small-returns-19","arch":"x64","os":"windows-2022"},
+ {"task":"small-returns-18","arch":"x64","os":"windows-2022"},
+ {"task":"small-returns-19","arch":"arm64","os":"windows-11-arm"}]
