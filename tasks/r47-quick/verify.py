@@ -7,6 +7,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--timeout", type=int, default=900)
+p.add_argument("--files", action="store_true", help="only settings A and B, with the bytecode files that crossgen2 makes first (XF and ZB)")
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -29,6 +30,9 @@ F = {**I, "DOTNET_InterpTieredCompilation": "2", "DOTNET_InterpTieringThreshold"
 G = {**I, "DOTNET_InterpTieredCompilation": "1", "DOTNET_InterpTieringThreshold": "1"}
 SETTINGS = {"A": F, "B": G, "X": {**F, "DOTNET_InterpMode": "0x1"}, "Y": {**G, "DOTNET_InterpMode": "0x1"}, "P": {}, "P0": T0, "A0": {**F, **T0}, "B0": {**G, **T0},
             "T0": {**F, **T0, "DOTNET_InterpTieringThreshold": "60"}, "G": {**F, **T0, "DOTNET_GCStress": "3"}, "JIT": {}, "C": {"DOTNET_InterpMode": "0x1"}}
+FILES = {"XF": "A", "ZB": "B"} if a.files else {}
+SETTINGS["XF"] = {**F, "DOTNET_InterpPrecompiledPath": "."}
+SETTINGS["ZB"] = {**G, "DOTNET_InterpPrecompiledPath": ".", "DOTNET_InterpPrecompiledCalls": "1"}
 summary, wrong = [], []
 
 
@@ -63,7 +67,7 @@ def one(job):
     shutil.copytree(script.parent, target, ignore=shutil.ignore_patterns("*.pdb"))
     proof, log = place / "proof.txt", out / f"{setting}{again}-{re.sub('[^A-Za-z0-9_.]+', '-', test)}.log"
     # The repeats without the list of the methods: the JIT closes this file at exit while a thread may still write
-    env = {**clean, **SETTINGS[setting], **({} if again else {"DOTNET_JitStdOutFile": str(proof), "DOTNET_JitDisasmSummary": "1"})}
+    env = {**clean, **SETTINGS[setting], **({} if again else {"DOTNET_JitStdOutFile": str(proof), "DOTNET_JitDisasmSummary": "1"}), **({"DOTNET_InterpPrecompiledLog": str(place / "loaded.txt")} if setting in FILES and not again else {})}
     with open(log, "wb") as f:
         q = subprocess.Popen([*(["cmd", "/d", "/c"] if WINDOWS else ["bash"]), str(target / script.name)], cwd=target, start_new_session=not WINDOWS, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
         try:
@@ -74,6 +78,9 @@ def one(job):
             code = "timeout"
     text = log.read_text(errors="replace")
     made = len(re.findall(r"JIT compiled .*\[Tier1", proof.read_text(errors="replace"))) if proof.exists() else 0
+    if setting in FILES and (place / "loaded.txt").exists():
+        for l in (place / "loaded.txt").read_text(errors="replace").splitlines():
+            WORDS[setting, l.split("\t")[0][:60]] += 1
     state = "Skip" if code == 0 and re.search("(?i)skipping execution", text) else "Pass" if code in (0, 100) else "Fail"
     for made_link in links:  # only the links, not what they point to
         made_link.rmdir() if WINDOWS else made_link.unlink()
@@ -83,9 +90,18 @@ def one(job):
     return test, setting, state, code, made, time.time() - began, text
 
 
+WORDS = collections.Counter()
 rows = [l.split("\t") for l in (here / "quick.tsv").read_text().splitlines()]
 missing = [t for t, _ in rows if not (tests / t / f"{t.rsplit('/', 1)[1]}{SCRIPT}").exists()]
 jobs = [(t, s, "") for t, settings in rows if t not in missing for s in settings.split(",") if flavor == "Checked" or s != "G"]
+if a.files:
+    q = subprocess.run([sys.executable, "-u", str(here.parent / "bytecode-files/aot-check/check.py"), str(root), str(repo / f".dotnet/dotnet{EXE}"), str(next((repo / "artifacts/bin/coreclr").glob(f"*.{ARCH}.{flavor}/crossgen2"))), *(["--checked"] if flavor == "Checked" else []), "files", str(tests)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    (out / "files.txt").write_text(q.stdout, encoding="utf-8")
+    print(q.stdout[-6000:].replace("RESULT ", "FILES: "), flush=True)
+    say(f"files: exit code {q.returncode}, {(q.stdout.splitlines() or ['nothing'])[-1]}")
+    if q.returncode:
+        wrong.append("files")
+    jobs = [(t, new_, "") for new_, old in FILES.items() for t, settings in rows if t not in missing and old in settings.split(",")]
 say(f"{flavor}: {len(rows)} tests in the set, {len(missing)} not built: {missing[:60]}")
 began, results = time.time(), []
 with ThreadPoolExecutor(4) as pool:
@@ -105,13 +121,17 @@ for l in (here / "known.tsv").read_text().splitlines():
     known.setdefault(t, {}).update(dict.fromkeys(s.split(","), why))
 failed = [r for r in results if r[2] == "Fail"]
 with ThreadPoolExecutor(2) as pool:
-    more = list(pool.map(one, [(t, s, f"-{k}") for t, s, *_ in failed for k in (2, 3, 4)] + [(t, s, "-j") for t in sorted({r[0] for r in failed}) for s in ("JIT", "C")]))
+    more = list(pool.map(one, [(t, s, f"-{k}") for t, s, *_ in failed for k in (2, 3, 4)] + [(t, s, "-j") for t in sorted({r[0] for r in failed}) for s in ("JIT", "C")] + [(t, FILES[s], "-w") for t, s, *_ in failed if s in FILES]))
 new = []
 for t, s, _, code, *_ in failed:
     repeats = [r[3] for r in more if r[:2] == (t, s)]
     jit, old = (next(r[3] for r in more if r[:2] == (t, k)) for k in ("JIT", "C"))
     say(f"FAIL {s} {t}: {code}, repeats {repeats}, regular JIT {jit}, interpreter without the optimizer {old}")
-    why = known.get(t, {}).get(s) or known.get(t, {}).get("*")
+    s0, plain = FILES.get(s, s), None
+    if s in FILES:
+        plain = next(r[3] for r in more if r[:2] == (t, FILES[s]))
+        say(f"   {t} in {FILES[s]} without files: {plain}")
+    why = known.get(t, {}).get(s0) or known.get(t, {}).get("*")
     if why:
         say(f"   known: {why}")
     elif jit in (0, 100):
@@ -137,8 +157,12 @@ for code, text in ends:
         wrong.append("an assembly is never released")
 with open(out / "results.tsv", "w", encoding="utf-8") as f:
     f.writelines("\t".join(map(str, r)) + "\n" for r in results)
-optimized = sum(r[4] for r in results if r[1] in ("A", "B", "X", "Y"))
-if optimized < 1000:
+optimized = sum(r[4] for r in results if r[1] in ("A", "B", "X", "Y", "XF", "ZB"))
+if a.files:
+    say(f"what the runtime says about the files, first column: { {f'{k[0]} {k[1]}': n for k, n in WORDS.most_common(30)} }")
+    if not WORDS["XF", "loaded"] or not WORDS["ZB", "loaded"]:
+        wrong.append("no files were loaded")
+elif optimized < 1000:
     wrong.append(f"only {optimized} methods were optimized")
 if new or len(missing) > (60 if WINDOWS else 250):
     wrong.append(f"{len(new)} new failures, {len(missing)} tests not built")
