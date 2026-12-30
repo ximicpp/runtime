@@ -1,0 +1,26 @@
+diff --git a/src/tests/JIT/PGO/TextProfile/ReadTextProfile.cs b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.cs
+index a10e4e1..567384f 100644
+--- a/src/tests/JIT/PGO/TextProfile/ReadTextProfile.cs
++++ b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.cs
+@@ -66,8 +66,6 @@ public static class ReadTextProfile
+         foreach ((string name, string value) in variables)
+             startInfo.Environment[name] = value;
+ 
+-        using Process process = Process.Start(startInfo);
+-        process.WaitForExit();
+-        Assert.Equal(Pass, process.ExitCode);
++        Assert.Equal(Pass, Process.Run(startInfo).ExitCode);
+     }
+ }
+diff --git a/src/tests/JIT/PGO/TextProfile/ReadTextProfile.csproj b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.csproj
+index 2cc6094..e5ee5a9 100644
+--- a/src/tests/JIT/PGO/TextProfile/ReadTextProfile.csproj
++++ b/src/tests/JIT/PGO/TextProfile/ReadTextProfile.csproj
+@@ -4,6 +4,7 @@
+     <!-- This test spawns subprocesses; not supported on mobile, browser, or WASI platforms -->
+     <CLRTestTargetUnsupported Condition="'$(TargetsAppleMobile)' == 'true' or '$(TargetsAndroid)' == 'true' or '$(TargetsBrowser)' == 'true' or '$(TargetsWasi)' == 'true'">true</CLRTestTargetUnsupported>
+     <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <CLRTestPriority>1</CLRTestPriority>
+     <ReferenceXUnitWrapperGenerator>false</ReferenceXUnitWrapperGenerator>
+     <Optimize>True</Optimize>
+     <!-- The JIT has to compile the method -->

@@ -1,9 +1,4 @@
-[{"task":"pr6c-release","arch":"x64","os":"windows-2022"},
- {"task":"pr6c-checked","arch":"x64","os":"windows-2022"},
- {"task":"pr6c-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr6c-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr6c-list-1","arch":"x64","os":"windows-2022"},
- {"task":"pr6c-list-2","arch":"x64","os":"windows-2022"},
- {"task":"pr6c-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"pr6c-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr6c-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"pr-tests-1230","arch":"x64","os":"windows-2022"},
+ {"task":"pr-tests-1230","arch":"arm64","os":"windows-11-arm"},
+ {"task":"pr-tests-1230-b","arch":"x64","os":"windows-2022"},
+ {"task":"pr-tests-1230-b","arch":"arm64","os":"windows-11-arm"}]
