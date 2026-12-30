@@ -60,7 +60,8 @@ def native(name):
     for block in re.split(r"\n(?=build )", text):
         head, flags = block.split("\n", 1)[0], re.search(r"^\s+FLAGS = (.*)$", block, re.M)
         if flags and re.search(r"\.c(pp)?(\s|$)", head):
-            kind = "brotli" if "/brotli" in head.lower() else "zstd" if "/zstd" in head.lower() else "pal_zlib.c" if "pal_zlib.c" in head else "zlib-ng" if "zlib-ng" in head.lower() else "other"
+path = head.lower().split(": ")[0]
+            kind = "brotli" if "brotli-build" in path else "zstd" if "zstd-build" in path else "zlib-ng" if "zlibng" in path else "pal_zlib.c" if "pal_zlib.c" in path else "aotminipal, minipal" if "\\minipal\\" in path or path.startswith("build minipal") else "static libraries" if "-static.dir" in path else "own files"
             rules[kind]["with /GL" if re.search(r"(^|\s)[-/]GL(\s|$)", flags[1]) else "without /GL"] += 1
         for n in NAMES:
             if re.match(rf"build \S*{re.escape(n)}\.dll", head) and (m := re.search(r"^\s+LINK_FLAGS = (.*)$", block, re.M)):
@@ -89,6 +90,9 @@ run("cmd", "/d", "/c", "build.cmd", "clr+libs", "-rc", "Release", "-lc", "Releas
 host = next((repo / "artifacts/bin/testhost").glob("net*Release*"))
 shared = next((host / "shared/Microsoft.NETCore.App").iterdir())
 for n in NAMES:
+    if not (shared / f"{n}.dll").exists():
+        say(f"testhost: {n}.dll is not part of the shared framework on Windows")
+        continue
     a, b = facts(shared / f"{n}.dll"), facts(after / f"{n}.dll")
     say(f"testhost: {n}.dll {a[0]:,} bytes, .text {a[1]:,}, {'as without LTO' if a[:2] == b[:2] else 'NOT the one without LTO'}")
     if a[:2] != b[:2]:
@@ -116,7 +120,8 @@ for name, folder in (("with LTO", before), ("without LTO", after)):
     shutil.copytree(host, place)
     target = next((place / "shared/Microsoft.NETCore.App").iterdir())
     for n in NAMES:
-        shutil.copy2(folder / f"{n}.dll", target / f"{n}.dll")
+        if (target / f"{n}.dll").exists():
+            shutil.copy2(folder / f"{n}.dll", target / f"{n}.dll")
 app = pathlib.Path("C:/lto/app")
 app.mkdir()
 managed = [f for f in shared.glob("*.dll") if (f.name.startswith(("System.", "netstandard")) or f.name == "Microsoft.Win32.Primitives.dll") and ".Native" not in f.name]
