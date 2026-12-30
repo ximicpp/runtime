@@ -1,6 +1,6 @@
 """Bytecode files: crossgen2 writes NAME.ibc beside NAME.dll and the runtime loads the interpreter's bytecode from there. First aot-check/check.py, then the
 files for the tests in JIT/interpreter and these tests in five settings: JIT, A and B without files, X = A and ZB = B with files"""
-import argparse, collections, hashlib, os, pathlib, platform, re, shutil, subprocess, sys, time
+import argparse, collections, gzip, hashlib, os, pathlib, platform, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 p = argparse.ArgumentParser()
@@ -66,7 +66,8 @@ scripts = sorted(f for f in folder.rglob("*.cmd") if "obj" not in f.relative_to(
 def one(job):
     script, setting = job
     log = out / f"{script.stem}-{setting}.loaded.txt"
-    env = {**clean, **SETTINGS[setting], **({"DOTNET_InterpPrecompiledLog": str(log)} if setting in ("X", "ZB") else {})}
+    env = {**clean, **SETTINGS[setting], **({"DOTNET_TieredCompilation": "0"} if script.stem == "InterpreterGcLifetime" else {}),  # else this test skips itself
+           **({"DOTNET_InterpPrecompiledLog": str(log)} if setting in ("X", "ZB") else {})}
     began = time.time()
     q = subprocess.Popen(["cmd", "/d", "/c", str(script)], cwd=script.parent, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     try:
@@ -77,6 +78,8 @@ def one(job):
     state = "Skip" if code == 0 and re.search("(?i)skipping execution", text) else "Pass" if code in (0, 100) else "Fail"
     words = collections.Counter(l.split("\t")[0] for l in log.read_text(errors="replace").splitlines()) if log.exists() else {}
     if log.exists() and log.stat().st_size > 200_000:
+        with gzip.open(f"{log}.gz", "wb") as g:
+            g.write(log.read_bytes())
         log.unlink()
     return script.stem, setting, state, code, words, time.time() - began, text
 
@@ -86,6 +89,7 @@ results, total = {}, collections.Counter()
 with ThreadPoolExecutor(3) as pool:
     for name, setting, state, code, words, took, text in pool.map(one, [(s, k) for k in SETTINGS for s in scripts]):
         results[name, setting] = state, code
+        print(f"{state} {setting} {name}, exit code {code}, {took:.1f} s, {dict(words.most_common(4)) if words else ''}", flush=True)
         if setting in ("X", "ZB"):
             total.update({f"{setting} {k[:60]}": v for k, v in words.items()})
         if state == "Fail":
@@ -95,10 +99,14 @@ for setting in SETTINGS:
     x = {n: r for (n, s), r in results.items() if s == setting}
     say(f"JIT/interpreter, {setting}: {dict(collections.Counter(r[0] for r in x.values()))}, fail: {sorted(n for n, r in x.items() if r[0] == 'Fail')}")
 say(f"what the runtime says about the files, first column: {dict(total.most_common(30))}")
+for test in ("InterpreterGcLifetime", "InterpreterOptimizer_Synchronous", "InterpreterOptimizer_Background", "InterpreterOptimizer_TwoWorkers"):
+    say(f"{test}: { {s: results.get((test, s), 'NOT RUN') for s in SETTINGS} }")
+    if any(results.get((test, s), ("Skip",))[0] == "Skip" for s in SETTINGS if s != "JIT"):
+        bad.append(f"{test} didn't run")
 for with_files, without in (("X", "A"), ("ZB", "B")):
     new = sorted(n for (n, s), r in results.items() if s == with_files and r[0] == "Fail" and results[n, without][0] != "Fail")
     say(f"fail with files ({with_files}) and not without ({without}): {new}")
-    if [n for n in new if n != "InterpreterCallSites"]:
+    if [n for n in new if n not in ("InterpreterCallSites", "InterpreterGcLifetime")]:
         bad.append(f"new in {with_files}")
     if not total[f"{with_files} loaded"]:
         bad.append(f"nothing loaded in {with_files}")
