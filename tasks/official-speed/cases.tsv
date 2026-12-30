@@ -1,0 +1,241 @@
+# benchmarks of dotnet/performance 6ce4a2baff3: set, number, type, method, parameters, which one of several with this name, the operation measured
+others	1866	System.Collections.Tests.Perf_PriorityQueue<System.Int32, System.Int32>	Enumerate	Size = 10	0	
+others	266	Loops.StrengthReduction	SumS3Span		0	
+others	1370	System.Collections.IterateFor<System.Int32>	ReadOnlySpan	Size = 512	0	
+others	1334	System.Collections.IndexerSet<System.Int32>	Array	Size = 512	0	
+others	705	Span.IndexerBench	Indexer4	length = 1024	0	
+others	1134	System.Collections.CreateAddAndClear<System.Int32>	SortedSet	Size = 512	0	
+others	2692	System.Linq.Tests.Perf_Enumerable	SelectToList		2	
+others	8	ArrayDeAbstraction	foreach_static_array_via_interface		0	
+others	5442	System.Tests.Perf_String	IndexerCheckLengthHoisting		0	
+others	171	Exceptions.Handling	ThrowAndCatchFinally		1	
+others	2710	System.Linq.Tests.Perf_Enumerable	SelectToArray		3	
+others	1497	System.Collections.Perf_Frozen<System.Collections.NotKnownComparable>	TryGetValue_True	Count = 512	0	
+others	5412	System.Tests.Perf_Single	IsNaN		1	
+others	1485	System.Collections.Perf_Frozen<System.Int16>	TryGetValue_True	Count = 512	0	
+others	1352	System.Collections.IndexerSet<System.String>	IList	Size = 512	0	
+others	6562	System.Text.RegularExpressions.Tests.Perf_Regex_Industry_RustLang_Sherlock	Count	Pattern = "\\b\\w+n\\b",; Options = (global::System.Text.RegularExpressions.RegexOptions)(8)	0	
+others	2944	System.Memory.Slice<System.String>	MemoryStartLength		0	
+others	5104	System.Tests.Perf_Char	Char_IsUpper		0	
+others	2888	System.Memory.ReadOnlySequence	Slice_Start_And_EndPosition	Segment = (global::System.Memory.ReadOnlySequence.SequenceKind)(0)	0	
+others	400	MicroBenchmarks.Serializers.Json_ToString<MicroBenchmarks.Serializers.IndexViewModel>	Utf8Json_		0	
+others	298	MicroBenchmarks.Serializers.Binary_ToStream<MicroBenchmarks.Serializers.MyEventsListerViewModel>	MessagePack_		0	
+others	1729	System.Collections.TryGetValueTrue<System.Int32, System.Int32>	FrozenDictionaryOptimized	Size = 512	0	
+others	5105	System.Tests.Perf_Char	Char_ToUpperInvariant		0	
+others	1948	System.Formats.Cbor.Tests.Perf_CborReader	SkipValue		0	
+others	15	ArrayDeAbstraction	foreach_member_array_via_interface_property_in_loop		0	
+others	1848	System.Collections.Tests.Perf_BitArray	BitArrayGet	Size = 512	0	
+others	292	MicroBenchmarks.Serializers.Binary_ToStream<MicroBenchmarks.Serializers.LoginViewModel>	MessagePack_		0	
+others	2974	System.Memory.Span<System.Byte>	GetPinnableReference	Size = 4	0	
+others	200	GuardedDevirtualization.ThreeClassInterface	Call		8	
+others	98	Benchstone.BenchF.InvMt	Test		0	
+others	189	Exceptions.Handling	ThrowAndCatchDeep		3	
+others	1064	System.Collections.ContainsKeyTrue<System.Int32, System.Int32>	ImmutableSortedDictionary	Size = 512	0	
+others	2663	System.Linq.Tests.Perf_Enumerable	SkipHalfTakeHalf		0	
+others	216	GuardedDevirtualization.TwoClassInterface	Call		4	
+others	726	StoreBlock.AnyLocation	CopyBlock16		0	
+others	1731	System.Collections.TryGetValueTrue<System.Int32, System.Int32>	IDictionary	Size = 512	0	
+others	2809	System.MathBenchmarks.Single	ScaleB		0	
+others	3057	System.Memory.Span<System.Char>	BinarySearch	Size = 4	0	
+others	6706	System.Threading.Tasks.ValueTaskPerfTest	CreateAndAwait_FromCompletedValueTaskSource_ConfigureAwait		0	
+others	2823	System.Memory.Constructors<System.Byte>	SpanFromArray		0	
+others	1141	System.Collections.CreateAddAndClear<System.Int32>	ConcurrentBag	Size = 512	0	
+others	5523	System.Tests.Perf_Type	GetTypeFromHandle		0	
+others	5440	System.Tests.Perf_String	Format_MultipleArgs		0	
+others	3124	System.Memory.Span<System.Int32>	CopyToSame	Size = 4	0	
+others	980	System.Buffers.Text.Tests.Utf8ParserTests	TryParseInt16		2	
+others	1161	System.Collections.CreateAddAndClear<System.String>	SortedDictionary	Size = 512	0	
+others	6770	System.Xml.Linq.Perf_XElementList	Enumerator		0	
+others	956	System.Buffers.Text.Tests.Utf8ParserTests	TryParseUInt64Hex		0	
+others	581	Microsoft.Extensions.Primitives.Performance.StringValuesBenchmark	Count_String		0	
+others	5932	System.Text.Json.Serialization.Tests.ReadJson<System.Nullable<System.DateTimeOffset>>	DeserializeFromStream		1	
+others	3122	System.Memory.Span<System.Int32>	Clear	Size = 4	0	
+others	993	System.Collections.AddGivenSize<System.Int32>	Dictionary	Size = 512	0	
+others	5944	System.Text.Json.Serialization.Tests.ReadJson<MicroBenchmarks.Serializers.StructRecord>	DeserializeFromString	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(1)	0	
+others	2749	System.MathBenchmarks.Double	ILogB		0	
+others	2737	System.MathBenchmarks.Double	Cos		0	
+others	486	Microsoft.Extensions.Configuration.ConfigurationBinderBenchmarks	Get	ConfigurationProvidersCount = 32,; KeysCountPerProvider = 40	0	
+others	2878	System.Memory.MemoryMarshal<System.Int32>	CastToInt		0	
+others	5815	System.Text.Json.Serialization.Tests.ColdStartSerialization<MicroBenchmarks.Serializers.SimpleStructWithProperties>	NewDefaultOptions		0	
+others	237	IfStatements.IfStatements	AndAnd		0	
+others	1376	System.Collections.IterateFor<System.String>	OrderedDictionary	Size = 512	0	
+others	4401	System.Reflection.Invoke	Field_GetStatic_class		0	
+others	1713	System.Collections.TryGetValueFalse<System.Collections.SmallClass, System.Collections.SmallClass>	IDictionary	Size = 512	0	
+others	3175	System.Memory.Span<System.Int32>	EndsWith	Size = 512	0	
+others	5102	System.Tests.Perf_Char	Char_ToUpper		0	
+others	447	MicroBenchmarks.Serializers.Xml_ToStream<MicroBenchmarks.Serializers.CollectionsOfPrimitives>	DataContractSerializer_		0	
+others	909	System.Buffers.Tests.SearchValuesCharTests	IndexOfAnyExcept	Values = "abcdefABCDEF0123456789"	0	
+others	499	Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesBenchmark	CreateInstance_1_WithAttrLast		0	
+others	1426	System.Collections.IterateForEach<System.String>	ImmutableQueue	Size = 512	0	
+others	6743	System.Threading.Tests.Perf_SpinLock	TryEnter_Fail		0	
+others	5491	System.Tests.Perf_String	TrimStart_CharArr		1	
+others	2638	System.Linq.Tests.Perf_Enumerable	Contains_ElementNotFound		0	
+others	6729	System.Threading.Tests.Perf_Interlocked	CompareExchange_int		0	
+others	5576	System.Tests.Perf_UInt64	TryParseHex		0	
+others	5648	System.Text.Perf_Ascii	EqualsIgnoreCase_ExactlyTheSame_Chars	Size = 6	0	
+others	6198	System.Text.Json.Tests.Perf_Get	GetInt32		0	
+others	2738	System.MathBenchmarks.Double	Cosh		0	
+others	6521	System.Text.RegularExpressions.Tests.Perf_Regex_Industry_Rebar_Russian	Count	Pattern = "Шерлок Холмс|Джон Уотсон|Ирен Адлер|инспектор Лестрейд|профессор Мориарти",; Options = (global::System.Text.RegularExpressions.RegexOptions)(1024)	0	
+others	1558	System.Collections.Perf_LengthBucketsFrozenDictionary	TryGetValue_True_Dictionary	Count = 1000,; ItemsPerBucket = 5	0	
+others	2658	System.Linq.Tests.Perf_Enumerable	OrderByThenBy		0	
+others	1642	System.Collections.Sort<System.Int32>	Array_ComparerStruct	Size = 512	0	
+others	1010	System.Collections.AddGivenSize<System.String>	OrderedDictionary	Size = 512	0	
+others	4399	System.Reflection.Invoke	Field_GetStatic_int		0	
+others	5207	System.Tests.Perf_Enum	ToString_NonFlags_Small		1	
+others	1796	System.Collections.Concurrent.IsEmpty<System.String>	Bag	Size = 512	0	
+others	4350	System.Reflection.Activator<System.Reflection.EmptyClass>	CreateInstanceType		0	
+others	2099	System.Globalization.Tests.StringSearch	IsSuffix_DifferentLastChar	Options = (global::System.ValueTuple<global::System.Globalization.CultureInfo, global::System.Globalization.CompareOptions, global::System.Boolean>)(await global::BenchmarkDotNet.Helpers.AwaitHelper.ConfigureAwait(global::BenchmarkDotNet.Parameters.ParameterExtractor.GetParameterAsync<global::System.ValueTuple<global::System.Globalization.CultureInfo, global::System.Globalization.CompareOptions, global::System.Boolean>>(global::System.Globalization.Tests.StringSearch.GetOptions(), 0, cancellationToken)))	0	
+others	1107	System.Collections.ContainsTrueComparer<System.Int32>	ImmutableHashSet	Size = 512	0	
+others	17	ArrayDeAbstraction	foreach_opaque_array_via_interface_in_loop		0	
+others	615	PerfLabTests.CastingPerf	CheckArrayIsNonvariantGenericInterfaceNo		0	
+others	915	System.Buffers.Tests.SearchValuesCharTests	IndexOfAnyExcept	Values = "abcdefABCDEF0123456789Ü"	0	
+others	2849	System.Memory.Constructors<System.String>	ReadOnlySpanFromMemory		0	
+others	6742	System.Threading.Tests.Perf_SpinLock	TryEnterExit		0	
+others	1832	System.Collections.Tests.Perf_BitArray	BitArrayOr	Size = 4	0	
+others	5114	System.Tests.Perf_Char	Char_ToUpper		3	
+others	5219	System.Tests.Perf_Enum	InterpolateIntoSpan_Flags		1	
+others	5964	System.Text.Json.Serialization.Tests.ReadJson<System.Int32>	DeserializeFromStream		1	
+others	5676	System.Text.Perf_Ascii	ToLower_Chars	Size = 128	0	
+others	6047	System.Text.Json.Serialization.Tests.WriteJson<System.Collections.Immutable.ImmutableSortedDictionary<System.String, System.String>>	SerializeToStream		0	
+others	5630	System.Tests.Perf_Version	TryFormat4		0	
+others	1222	System.Collections.CtorDefaultSize<System.String>	SortedSet		0	
+others	5989	System.Text.Json.Serialization.Tests.WriteJson<MicroBenchmarks.Serializers.IndexViewModel>	SerializeToString	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(0)	0	
+others	6171	System.Text.Json.Tests.Perf_Booleans	WriteBooleans	Formatted = true,; SkipValidation = false	0	
+others	5959	System.Text.Json.Serialization.Tests.ReadJson<System.Int32>	DeserializeFromReader	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(0)	0	
+others	5470	System.Tests.Perf_String	Remove_IntInt		0	
+others	1078	System.Collections.ContainsTrue<System.Int32>	List	Size = 512	0	
+others	5981	System.Text.Json.Serialization.Tests.WriteJson<MicroBenchmarks.Serializers.Location>	SerializeToWriter	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(0)	0	
+others	964	System.Buffers.Text.Tests.Utf8ParserTests	TryParseDateTimeOffset		0	
+others	5780	System.Text.Json.Document.Tests.Perf_ParseThenWrite	ParseThenWrite	IsDataIndented = true,; TestCase = (global::System.Text.Json.Document.Tests.Perf_ParseThenWrite.TestCaseType)(0)	0	
+others	5846	System.Text.Json.Serialization.Tests.ReadJson<MicroBenchmarks.Serializers.MyEventsListerViewModel>	DeserializeFromUtf8Bytes	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(0)	0	
+others	5304	System.Tests.Perf_Int128	Parse		2	
+others	953	System.Buffers.Text.Tests.Utf8ParserTests	TryParseSingle		0	
+others	917	System.Buffers.Tests.SearchValuesCharTests	ContainsAny	Values = "ßäöüÄÖÜ"	0	
+others	2103	System.Globalization.Tests.StringSearch	IsPrefix_DifferentFirstChar	Options = (global::System.ValueTuple<global::System.Globalization.CultureInfo, global::System.Globalization.CompareOptions, global::System.Boolean>)(await global::BenchmarkDotNet.Helpers.AwaitHelper.ConfigureAwait(global::BenchmarkDotNet.Parameters.ParameterExtractor.GetParameterAsync<global::System.ValueTuple<global::System.Globalization.CultureInfo, global::System.Globalization.CompareOptions, global::System.Boolean>>(global::System.Globalization.Tests.StringSearch.GetOptions(), 12, cancellationToken)))	0	
+others	5302	System.Tests.Perf_Int128	TryParseSpan		1	
+others	859	System.Buffers.Tests.RentReturnArrayPoolTests<System.Byte>	MultipleSerial		3	
+others	6179	System.Text.Json.Tests.Perf_DateTimes	WriteDateTimes	Formatted = true,; SkipValidation = false	0	
+others	5140	System.Tests.Perf_DateTimeOffset	ToString		5	
+others	6652	System.Text.Tests.Perf_Encoding	GetEncoder	size = 512,; encName = "ascii"	0	
+others	2561	System.IO.Tests.StreamReaderReadLineTests	ReadLineAsync		4	
+others	2562	System.IO.Tests.StreamReaderReadLineTests	ReadLineAsync		5	
+others	1885	System.Collections.Tests.Perf_PriorityQueue<System.String, System.String>	HeapSort	Size = 1000	0	
+others	6307	System.Text.Json.Tests.Perf_Strings	WriteStringsUtf16	Formatted = false,; SkipValidation = false,; Escaped = (global::System.Text.Json.Tests.Perf_Strings.Escape)(2)	0	
+others	5397	System.Tests.Perf_SByte	ToString		0	
+others	6266	System.Text.Json.Tests.Perf_Reader	ReadSingleSpanSequenceEmptyLoop	IsDataCompact = true,; TestCase = (global::System.Text.Json.Tests.Perf_Reader.TestCaseType)(4)	0	
+others	5353	System.Tests.Perf_Int64	ToString		0	
+others	5731	System.Text.Encodings.Web.Tests.Perf_Encoders	EncodeUtf8		8	
+others	1168	System.Collections.CreateAddAndClear<System.String>	ImmutableArray	Size = 512	0	
+others	6775	System.Xml.Linq.Perf_XName	CreateElement		0	
+others	563	Microsoft.Extensions.Primitives.StringSegmentBenchmark	Equals_String		0	
+others	5836	System.Text.Json.Serialization.Tests.ReadJson<MicroBenchmarks.Serializers.Location>	DeserializeFromStream		1	
+others	6138	System.Text.Json.Serialization.Tests.WriteJson<MicroBenchmarks.Serializers.TreeRecord>	SerializeToStream		1	
+others	4424	System.Reflection.Metadata.Perf_TypeName	Parse_AssemblyQualifiedName		3	
+others	4454	System.Reflection.Metadata.Perf_TypeName	ParseAndGetAssemblyQualifiedName		10	
+others	1170	System.Collections.CreateAddAndClear<System.String>	ImmutableDictionary	Size = 512	0	
+others	1864	System.Collections.Tests.Perf_Dictionary	ContainsValue	Items = 3000	0	
+others	6739	System.Threading.Tests.Perf_SemaphoreSlim	ReleaseWaitAsync_WithTimeout		0	
+others	2907	System.Memory.ReadOnlySpan	IndexOfString		2	
+others	930	System.Buffers.Text.Tests.Base64Tests	Base64DecodeDestinationTooSmall	NumberOfBytes = 1000	0	
+others	5627	System.Tests.Perf_Version	ToStringL		0	
+others	5432	System.Tests.Perf_String	Split_Csv		1	
+others	2564	System.IO.Tests.StreamReaderReadLineTests	ReadLineAsync		7	
+others	5937	System.Text.Json.Serialization.Tests.ReadJson<MicroBenchmarks.Serializers.ClassRecord>	DeserializeFromUtf8Bytes	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(1)	0	
+others	1312	System.Collections.CtorGivenSizeNonGeneric	ArrayList	Size = 512	0	
+others	6779	System.Xml.Tests.Perf_XmlConvert	DateTime_ToString_Local		0	
+others	5179	System.Tests.Perf_Double	TryParse		2	
+others	1308	System.Collections.CtorGivenSize<System.String>	Stack	Size = 512	0	
+others	1616	System.Collections.Perf_SubstringFrozenDictionary	ToDictionary	Count = 100	0	
+others	5598	System.Tests.Perf_Uri	UnescapeDataString		0	
+others	2235	System.IO.Compression.Zstandard	Compress_WithoutState	level = (global::System.IO.Compression.CompressionLevel)(0),; file = "alice29.txt"	0	
+others	2502	System.IO.Tests.Perf_Path	GetRandomFileName		0	
+others	1561	System.Collections.Perf_LengthBucketsFrozenDictionary	ToImmutableDictionary	Count = 10000,; ItemsPerBucket = 1	0	
+others	1704	System.Collections.TryGetValueFalse<System.Collections.BigStruct, System.Collections.BigStruct>	IDictionary	Size = 512	0	
+others	2190	System.IO.Compression.Gzip	CompressAsync		2	
+others	5908	System.Text.Json.Serialization.Tests.ReadJson<System.Collections.Hashtable>	DeserializeFromStream		1	
+others	6302	System.Text.Json.Tests.Perf_Strings	WriteStringsUtf8	Formatted = false,; SkipValidation = false,; Escaped = (global::System.Text.Json.Tests.Perf_Strings.Escape)(0)	0	
+others	4368	System.Reflection.Attributes	IsDefinedMethodOverrideHit		0	
+others	6463	System.Text.RegularExpressions.Tests.Perf_Regex_Industry_Leipzig	Count	Pattern = "(?i)Twain",; Options = (global::System.Text.RegularExpressions.RegexOptions)(8)	0	
+others	4370	System.Reflection.Attributes	IsDefinedMethodBaseHitInherit		0	
+others	4436	System.Reflection.Metadata.Perf_TypeName	Parse_AssemblyQualifiedName		6	
+others	2273	System.IO.Compression.Zstandard	Decompress_WithState	level = (global::System.IO.Compression.CompressionLevel)(1),; file = "TestDocument.pdf"	0	
+others	2010	System.Globalization.Tests.StringEquality	Compare_Same_Upper	Count = 1024,; Options = (global::System.ValueTuple<global::System.Globalization.CultureInfo, global::System.Globalization.CompareOptions>)(await global::BenchmarkDotNet.Helpers.AwaitHelper.ConfigureAwait(global::BenchmarkDotNet.Parameters.ParameterExtractor.GetParameterAsync<global::System.ValueTuple<global::System.Globalization.CultureInfo, global::System.Globalization.CompareOptions>>(global::System.Globalization.Tests.StringEquality.GetOptions(), 1, cancellationToken)))	0	
+others	1877	System.Collections.Tests.Perf_PriorityQueue<System.String, System.String>	HeapSort	Size = 10	0	
+others	1276	System.Collections.CtorFromCollection<System.String>	ImmutableList	Size = 512	0	
+others	1031	System.Collections.ContainsFalse<System.String>	Queue	Size = 512	0	
+others	6362	System.Text.RegularExpressions.Tests.Perf_Regex_Common	MatchesWords	Options = (global::System.Text.RegularExpressions.RegexOptions)(0)	0	
+others	6586	System.Text.RegularExpressions.Tests.Perf_Regex_Industry_RustLang_Sherlock	Count	Pattern = "aei",; Options = (global::System.Text.RegularExpressions.RegexOptions)(8)	0	
+others	6462	System.Text.RegularExpressions.Tests.Perf_Regex_Industry_Leipzig	Count	Pattern = "(?i)Twain",; Options = (global::System.Text.RegularExpressions.RegexOptions)(0)	0	
+others	6064	System.Text.Json.Serialization.Tests.WriteJson<System.Collections.ArrayList>	SerializeToUtf8Bytes	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(1)	0	
+others	928	System.Buffers.Text.Tests.Base64Tests	ConvertTryFromBase64Chars	NumberOfBytes = 1000	0	
+others	2138	System.IO.Compression.Brotli	DecompressAsync		3	
+others	2136	System.IO.Compression.Brotli	Decompress	level = (global::System.IO.Compression.CompressionLevel)(1),; file = "alice29.txt"	0	
+others	1266	System.Collections.CtorFromCollection<System.String>	SortedSet	Size = 512	0	
+others	1278	System.Collections.CtorFromCollection<System.String>	ImmutableStack	Size = 512	0	
+others	5528	System.Tests.Perf_Type	GetType_FullyQualifiedNames		2	
+others	2172	System.IO.Compression.Deflate	Compress	level = (global::System.IO.Compression.CompressionLevel)(1),; file = "sum"	0	
+others	5461	System.Tests.Perf_String	Concat_str_str		1	
+others	5866	System.Text.Json.Serialization.Tests.ReadJson<System.Collections.Generic.Dictionary<System.String, System.String>>	DeserializeFromReader	Mode = (global::MicroBenchmarks.Serializers.SystemTextJsonSerializationMode)(1)	0	
+others	4397	System.Reflection.Invoke	Property_Set_class		0	
+others	2163	System.IO.Compression.Deflate	DecompressAsync		1	
+others	4452	System.Reflection.Metadata.Perf_TypeName	Parse_AssemblyQualifiedName		10	
+others	6230	System.Text.Json.Tests.Perf_Reader	ReadSingleSpanSequenceEmptyLoop	IsDataCompact = false,; TestCase = (global::System.Text.Json.Tests.Perf_Reader.TestCaseType)(3)	0	
+others	3190	System.Memory.Span<System.Int32>	Reverse	Size = 3000	0	
+vectors	3344	System.Numerics.Tensors.Tests.Perf_FloatingPointTensorPrimitives<System.Single>	Sqrt	BufferLength = 3079	0	
+vectors	3412	System.Numerics.Tensors.Tests.Perf_NumberTensorPrimitives<System.Int32>	Max	BufferLength = 128	0	
+vectors	3452	System.Numerics.Tensors.Tests.Perf_NumberTensorPrimitives<System.Single>	SumOfSquares	BufferLength = 128	0	
+vectors	4628	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Double>	UnaryNegateOperatorBenchmark		0	
+vectors	3799	System.Numerics.Tests.Perf_Vector3	ReflectBenchmark		0	
+vectors	4835	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.SByte>	GreaterThanOrEqualBenchmark		0	
+vectors	3447	System.Numerics.Tensors.Tests.Perf_NumberTensorPrimitives<System.Single>	Max_Scalar	BufferLength = 128	0	
+vectors	3383	System.Numerics.Tensors.Tests.Perf_FloatingPointTensorPrimitives<System.Double>	Sigmoid	BufferLength = 3079	0	
+vectors	4123	System.Numerics.Tests.Perf_VectorOf<System.SByte>	MultiplyOperatorBenchmark		0	
+vectors	4976	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt32>	GreaterThanBenchmark		0	
+vectors	4934	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt16>	LessThanBenchmark		0	
+vectors	4701	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Int16>	MinBenchmark		0	
+vectors	4924	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt16>	DotBenchmark		0	
+vectors	4458	System.Runtime.Intrinsics.Tests.Perf_Vector128	FloorFloatBenchmark		0	
+vectors	4507	System.Runtime.Intrinsics.Tests.Perf_Vector128Float	OnesComplementBenchmark		0	
+vectors	4772	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Int64>	UnaryNegateOperatorBenchmark		0	
+vectors	4196	System.Numerics.Tests.Perf_VectorOf<System.Single>	LessThanOrEqualAnyBenchmark		0	
+vectors	5003	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt64>	BitwiseAndOperatorBenchmark		0	
+vectors	5014	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt64>	AddBenchmark		0	
+vectors	4672	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Int16>	InequalityOperatorBenchmark		0	
+vectors	3448	System.Numerics.Tensors.Tests.Perf_NumberTensorPrimitives<System.Single>	MaxMagnitude_Vector	BufferLength = 128	0	
+vectors	4645	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Double>	GreaterThanOrEqualAnyBenchmark		0	
+vectors	5008	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt64>	InequalityOperatorBenchmark		0	
+vectors	4651	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Double>	LessThanOrEqualAnyBenchmark		0	
+vectors	4967	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt32>	AndNotBenchmark		0	
+vectors	3937	System.Numerics.Tests.Perf_VectorOf<System.Double>	SubtractionOperatorBenchmark		0	
+vectors	4915	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.UInt16>	SubtractionOperatorBenchmark		0	
+vectors	4721	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Int32>	MultiplyOperatorBenchmark		0	
+vectors	3373	System.Numerics.Tensors.Tests.Perf_FloatingPointTensorPrimitives<System.Double>	Pow_ScalarBase	BufferLength = 128	0	
+vectors	4131	System.Numerics.Tests.Perf_VectorOf<System.SByte>	BitwiseOrBenchmark		0	
+vectors	3891	System.Numerics.Tests.Perf_VectorOf<System.Byte>	UnaryNegateOperatorBenchmark		0	
+vectors	4005	System.Numerics.Tests.Perf_VectorOf<System.Int16>	LessThanAnyBenchmark		0	
+vectors	4313	System.Numerics.Tests.Perf_VectorOf<System.UInt64>	SubtractionOperatorBenchmark		0	
+vectors	4164	System.Numerics.Tests.Perf_VectorOf<System.Single>	BitwiseAndOperatorBenchmark		0	
+vectors	4273	System.Numerics.Tests.Perf_VectorOf<System.UInt32>	ConditionalSelectBenchmark		0	
+vectors	4036	System.Numerics.Tests.Perf_VectorOf<System.Int32>	BitwiseAndBenchmark		0	
+vectors	4067	System.Numerics.Tests.Perf_VectorOf<System.Int64>	EqualsBenchmark		0	
+vectors	3728	System.Numerics.Tests.Perf_Vector2	AddOperatorBenchmark		0	
+vectors	4331	System.Numerics.Tests.Perf_VectorOf<System.UInt64>	GreaterThanOrEqualAnyBenchmark		0	
+vectors	4294	System.Numerics.Tests.Perf_VectorOf<System.UInt32>	NegateBenchmark		0	
+vectors	4330	System.Numerics.Tests.Perf_VectorOf<System.UInt64>	GreaterThanOrEqualAllBenchmark		0	
+vectors	4843	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.SByte>	LessThanOrEqualAnyBenchmark		0	
+vectors	4336	System.Numerics.Tests.Perf_VectorOf<System.UInt64>	LessThanOrEqualAllBenchmark		0	
+vectors	4806	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.SByte>	AllBitsSetBenchmark		0	
+vectors	3584	System.Numerics.Tests.Perf_BigInteger	Equals		4	
+vectors	3818	System.Numerics.Tests.Perf_Vector4	DivideByScalarOperatorBenchmark		0	
+vectors	4765	System.Runtime.Intrinsics.Tests.Perf_Vector128Of<System.Int64>	DivisionOperatorBenchmark		0	
+vectors	3758	System.Numerics.Tests.Perf_Vector2	TransformByMatrix4x4Benchmark		0	
+vectors	3878	System.Numerics.Tests.Perf_VectorOf<System.Byte>	ZeroBenchmark		0	
+vectors	4072	System.Numerics.Tests.Perf_VectorOf<System.Int64>	DivisionOperatorBenchmark		0	
+vectors	3677	System.Numerics.Tests.Perf_Matrix4x4	Transpose		0	
+vectors	3604	System.Numerics.Tests.Perf_Matrix3x2	NegationOperatorBenchmark		0	
+vectors	3628	System.Numerics.Tests.Perf_Matrix4x4	CreateFromScalars		0	
+vectors	3669	System.Numerics.Tests.Perf_Matrix4x4	EqualsBenchmark		0	
+vectors	4213	System.Numerics.Tests.Perf_VectorOf<System.UInt16>	DivisionOperatorBenchmark		0	
+vectors	3626	System.Numerics.Tests.Perf_Matrix3x2	EqualsBenchmark		0	
+vectors	4162	System.Numerics.Tests.Perf_VectorOf<System.Single>	GetHashCodeBenchmark		0	
+vectors	3556	System.Numerics.Tests.Perf_BigInteger	Parse		3	
