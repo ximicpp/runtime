@@ -31,7 +31,7 @@ index 200a478b4602fbddd7fa803d65542f97bc2c652d..10cb0929806e41e443d05fb52607fa3b
  typedef class CInterpreterJitInfo* COMP_HANDLE;
  #else
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de0676d617f38 100644
+index 969623ed3498714f3ba76c2ab8f7178b932c0483..9014f5b285cf7e413153c5e85e5de0676d617f38 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -26,62 +26,13 @@ void Compiler::genInterpCode(void** methodCodePtr, uint32_t* methodCodeSize)
@@ -58,7 +58,8 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
 -    // structs stays short.
 -    ArrayStack<TempVar>& freeVars = GetFreeTempVars(size);
 -    for (int i = 0; i < freeVars.Height(); i++)
--    {
++    if (!m_freeTempVars.Empty())
+     {
 -        if (freeVars.Top(i).size == size)
 -        {
 -            TempVar var        = freeVars.Top(i);
@@ -89,8 +90,7 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
 -void InterpCodeGen::AddStructReferences(int32_t offset, ClassLayout* layout, bool isCallArg, uint32_t startOffset)
 -{
 -    for (unsigned slot = 0; layout->HasGCPtr() && (slot < layout->GetSlotCount()); slot++)
-+    if (!m_freeTempVars.Empty())
-     {
+-    {
 -        if (layout->IsGCPtr(slot))
 -        {
 -            m_references.Push({offset + (int32_t)(slot * TARGET_POINTER_SIZE), isCallArg, startOffset, UINT_MAX});
@@ -704,22 +704,16 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
      }
  
 -    if (node->Addr()->OperIs(GT_INDEX_ADDR) && node->Addr()->isContained())
-+    GenTree* addr   = node->Addr();
-+    int32_t  offset = 0;
-+    if (addr->OperIs(GT_ADD) && addr->isContained())
-     {
+-    {
 -        EmitElementAccess(node);
 -        return;
-+        offset = (int32_t)addr->gtGetOp2()->AsIntCon()->IconValue();
-+        addr   = addr->gtGetOp1();
-     }
+-    }
 -
 -    int32_t offset;
 -    int32_t addrOffset = UseAddress(node, &offset);
-+    int32_t addrOffset = UseValue(addr, TYP_I_IMPL);
- 
-     if (node->OperIs(GT_NULLCHECK))
-     {
+-
+-    if (node->OperIs(GT_NULLCHECK))
+-    {
 -        Emit(INTOP_NULLCHECK);
 -        Emit(addrOffset);
 -        return;
@@ -1006,7 +1000,10 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
 -    int32_t           indexOffset = UseValue(addr->Index(), TYP_INT);
 -
 -    if (node->OperIs(GT_BLK))
--    {
++    GenTree* addr   = node->Addr();
++    int32_t  offset = 0;
++    if (addr->OperIs(GT_ADD) && addr->isContained())
+     {
 -        int32_t dstOffset = DefineValue(node);
 -        Emit(INTOP_LDELEM_VT);
 -        Emit(dstOffset);
@@ -1014,7 +1011,9 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
 -        Emit(indexOffset);
 -        Emit((int32_t)node->AsBlk()->Size());
 -        return;
--    }
++        offset = (int32_t)addr->gtGetOp2()->AsIntCon()->IconValue();
++        addr   = addr->gtGetOp1();
+     }
 -    if (node->OperIs(GT_STORE_BLK))
 -    {
 -        ClassLayout* layout    = node->AsBlk()->GetLayout();
@@ -1032,6 +1031,10 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
 -        {
 -            Emit(GetDataItemIndex(layout->GetClassHandle()));
 -        }
++    int32_t addrOffset = UseValue(addr, TYP_I_IMPL);
++
++    if (node->OperIs(GT_NULLCHECK))
++    {
 +        Emit(INTOP_NULLCHECK);
 +        Emit(addrOffset);
          return;
@@ -1673,15 +1676,15 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
      {
          LclVarDsc* varDsc = comp->lvaGetDesc(lclNum);
 -        if ((m_varOffsetMap[lclNum] == UINT_MAX) || !varDsc->HasGCPtr() || IsPartOfStruct(varDsc))
-+        if ((m_varOffsetMap[lclNum] != UINT_MAX) && varTypeIsGC(varDsc))
-         {
+-        {
 -            continue;
 -        }
 -
 -        ClassLayout*   layout    = varDsc->TypeIs(TYP_STRUCT) ? varDsc->GetLayout() : nullptr;
 -        const unsigned slotCount = (layout == nullptr) ? 1 : layout->GetSlotCount();
 -        for (unsigned slot = 0; slot < slotCount; slot++)
--        {
++        if ((m_varOffsetMap[lclNum] != UINT_MAX) && varTypeIsGC(varDsc))
+         {
 -            var_types type = (layout == nullptr) ? varDsc->TypeGet() : layout->GetGCPtrType(slot);
 -            if (varTypeIsGC(type))
 -            {
@@ -1745,7 +1748,7 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
      {
          if (ends[slot] != 0)
          {
-@@ -2321,20 +1204,13 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -2321,31 +1204,20 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
      JITDUMP("*************** In InterpCodeGen::CompileMethod()\n");
  
      // Everything that can bail out must run before BuildOutput allocates the method's memory.
@@ -1767,7 +1770,10 @@ index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..9014f5b285cf7e413153c5e85e5de067
      {
          Bailout("hidden parameter");
      }
-@@ -2342,7 +1218,6 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+ 
+-    // The optimizations have removed uses of locals since the last count. A local without a use needs no slot.
+-    m_compiler->lvaComputeRefCounts(/* isRecompute */ true, /* setSlotNumbers */ false);
+-
      AssignVarOffsets();
      EmitCode();
      PatchBranches();
@@ -2075,10 +2081,35 @@ index 4dbd1c0506ec824bb947ae4c084788a01cff9e83..23505a45ad18e62adbf3e8662874a642
          op2 = impStoreStructPtr(retBuffAddr, op2, CHECK_SPILL_ALL, GTF_IND_TGT_NOT_HEAP);
          impAppendTree(op2, CHECK_SPILL_NONE, impCurStmtDI);
 diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
-index 12091cc34904529be207a4b15d593ffc50f19c91..55912218d1ea2d16ef542fa1af4e24f677cf9765 100644
+index f13cd3923fb235a36fbe407a7b5ec6301eb34afc..55912218d1ea2d16ef542fa1af4e24f677cf9765 100644
 --- a/src/coreclr/jit/importercalls.cpp
 +++ b/src/coreclr/jit/importercalls.cpp
-@@ -10560,30 +10560,9 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
+@@ -9634,24 +9634,6 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
+         }
+     }
+ 
+-#ifdef TARGET_INTERP
+-    // The interpreter has no vector instructions, so an inlined vector function would run in software. The precompiled
+-    // one uses the instructions of the machine, therefore it is called. A vector function that is compiled here has no
+-    // precompiled code, and mostly the ones that it calls have none either, so they are inlined. The lookup goes by the
+-    // name of the class, because many of these methods don't have CORINFO_FLG_INTRINSIC.
+-    auto isVectorFunction = [this](CORINFO_METHOD_HANDLE method) {
+-        const NamedIntrinsic ni = lookupNamedIntrinsic(method);
+-        // System.Numerics has types like Complex and BigInteger too, they aren't marked as intrinsic.
+-        return (ni == NI_System_Runtime_Intrinsics_Intrinsic) ||
+-               ((ni == NI_System_Numerics_Intrinsic) && isIntrinsicType(info.compCompHnd->getMethodClass(method)));
+-    };
+-    if (isVectorFunction(fncHandle) && !isVectorFunction(impInlineRoot()->info.compMethodHnd))
+-    {
+-        inlineResult->NoteFatal(InlineObservation::CALLSITE_NOT_PROFITABLE_INLINE);
+-        return;
+-    }
+-#endif // TARGET_INTERP
+-
+     InlineCandidateInfo* inlineCandidateInfo = nullptr;
+     impCheckCanInline(call, candidateIndex, fncHandle, methAttr, exactContextHnd, inlinersContext, &inlineCandidateInfo,
+                       inlineResult);
+@@ -10578,30 +10560,9 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
                      }
                  }
  
@@ -2110,7 +2141,7 @@ index 12091cc34904529be207a4b15d593ffc50f19c91..55912218d1ea2d16ef542fa1af4e24f6
                  {
                      if (((SIZE_T)dcInfo->tokenLookupContext & CORINFO_CONTEXTFLAGS_MASK) == CORINFO_CONTEXTFLAGS_METHOD)
                      {
-@@ -10639,23 +10618,8 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
+@@ -10657,23 +10618,8 @@ void Compiler::impTransformDevirtualizedCall(GenTreeCall*            call,
                          // receiver does not escape.
                          //
                          GenTree* const payloadOffset = gtNewIconNode(TARGET_POINTER_SIZE, TYP_I_IMPL);
@@ -2136,7 +2167,7 @@ index 12091cc34904529be207a4b15d593ffc50f19c91..55912218d1ea2d16ef542fa1af4e24f6
  
                          thisArg->SetEarlyNode(boxPayload);
                      }
-@@ -11698,10 +11662,8 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
+@@ -11716,10 +11662,8 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
          // TODO-Interp: hardware intrinsics aren't supported. "Not supported" would be the wrong answer, though:
          // precompiled code and the methods left to the JIT get the answer of the hardware, and it must be the same in
          // the whole process. So leave the method to the JIT too. An inline candidate that asks isn't inlined.
@@ -2147,7 +2178,7 @@ index 12091cc34904529be207a4b15d593ffc50f19c91..55912218d1ea2d16ef542fa1af4e24f6
  
          // The results of these functions depend on the processor, and a call must return the same as a delegate.
          // TODO-Interp: use the instructions of the interpreter when no method is left to the JIT anymore.
-@@ -12753,14 +12715,6 @@ NamedIntrinsic Compiler::lookupNamedIntrinsic(CORINFO_METHOD_HANDLE method)
+@@ -12771,14 +12715,6 @@ NamedIntrinsic Compiler::lookupNamedIntrinsic(CORINFO_METHOD_HANDLE method)
                              {
                                  result = NI_System_Runtime_Intrinsics_PlatformIntrinsic;
                              }
@@ -2163,7 +2194,7 @@ index 12091cc34904529be207a4b15d593ffc50f19c91..55912218d1ea2d16ef542fa1af4e24f6
                              {
                                  // Otherwise mark this as a general intrinsic in the namespace
 diff --git a/src/coreclr/jit/lclvars.cpp b/src/coreclr/jit/lclvars.cpp
-index a46ab2b534d0c2bb0749c4d459aa055ab4ce293c..618271e7e3b5762cbee9f93d4af0d692da03bddd 100644
+index abb3e8e68d3a652cc3dbc447024de8c715db3f6f..618271e7e3b5762cbee9f93d4af0d692da03bddd 100644
 --- a/src/coreclr/jit/lclvars.cpp
 +++ b/src/coreclr/jit/lclvars.cpp
 @@ -335,10 +335,6 @@ void Compiler::lvaInitTypeRef()
@@ -2194,8 +2225,8 @@ index a46ab2b534d0c2bb0749c4d459aa055ab4ce293c..618271e7e3b5762cbee9f93d4af0d692
 -{
 -    if (info.compRetBuffArg != BAD_VAR_NUM)
 -    {
--        // Short-lived: every return stores the whole struct first.
--        lvaInterpRetVal = lvaGrabTemp(true DEBUGARG("Struct to return"));
+-        // Short-lived: every return stores the whole struct first. The return itself reads it without a node for that.
+-        lvaInterpRetVal = lvaGrabTempWithImplicitUse(true DEBUGARG("Struct to return"));
 -        lvaSetStruct(lvaInterpRetVal, info.compMethodInfo->args.retTypeClass, /* unsafeValueClsCheck */ false);
 -        lvaSetVarAddrExposed(lvaInterpRetVal DEBUGARG(AddressExposedReason::ESCAPE_ADDRESS));
 -    }

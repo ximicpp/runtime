@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index c56de908960a5d06bb2358c1db3bc25ffa6b02c9..967f87815099839179e0773b715c7fb687556c46 100644
+index 969623ed3498714f3ba76c2ab8f7178b932c0483..fc4f6a92303667ca4c34b8f1912b3caf609f9f42 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -291,7 +291,6 @@ void InterpCodeGen::ContainOperands(GenTree* node)
@@ -401,6 +401,35 @@ index 4dbd1c0506ec824bb947ae4c084788a01cff9e83..d97a6f4e781f773ae4006f5a461d9cc9
                  // The CLI Spec allows an array to be indexed by either an int32 or a native int.
                  // The array helper takes a native int for array length.
                  // So if we have an int, explicitly extend it to be a native int.
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index f13cd3923fb235a36fbe407a7b5ec6301eb34afc..12091cc34904529be207a4b15d593ffc50f19c91 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -9634,24 +9634,6 @@ void Compiler::impMarkInlineCandidateHelper(GenTreeCall*           call,
+         }
+     }
+ 
+-#ifdef TARGET_INTERP
+-    // The interpreter has no vector instructions, so an inlined vector function would run in software. The precompiled
+-    // one uses the instructions of the machine, therefore it is called. A vector function that is compiled here has no
+-    // precompiled code, and mostly the ones that it calls have none either, so they are inlined. The lookup goes by the
+-    // name of the class, because many of these methods don't have CORINFO_FLG_INTRINSIC.
+-    auto isVectorFunction = [this](CORINFO_METHOD_HANDLE method) {
+-        const NamedIntrinsic ni = lookupNamedIntrinsic(method);
+-        // System.Numerics has types like Complex and BigInteger too, they aren't marked as intrinsic.
+-        return (ni == NI_System_Runtime_Intrinsics_Intrinsic) ||
+-               ((ni == NI_System_Numerics_Intrinsic) && isIntrinsicType(info.compCompHnd->getMethodClass(method)));
+-    };
+-    if (isVectorFunction(fncHandle) && !isVectorFunction(impInlineRoot()->info.compMethodHnd))
+-    {
+-        inlineResult->NoteFatal(InlineObservation::CALLSITE_NOT_PROFITABLE_INLINE);
+-        return;
+-    }
+-#endif // TARGET_INTERP
+-
+     InlineCandidateInfo* inlineCandidateInfo = nullptr;
+     impCheckCanInline(call, candidateIndex, fncHandle, methAttr, exactContextHnd, inlinersContext, &inlineCandidateInfo,
+                       inlineResult);
 diff --git a/src/coreclr/jit/morph.cpp b/src/coreclr/jit/morph.cpp
 index ade0bbb2a62617039ce19f0314db25afab1f1e2f..75bcce6d26c84040398af3c75a6c8d3922da151e 100644
 --- a/src/coreclr/jit/morph.cpp

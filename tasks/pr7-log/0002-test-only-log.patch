@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index 9080584..68058d9 100644
+index 969623e..c79ed7c 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -10,6 +10,105 @@
@@ -142,7 +142,7 @@ index 9080584..68058d9 100644
      }
  
      while (!m_usedTempVars.Empty())
-@@ -1505,7 +1606,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+@@ -1518,7 +1619,7 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
               (call->gtControlExpr != nullptr) || call->IsUnmanaged() || call->IsPInvoke() || call->IsVarargs() ||
               call->IsTailCall() || call->IsAsync())
      {
@@ -151,7 +151,7 @@ index 9080584..68058d9 100644
      }
  
      int      firstArg = m_references.Height();
-@@ -1691,12 +1792,12 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
+@@ -1704,12 +1805,12 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
      {
          if (argCount == maxArgs)
          {
@@ -166,7 +166,7 @@ index 9080584..68058d9 100644
          }
          argCount++;
      }
-@@ -1711,7 +1812,7 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
+@@ -1724,7 +1825,7 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
      {
          if (argCount < 2)
          {
@@ -175,7 +175,7 @@ index 9080584..68058d9 100644
          }
          int32_t srcOffsets[maxArgs];
          for (unsigned i = 0; i < argCount; i++)
-@@ -1734,7 +1835,7 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
+@@ -1747,7 +1848,7 @@ void InterpCodeGen::EmitHelperCall(GenTreeCall* call, const CORINFO_CONST_LOOKUP
      if ((argCount == 0) || (argCount > 2) || varTypeIsFloating(call) ||
          ((argCount == 2) && !isHandle(0) && !isHandle(1)))
      {
@@ -184,7 +184,7 @@ index 9080584..68058d9 100644
      }
  
      if (argCount == 1)
-@@ -2016,7 +2117,7 @@ void InterpCodeGen::EmitCode()
+@@ -2029,7 +2130,7 @@ void InterpCodeGen::EmitCode()
      {
          if (!block->KindIs(BBJ_COND, BBJ_ALWAYS, BBJ_SWITCH, BBJ_RETURN, BBJ_THROW))
          {
@@ -193,7 +193,7 @@ index 9080584..68058d9 100644
          }
  
          m_currentBB = block;
-@@ -2341,6 +2442,43 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -2357,6 +2458,43 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
  #endif // DEBUG
  
      BuildOutput(methodCodePtr, methodCodeSize);
@@ -238,10 +238,10 @@ index 9080584..68058d9 100644
  
  //------------------------------------------------------------------------
 diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
-index 12091cc..1b61a9f 100644
+index f13cd39..d6efe1b 100644
 --- a/src/coreclr/jit/importercalls.cpp
 +++ b/src/coreclr/jit/importercalls.cpp
-@@ -11712,6 +11712,7 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
+@@ -11730,6 +11730,7 @@ NamedIntrinsic Compiler::resolveNamedIntrinsic(CORINFO_METHOD_HANDLE method, Nam
          case NI_System_Math_ReciprocalEstimate:
          case NI_System_Math_ReciprocalSqrtEstimate:
              JITDUMP("Depends on the hardware, not supported by the interpreter target\n");
