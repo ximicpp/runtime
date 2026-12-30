@@ -60,7 +60,7 @@ def native(name):
     for block in re.split(r"\n(?=build )", text):
         head, flags = block.split("\n", 1)[0], re.search(r"^\s+FLAGS = (.*)$", block, re.M)
         if flags and re.search(r"\.c(pp)?(\s|$)", head):
-path = head.lower().split(": ")[0]
+            path = head.lower().split(": ")[0]
             kind = "brotli" if "brotli-build" in path else "zstd" if "zstd-build" in path else "zlib-ng" if "zlibng" in path else "pal_zlib.c" if "pal_zlib.c" in path else "aotminipal, minipal" if "\\minipal\\" in path or path.startswith("build minipal") else "static libraries" if "-static.dir" in path else "own files"
             rules[kind]["with /GL" if re.search(r"(^|\s)[-/]GL(\s|$)", flags[1]) else "without /GL"] += 1
         for n in NAMES:
