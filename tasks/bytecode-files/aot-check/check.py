@@ -58,8 +58,8 @@ def c_library(d):
     else:
         w = os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)') + r'\Microsoft Visual Studio\Installer\vswhere.exe'
         vs = subprocess.run([w, '-latest', '-prerelease', '-products', '*', '-property', 'installationPath'], capture_output=True, text=True).stdout.strip().splitlines()[-1]
-        with open(d + '/cl.cmd', 'w') as f: f.write(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvarsall.bat" {"arm64" if arch == "arm64" else "x64"}\n@cl /nologo /O1 /LD lib.c /Fe:libunm.so\n')
-        q = run(['cmd', '/c', d + '\\cl.cmd'], base, d)
+        with open(d + '/build-lib.cmd', 'w') as f: f.write(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvarsall.bat" {"arm64" if arch == "arm64" else "x64"}\n@cl /nologo /O1 /LD lib.c /Fe:libunm.so\n')
+        q = run(['cmd', '/c', d + '\\build-lib.cmd'], base, d)
     if not os.path.exists(out): say(False, f'{src}: NOT COMPILED: {(q[1] + q[2]).decode(errors="replace")[-600:]}'); return False
     return True
 F = {'InterpPrecompiledPath': '.'}; I = {'Interpreter': '*', 'ProfApi_RejitOnAttach': '0'}

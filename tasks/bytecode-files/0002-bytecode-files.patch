@@ -119,7 +119,7 @@ index 0000000000000000000000000000000000000000..9843f9b2fa3e66384b6510bc3d9a42c6
 +
 +#endif // _INTERPBYTECODEVERSION_H_
 diff --git a/src/coreclr/interpreter/inc/interpcallshapes.h b/src/coreclr/interpreter/inc/interpcallshapes.h
-index 6f32887c8a857d12f6547fa02dc6f18677eb2457..4cd1959522fb2350ec207848451a100619680266 100644
+index 3c3380fe37cf9078a9a1b10477be4105335bd6ea..4519bef7e69c8d39d32c588b65bcfd67346d388e 100644
 --- a/src/coreclr/interpreter/inc/interpcallshapes.h
 +++ b/src/coreclr/interpreter/inc/interpcallshapes.h
 @@ -19,7 +19,9 @@
@@ -133,7 +133,7 @@ index 6f32887c8a857d12f6547fa02dc6f18677eb2457..4cd1959522fb2350ec207848451a1006
  #define INTERP_CALL_SHAPES 1
  
  struct InterpCallShape
-@@ -136,7 +138,7 @@ struct InterpCallShape
+@@ -143,7 +145,7 @@ struct InterpCallShape
      }
  };
  
@@ -142,7 +142,7 @@ index 6f32887c8a857d12f6547fa02dc6f18677eb2457..4cd1959522fb2350ec207848451a1006
  #define INTERP_CALL_SHAPES 1
  
  // All arguments are in registers. That is also why the differences between Apple's calling convention and the standard
-@@ -247,7 +249,7 @@ struct InterpCallShape
+@@ -257,7 +259,7 @@ struct InterpCallShape
  };
  static_assert(InterpCallShape::NumShapes <= 0x100, "The number of a function needs more than 8 bits");
  
@@ -151,7 +151,7 @@ index 6f32887c8a857d12f6547fa02dc6f18677eb2457..4cd1959522fb2350ec207848451a1006
  #define INTERP_CALL_SHAPES 1
  
  // Each argument takes one position, whatever its type: a register for the first four, then 8 bytes on the stack. Structs
-@@ -317,6 +319,6 @@ struct InterpCallShape
+@@ -330,6 +332,6 @@ struct InterpCallShape
          return (level * 2 + (inBoth ? 1 : 0)) * NumResults + result;
      }
  };
@@ -240,10 +240,10 @@ index 60ac6907ac47275011f863b6eec8260815979387..656fd432441fd37858e13e1abb3f2c14
  static_assert(offsetof(InterpDelegateCallSite, guessILOffset) + sizeof(size_t) == sizeof(InterpDelegateCallSite), "guessILOffset must be the last field");
  static_assert(offsetof(InterpVirtualCalliSite, guessILOffset) + sizeof(size_t) == sizeof(InterpVirtualCalliSite), "guessILOffset must be the last field");
 diff --git a/src/coreclr/interpreter/inc/intops.def b/src/coreclr/interpreter/inc/intops.def
-index 23ca587a61354f0484fe699b0aea3b793f9d6d48..c87d4c808e4a1143a9ab1b80d714dd24f812916d 100644
+index 34c5d9d07e25c4f81f02befca3cd914b9410031a..ff9ba282cbf13d66e3f1ef009d3600f031e565aa 100644
 --- a/src/coreclr/interpreter/inc/intops.def
 +++ b/src/coreclr/interpreter/inc/intops.def
-@@ -777,6 +777,11 @@ OPDEF(INTOP_J_STIND_RELEASE_1, "j.stind.release.1", 4, 0, 2, InterpOpInt)
+@@ -779,6 +779,11 @@ OPDEF(INTOP_J_STIND_RELEASE_1, "j.stind.release.1", 4, 0, 2, InterpOpInt)
  OPDEF(INTOP_J_STIND_RELEASE_4, "j.stind.release.4", 4, 0, 2, InterpOpInt)
  OPDEF(INTOP_J_STIND_RELEASE_8, "j.stind.release.8", 4, 0, 2, InterpOpInt)
  
@@ -336,7 +336,7 @@ index b168f7dd36e0ed42da57b0757a299f1d0c7706b4..e08b29684d57e5218cab91d2ef714b96
 +#endif
 +}
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4d93f7230 100644
+index b242584e2e45dc3a65baf8efc8c20a4b3c1baa6a..22e46040c4fa50ecb799f82f4f96b61896f5a176 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -179,14 +179,54 @@ int32_t InterpCodeGen::NewDataItems(void* first, size_t size)
@@ -397,7 +397,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
  // The InterpCallTarget of a method
  int32_t InterpCodeGen::CallTarget(CORINFO_METHOD_HANDLE method)
  {
-@@ -2777,6 +2817,32 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
+@@ -2807,6 +2847,32 @@ void InterpCodeGen::EmitJTrue(GenTree* node)
      BasicBlock* target  = m_block->GetTrueTarget();
      BasicBlock* other   = m_block->GetFalseTarget();
      GenTree*    relop   = node->gtGetOp1();
@@ -430,7 +430,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      bool        reverse = m_block->NextIs(target);
      if (reverse)
      {
-@@ -3474,7 +3540,7 @@ void InterpCodeGen::EmitHelperCall(int32_t dst, const CORINFO_CONST_LOOKUP& targ
+@@ -3507,7 +3573,7 @@ void InterpCodeGen::EmitHelperCall(int32_t dst, const CORINFO_CONST_LOOKUP& targ
          const uint64_t address = CallAddress(target);
          Emit(op, dst, (int32_t)address, (int32_t)(address >> 32));
      };
@@ -439,7 +439,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      // The handler extends operands of 4 bytes with zeros. A length often needs that for the parameter.
      int     extended = -1;
      int32_t source   = 0;
-@@ -3640,7 +3706,7 @@ bool InterpCodeGen::TryEmitDirectCall(GenTreeCall* call, int32_t dst)
+@@ -3680,7 +3746,7 @@ bool InterpCodeGen::TryEmitDirectCall(GenTreeCall* call, int32_t dst)
      return true;
  }
  
@@ -448,7 +448,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
  // HasAvx: Whether the processor can run the shapes that need it, see InterpCallShape::inPairs
  static bool HasAvx()
  {
-@@ -3653,7 +3719,7 @@ static bool HasAvx()
+@@ -3693,7 +3759,7 @@ static bool HasAvx()
  }
  #endif
  
@@ -457,7 +457,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
  // GetHfaElementSize: The size of the numbers or vectors that a struct consists of, if the calling convention for Arm64
  // has a floating-point register for each of them. Otherwise 0.
  static int GetHfaElementSize(ICorJitInfo* jitInfo, CORINFO_CLASS_HANDLE cls)
-@@ -3673,7 +3739,7 @@ static int GetHfaElementSize(ICorJitInfo* jitInfo, CORINFO_CLASS_HANDLE cls)
+@@ -3713,7 +3779,7 @@ static int GetHfaElementSize(ICorJitInfo* jitInfo, CORINFO_CLASS_HANDLE cls)
  }
  #endif
  
@@ -466,7 +466,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
  // IsStructInRegister: Whether the calling convention for Windows passes and returns a struct of this size by value
  static bool IsStructInRegister(unsigned size)
  {
-@@ -3698,7 +3764,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3738,7 +3804,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
  
      if (call->gtRetClsHnd != NO_CLASS_HANDLE)
      {
@@ -475,7 +475,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
          const int size        = (int)m_compiler->typGetObjLayout(call->gtRetClsHnd)->GetSize();
          const int elementSize = GetHfaElementSize(jitInfo, call->gtRetClsHnd);
          if (elementSize != 0)
-@@ -3710,7 +3776,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3750,7 +3816,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
              shape.result = (size > 16) ? InterpCallShape::Buffer
                                         : ((size > 8) ? InterpCallShape::IntInt : InterpCallShape::Int);
          }
@@ -484,7 +484,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
          if (IsStructInRegister(m_compiler->typGetObjLayout(call->gtRetClsHnd)->GetSize()))
          {
              shape.result = InterpCallShape::Int;
-@@ -3738,11 +3804,11 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3778,11 +3844,11 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
          {
              shape.result = desc.IsSseSlot(1) ? InterpCallShape::IntFloat : InterpCallShape::IntInt;
          }
@@ -498,7 +498,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
          shape.result = InterpCallShape::FloatResult(1, genTypeSize(call));
  #else
          shape.result = InterpCallShape::Float;
-@@ -3755,7 +3821,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3795,7 +3861,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
  
      int  maxInts   = InterpCallShape::MaxInts;
      int  index     = 0;
@@ -507,7 +507,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      bool lastWhole = true;
      maxInts -= shape.HasBuffer() ? 1 : 0;
  #endif
-@@ -3778,7 +3844,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3818,7 +3884,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
  
          if (varTypeIsStruct(type))
          {
@@ -516,7 +516,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
              const int  size        = (int)arg.GetSignatureLayout()->GetSize();
              const int  elementSize = GetHfaElementSize(jitInfo, arg.GetSignatureClassHandle());
              const bool isFloat     = elementSize != 0;
-@@ -3793,7 +3859,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3833,7 +3899,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
                      return false;
                  }
              }
@@ -525,7 +525,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
              const unsigned size = arg.GetSignatureLayout()->GetSize();
              shape.ints++;
              if (!add(IsStructInRegister(size) ? CallShape::Int : CallShape::Address, 0, (size <= 4) ? 4 : 8))
-@@ -3835,12 +3901,12 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3875,12 +3941,12 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
                      }
                  }
              }
@@ -540,7 +540,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
              shape.ints++; // Both kinds of registers belong to one position
              const CallShape::Kind kind = CallShape::Int;
  #else
-@@ -3873,7 +3939,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
+@@ -3913,7 +3979,7 @@ bool InterpCodeGen::GetCallShape(GenTreeCall* call, CallShape* result)
          result->onlyInts &= result->operands[i].kind == CallShape::Int;
      }
      result->number = shape.Encode();
@@ -549,7 +549,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      if (shape.inPairs && !HasAvx())
      {
          return false;
-@@ -3920,7 +3986,7 @@ bool InterpCodeGen::CallShape::IsPassedInFields(int arg, GenTreeFieldList* field
+@@ -3993,7 +4059,7 @@ bool InterpCodeGen::CallShape::AddConstant(var_types type, GenTree* node, int32_
  // NeedsCopy: Whether a struct that is in the frame has to be copied into the slot of the argument
  bool InterpCodeGen::CallShape::NeedsCopy(int arg, unsigned size)
  {
@@ -558,25 +558,25 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      for (int i = 0; i < count; i++)
      {
          if ((operands[i].arg == arg) && (operands[i].kind == Stack))
-@@ -4042,7 +4108,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
- {
-     assert(operand.slot >= 0);
- #ifdef INTERP_CALL_SHAPES
+@@ -4128,7 +4194,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape& shape, const CallShape::Ope
+         assert((operand.kind != CallShape::Stack) && (~operand.slot < shape.numConstants));
+         return (1 + shape.shape.NumOperands() + ~operand.slot) * (int32_t)sizeof(int32_t) + InterpCallShape::Constant;
+     }
 -#if defined(HOST_ARM64) || defined(HOST_WINDOWS)
 +#if defined(INTERP_HOST_ARM64) || defined(INTERP_HOST_WINDOWS)
      if (operand.kind == CallShape::Address)
      {
          assert((operand.slot & InterpCallShape::OperandFlags) == 0);
-@@ -4055,7 +4121,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+@@ -4141,7 +4207,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape& shape, const CallShape::Ope
          EmitVectorMove(temp, operand.slot, operand.size);
-         return ShapeOperand({operand.arg, operand.kind, operand.size, operand.offset, temp});
+         return ShapeOperand(shape, {operand.arg, operand.kind, operand.size, operand.offset, temp});
      }
 -#ifdef HOST_ARM64
 +#ifdef INTERP_HOST_ARM64
      if (operand.size == 16)
      {
          return operand.slot + InterpCallShape::SixteenBytes;
-@@ -4073,7 +4139,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape::Operand& operand)
+@@ -4159,7 +4225,7 @@ int32_t InterpCodeGen::ShapeOperand(const CallShape& shape, const CallShape::Ope
          }
          return slot + ((operand.size == 8) ? InterpCallShape::HalfUnit : 0);
      }
@@ -585,7 +585,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
  #endif // INTERP_CALL_SHAPES
      return RegisterOperand(operand.slot, operand.size == 4);
  }
-@@ -4920,12 +4986,12 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+@@ -5040,12 +5106,12 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
      else if (call->IsDelegateInvoke())
      {
          Emit(isTailCall ? INTOP_CALLDELEGATE_TAIL : INTOP_CALLDELEGATE, dst, m_callArgs,
@@ -600,7 +600,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
          Emit(isTailCall ? INTOP_CALLVIRT_TAIL : INTOP_CALLVIRT, dst, m_callArgs, methodItem, site);
      }
      else if (call->IsVirtual())
-@@ -7985,6 +8051,10 @@ void InterpCodeGen::EmitAll()
+@@ -8132,6 +8198,10 @@ void InterpCodeGen::EmitAll()
          m_blockOffset[i] = -1;
      }
  
@@ -611,7 +611,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      if (comp->opts.IsOSR())
      {
          EmitOsrEntry();
-@@ -8849,6 +8919,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -9220,6 +9290,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
                       comp->opts.IsReversePInvoke() && comp->compHasSecretStubArgument(),
                       /* isOptimized */ true, (int32_t)m_code.size(), /* tierCounter */ 0);
      method->hasCombinedInstructions = m_hasCombinedInstructions;
@@ -619,7 +619,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      if (!comp->opts.IsOSR())
      {
          method->pollOnEntry    = true;
-@@ -9452,6 +9523,7 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -9863,6 +9934,7 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
          m_blockPos  = new (comp, CMK_Codegen) int32_t[comp->fgBBNumMax + 1];
      }
  
@@ -628,7 +628,7 @@ index e6191ba7b0e2b25a26ed22d6613aa5810df9b439..80076a3721813787f63eefb727588ed4
      Layout();
      EmitAll();
 diff --git a/src/coreclr/jit/codegeninterp.h b/src/coreclr/jit/codegeninterp.h
-index 7a97fdde10f26593fa1af1e99e9c189a393b3a3a..9a5533143bd22a16671e9503c4b44a7ac56d8c3d 100644
+index 206619dfa2c23f2b544696d7d8c58ff4d4e51a31..d99d3e26d2a5b107e481086f366a5857b4b4ea7f 100644
 --- a/src/coreclr/jit/codegeninterp.h
 +++ b/src/coreclr/jit/codegeninterp.h
 @@ -205,6 +205,7 @@ class InterpCodeGen
@@ -651,7 +651,7 @@ index 7a97fdde10f26593fa1af1e99e9c189a393b3a3a..9a5533143bd22a16671e9503c4b44a7a
      uint64_t CallAddress(const CORINFO_CONST_LOOKUP& target);
  
 diff --git a/src/coreclr/jit/codegeninterpvector.cpp b/src/coreclr/jit/codegeninterpvector.cpp
-index d5907730185c5bc9d5c68e71e7d8121939de7447..91edabf262b906c74a681410d9cbc91f59a36ca8 100644
+index 09508e1eefe5465e981ca0756262eb0eea3d9b91..fed56513ac3feb350019eb1c4480144822c040b3 100644
 --- a/src/coreclr/jit/codegeninterpvector.cpp
 +++ b/src/coreclr/jit/codegeninterpvector.cpp
 @@ -250,9 +250,9 @@ bool GetElementType(CorInfoType jitType, InterpVectorType* type)
@@ -690,10 +690,10 @@ index a85a76a5c90a3efa8be3aadaf502e7120469547d..e47971ffc0c26e70a7c8352490492fcb
  
  #ifdef DEBUG
 diff --git a/src/coreclr/jit/compiler.h b/src/coreclr/jit/compiler.h
-index 6c3c98899abffafc862c3cd02406a366db8f463b..c03a283918af536a10ed1feaf23f48665e2e5b0f 100644
+index 243ea392c279b3e6324aaf75503ea9834cf94d6e..4a4ccb6eefff21ebf8391db56e581d7940b00337 100644
 --- a/src/coreclr/jit/compiler.h
 +++ b/src/coreclr/jit/compiler.h
-@@ -2962,6 +2962,7 @@ class Compiler
+@@ -2970,6 +2970,7 @@ class Compiler
      friend class UnwindInfo;
      friend class UnwindFragmentInfo;
      friend class UnwindEpilogInfo;
@@ -782,7 +782,7 @@ index 1a9e06ed52285605b2d2df2bc5ba7dc74bb28ac7..b6ab0a3aa8a18a161ae5f6fe22cc9bde
      // Fallback basic block
      // TODO-CQ: for JIT we can replace the original call with CORINFO_HELP_INITCLASS
 diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
-index 47731a4e8545d12234c0814da0c914ee020543f5..159af04ccc25d77b8d1355b4cedcb9df2810554f 100644
+index 8d81abb8a7e3ae3b09e9953bf1d3b84e1ca8d95b..b02627761b85d810064ed0f882b696cc1788156c 100644
 --- a/src/coreclr/jit/importercalls.cpp
 +++ b/src/coreclr/jit/importercalls.cpp
 @@ -1496,7 +1496,9 @@ DONE:
@@ -868,39 +868,8 @@ index 47731a4e8545d12234c0814da0c914ee020543f5..159af04ccc25d77b8d1355b4cedcb9df
              {
                  // Pop the value from the stack
                  impPopStack();
-diff --git a/src/coreclr/jit/inlinepolicy.cpp b/src/coreclr/jit/inlinepolicy.cpp
-index e599844431a78834c10eb792a571c4262a1d2fd9..ab001a39aa6ef5568ed1aaad6a65e637b4b8bc0c 100644
---- a/src/coreclr/jit/inlinepolicy.cpp
-+++ b/src/coreclr/jit/inlinepolicy.cpp
-@@ -897,7 +897,7 @@ int DefaultPolicy::DetermineCallsiteNativeSizeEstimate(CORINFO_METHOD_INFO* meth
-     // machine code, because inlined code is interpreted.
-     if (!m_HasCompiledCode)
-     {
--        callsiteSize += 400;
-+        callsiteSize += 4 * (int)JitConfig.JitInterpInlineScale();
-     }
- #endif // TARGET_INTERP
- 
-@@ -1454,7 +1454,7 @@ void ExtendedDefaultPolicy::NoteInt(InlineObservation obs, int value)
-             m_CodeSize           = static_cast<unsigned>(value);
-             unsigned maxCodeSize = static_cast<unsigned>(JitConfig.JitExtDefaultPolicyMaxIL());
- #ifdef TARGET_INTERP
--            maxCodeSize *= m_HasCompiledCode ? 1 : 2;
-+            maxCodeSize = m_HasCompiledCode ? maxCodeSize : maxCodeSize * 2 * (unsigned)JitConfig.JitInterpInlineScale() / 100;
- #endif // TARGET_INTERP
- 
-             // TODO: Enable for PgoSource::Static as well if it's not the generic profile we bundle.
-@@ -1530,7 +1530,7 @@ void ExtendedDefaultPolicy::NoteInt(InlineObservation obs, int value)
-             {
-                 unsigned bbLimit = (unsigned)JitConfig.JitExtDefaultPolicyMaxBB();
- #ifdef TARGET_INTERP
--                bbLimit *= m_HasCompiledCode ? 1 : 2;
-+                bbLimit = m_HasCompiledCode ? bbLimit : bbLimit * 2 * (unsigned)JitConfig.JitInterpInlineScale() / 100;
- #endif // TARGET_INTERP
-                 if (m_IsPrejitRoot)
-                 {
 diff --git a/src/coreclr/jit/jitconfigvalues.h b/src/coreclr/jit/jitconfigvalues.h
-index 173182e660d01c6617d5afe258d329c8f5686bec..60c98f20f976c043103eaa00b0317978f88bb31d 100644
+index 173182e660d01c6617d5afe258d329c8f5686bec..5fd8c97326109aaac725f35ab4f2b5f5123e50d2 100644
 --- a/src/coreclr/jit/jitconfigvalues.h
 +++ b/src/coreclr/jit/jitconfigvalues.h
 @@ -947,6 +947,8 @@ CONFIG_INTEGER(JitInterpOsrPoison, "JitInterpOsrPoison", 0)
@@ -912,12 +881,8 @@ index 173182e660d01c6617d5afe258d329c8f5686bec..60c98f20f976c043103eaa00b0317978
  // Convert arrays and strings to spans without a branch, see arraytospan.cpp
  CONFIG_INTEGER(JitInterpArrayToSpan, "JitInterpArrayToSpan", 1)
  // Use the instructions that swap bytes, also for integers that shifts and ORs put together from bytes
-@@ -961,8 +963,13 @@ RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMaxStub, "JitInterpInlineCompiledM
- RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMaxStruct, "JitInterpInlineCompiledMaxStruct", 16)
- RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMaxEnumerator, "JitInterpInlineCompiledMaxEnumerator", 64)
+@@ -963,6 +965,9 @@ RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMaxEnumerator, "JitInterpInlineCom
  RELEASE_CONFIG_INTEGER(JitInterpInlineCompiledMaxLeaf, "JitInterpInlineCompiledMaxLeaf", 16)
-+// Limits for inlining interpreted callees in percent. Ahead of time there is more time to compile.
-+RELEASE_CONFIG_INTEGER(JitInterpInlineScale, "JitInterpInlineScale", 100)
  #endif // defined(TARGET_INTERP)
  
 +// Ahead of time, a static readonly field can have a known type before its static constructor has set it
@@ -5420,10 +5385,10 @@ index a9b05fff0371b6f1eb75264a7f6ca636ccb08269..a96f2f095f814d7a936405bdd19e39f7
  
  #ifdef FEATURE_INLINE_TRACKING
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index fe8cc1622af5d24d2a8ccbfccdefb3e2b7d077ee..48166b2ef4937a36f05eba9ac30e32e49cbbebf0 100644
+index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5f08d499c 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
-@@ -2553,7 +2553,8 @@ static void SetFirstTarget(void** ppFirstTarget, void* pTarget, size_t* pGuessIL
+@@ -2595,7 +2595,8 @@ static void SetFirstTarget(void** ppFirstTarget, void* pTarget, size_t* pGuessIL
      }
  }
  
@@ -5433,7 +5398,7 @@ index fe8cc1622af5d24d2a8ccbfccdefb3e2b7d077ee..48166b2ef4937a36f05eba9ac30e32e4
  InterpByteCodeStart* InterpGetCodeForGuesses(MethodDesc* pMD)
  {
      STANDARD_VM_CONTRACT;
-@@ -2576,16 +2577,21 @@ InterpByteCodeStart* InterpGetCodeForGuesses(MethodDesc* pMD)
+@@ -2618,16 +2619,21 @@ InterpByteCodeStart* InterpGetCodeForGuesses(MethodDesc* pMD)
  #endif // FEATURE_METADATA_UPDATER
  
      InterpByteCodeStart* pCode = pMD->GetInterpreterCode();
@@ -5459,7 +5424,7 @@ index fe8cc1622af5d24d2a8ccbfccdefb3e2b7d077ee..48166b2ef4937a36f05eba9ac30e32e4
  {
      CONTRACTL
      {
-@@ -2595,7 +2601,7 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
+@@ -2637,7 +2643,7 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
      }
      CONTRACTL_END;
  
@@ -5468,7 +5433,7 @@ index fe8cc1622af5d24d2a8ccbfccdefb3e2b7d077ee..48166b2ef4937a36f05eba9ac30e32e4
      const int32_t* ip = pCode->GetByteCodes();
      const int32_t* end = ip + pCode->Method->codeSize;
      while (ip < end)
-@@ -2605,28 +2611,30 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
+@@ -2647,28 +2653,30 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
          {
              break; // The length of the original instruction isn't known here
          }
@@ -5505,7 +5470,7 @@ index fe8cc1622af5d24d2a8ccbfccdefb3e2b7d077ee..48166b2ef4937a36f05eba9ac30e32e4
              {
                  // The optimizer can't inline IL stubs, and it passes the target object of the delegate as `this`
                  MethodDesc* pMD = NonVirtualEntry2MethodDesc((PCODE)entryPoint);
-@@ -2634,25 +2642,75 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
+@@ -2676,25 +2684,75 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
              }
          }
  
@@ -5587,7 +5552,7 @@ index fe8cc1622af5d24d2a8ccbfccdefb3e2b7d077ee..48166b2ef4937a36f05eba9ac30e32e4
  // Lets a call site remember the bytecode of its target, unless there is none yet, or the call has to ask the MethodDesc each time
  static FORCEINLINE_NONDEBUG void RememberInterpreterCode(InterpByteCodeStart** ppCode, InterpByteCodeStart* pTargetIp)
  {
-@@ -2886,6 +2944,12 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
+@@ -2960,6 +3018,12 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
      // Only the bytecode that has suspended an async method knows the layout of its continuation
      bool isResumed = (pFrame->pParent == NULL) && pInterpreterFrame->IsResumingAsyncMethod();
      InterpMethod* pMethod = pFrame->startIp->Method;
@@ -5600,7 +5565,7 @@ index fe8cc1622af5d24d2a8ccbfccdefb3e2b7d077ee..48166b2ef4937a36f05eba9ac30e32e4
      if (!InterpreterTieringManager::OnMethodHot(pMethod, isResumed) || isResumed || (weight != INTERP_TIER_COUNT_CALL))
      {
          return ip;
-@@ -3174,15 +3238,19 @@ SWITCH_OPCODE:
+@@ -3248,15 +3312,19 @@ SWITCH_OPCODE:
                      INTOP_NEXT;
                  INTOP_CASE(INTOP_TIER_COUNT)
                  {
@@ -5640,18 +5605,10 @@ index 484b16344917137d21a644deb3915fb735c7610c..09d640c703897291a4749b8cb1802b5f
  // Undoes the combination of instructions in published bytecode, so that every instruction can have a breakpoint. Other
  // threads can run the method meanwhile. Has to be called before the method has a breakpoint, and not on two threads at once.
 diff --git a/src/coreclr/vm/interpexechandlers.h b/src/coreclr/vm/interpexechandlers.h
-index b2cbb784237db02457e4f8e5964d23f26098f0b9..f7de795409191954b548d803baffb9e93e394237 100644
+index 73ee0508cec91aded4718236b7ac8ae57bd50f1c..5ffc5290deaf66c06b37ffc568d1092c49035c66 100644
 --- a/src/coreclr/vm/interpexechandlers.h
 +++ b/src/coreclr/vm/interpexechandlers.h
-@@ -326,13 +326,19 @@ FORCEINLINE Handler* GetHandler(const char* firstHandler, uint64_t slot)
-         returnOffset = (int32_t)words2; \
-         callArgsOffset = (int32_t)(words2 >> 32);
- 
--// These start with the first slots of the instruction like a handler. All but the first need to know which opcode it was.
-+// These start with the first slots of the instruction like a handler. All but the first two need to know which opcode it was.
- #define INTOP_GOTO_CALL_WITHOUT_CODE JUMP_TO_HANDLER(CallWithoutCode)
- #define INTOP_LABEL_CALL_WITHOUT_CODE \
-     } \
+@@ -334,6 +334,12 @@ FORCEINLINE Handler* GetHandler(const char* firstHandler, uint64_t slot)
      static NOINLINE HANDLER_FUNCTION CallWithoutCode(HANDLER_PARAMETERS) \
      { \
          HANDLER_LOCALS
@@ -5661,15 +5618,15 @@ index b2cbb784237db02457e4f8e5964d23f26098f0b9..f7de795409191954b548d803baffb9e9
 +    static NOINLINE HANDLER_FUNCTION MethodIsHot(HANDLER_PARAMETERS) \
 +    { \
 +        HANDLER_LOCALS
- #define INTOP_GOTO_CALLVIRT_OR_TAIL do { READ_OPCODE; JUMP_TO_HANDLER(CallVirt); } while (0)
- #define INTOP_GOTO_CALLI_OR_TAIL do { READ_OPCODE; JUMP_TO_HANDLER(CallI); } while (0)
- #define INTOP_GOTO_CALLDELEGATE_OR_TAIL do { READ_OPCODE; JUMP_TO_HANDLER(CallDelegate); } while (0)
-@@ -364,7 +370,7 @@ FORCEINLINE Handler* GetHandler(const char* firstHandler, uint64_t slot)
+ #define INTOP_GOTO_CALLVIRT_FROM_CACHE JUMP_TO_HANDLER(CallVirtFromCache)
+ #define INTOP_LABEL_CALLVIRT_FROM_CACHE \
+     } \
+@@ -379,7 +385,7 @@ FORCEINLINE Handler* GetHandler(const char* firstHandler, uint64_t slot)
  #define OPDEF(a,b,c,d,e,f) HANDLER_SECTION HANDLER_ALIGNMENT static Handler Handler_ ## a;
  #include "intops.def"
  #undef OPDEF
--HANDLER_ALIGNMENT static Handler ExitFrameWithLocalloc, CallMethod, PrepareAndCallMethod, CallCompiledMethod, CallWithoutCode, CallVirt, CallI, CallDelegate, HandleContinuation;
-+HANDLER_ALIGNMENT static Handler ExitFrameWithLocalloc, CallMethod, PrepareAndCallMethod, CallCompiledMethod, CallWithoutCode, MethodIsHot, CallVirt, CallI, CallDelegate, HandleContinuation;
+-HANDLER_ALIGNMENT static Handler ExitFrameWithLocalloc, CallMethod, PrepareAndCallMethod, CallCompiledMethod, CallWithoutCode, CallVirt, CallVirtFromCache, CallI, CallDelegate, CallDelegateFromCache, HandleContinuation;
++HANDLER_ALIGNMENT static Handler ExitFrameWithLocalloc, CallMethod, PrepareAndCallMethod, CallCompiledMethod, CallWithoutCode, MethodIsHot, CallVirt, CallVirtFromCache, CallI, CallDelegate, CallDelegateFromCache, HandleContinuation;
  #ifdef INTERP_CALL_SHAPES
  HANDLER_ALIGNMENT static Handler CallShape;
  #endif // INTERP_CALL_SHAPES
@@ -5704,10 +5661,10 @@ index bc54ddbdeaadfaa442e0ea3ea16073064a263638..0635ed3185be460392b991df91a65782
                      CopyBytes<16>(LOCAL_VAR_ADDR(ip[1], void), (const int32_t*)ip + 2);
 diff --git a/src/coreclr/vm/interpprecompiled.cpp b/src/coreclr/vm/interpprecompiled.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf7b0a9ae715be6b72da4a40e44bbcc2015c5ebe
+index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e773662e6
 --- /dev/null
 +++ b/src/coreclr/vm/interpprecompiled.cpp
-@@ -0,0 +1,1781 @@
+@@ -0,0 +1,1790 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -5964,7 +5921,16 @@ index 0000000000000000000000000000000000000000..cf7b0a9ae715be6b72da4a40e44bbcc2
 +        uint64_t result = VolatileLoad(&pModule->m_contentChecksum);
 +        if (result == 0)
 +        {
-+            PEImageLayout* const pLayout = pModule->GetPEAssembly()->GetPEImage()->GetOrCreateLayout(PEImageLayout::LAYOUT_FLAT);
++            PEImage* const pImage = pModule->GetPEAssembly()->GetPEImage();
++            PEImageLayout* pLayout = pImage->GetOrCreateLayout(PEImageLayout::LAYOUT_FLAT);
++            PEImageLayoutHolder pFile;
++            if (pLayout->IsMapped())
++            {
++                // On Windows, the image that the OS has loaded stands for the flat layout too. Its sections are at other places
++                // than in the file, with unmapped memory between them, and it has relocations and written data.
++                pFile = pImage->CreateLayoutOfFile();
++                pLayout = pFile;
++            }
 +            const uint8_t* const pData = (const uint8_t*)pLayout->GetBase();
 +            const uint64_t size = pLayout->GetSize();
 +            const IMAGE_NT_HEADERS32* const pHeaders = pLayout->GetNTHeaders32();
@@ -7752,3 +7718,36 @@ index 5c6bd4254f9db353483a91944c2fb02effc2597d..08912fde04f6231e2e9b19b74ecfb633
              }
  
  #ifdef FEATURE_READYTORUN_AUXILIARY_MODULES
+diff --git a/src/coreclr/vm/peimage.cpp b/src/coreclr/vm/peimage.cpp
+index ffe42c1aeacda4e834a640bdd37b09ae3ed7617a..247416fde0ccf269f45d15145d3656ab9f967269 100644
+--- a/src/coreclr/vm/peimage.cpp
++++ b/src/coreclr/vm/peimage.cpp
+@@ -712,6 +712,14 @@ PTR_PEImageLayout PEImage::CreateFlatLayout()
+     return pFlatLayout;
+ }
+ 
++PEImageLayout* PEImage::CreateLayoutOfFile()
++{
++    STANDARD_VM_CONTRACT;
++
++    SimpleWriteLockHolder lock = SimpleRWLock::TakeWriteLock(m_pLayoutLock);
++    return PEImageLayout::LoadFlat(this);
++}
++
+ /* static */
+ PTR_PEImage PEImage::CreateFromByteArray(const BYTE* array, COUNT_T size)
+ {
+diff --git a/src/coreclr/vm/peimage.h b/src/coreclr/vm/peimage.h
+index d8258129164060a390fac8e29f0b0072b269c4bf..978a290616ad37bd09590a91aa865a24613168ab 100644
+--- a/src/coreclr/vm/peimage.h
++++ b/src/coreclr/vm/peimage.h
+@@ -143,6 +143,9 @@ public:
+     VMToOSInterface::MemoryMapHandle GetFileHandle();
+     // Callers already holding m_pLayoutLock pass false; external callers use the locking default.
+     HRESULT TryOpenFile(bool takeLock = false);
++
++    // The flat layout, also if the slot for it has the loaded one, see CreateLoadedLayout. The caller owns it.
++    PEImageLayout* CreateLayoutOfFile();
+ #endif
+ 
+     void GetMVID(GUID *pMvid);

@@ -43,8 +43,13 @@ def part(title, *more):
     return code, last
 
 
+code, last = part("first", "arrays-1")
+if code:  # it crashed on Windows once: the native stack
+    bad.append("arrays-1")
+    q = subprocess.run([sys.executable, "-u", str(here.parent / "bytecode-files-crash/verify.py"), "--repo", str(repo), "--phase", "crash", "--out", a.out, "--core-root", str(root), "--tests", str(tests)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print("##### crash", q.stdout.replace("RESULT:", "PART:"), sep="\n", flush=True)
 code, last = part("check")
-if code or "199 checks, 0 wrong" not in last:
+if code or "244 checks, 0 wrong" not in last:
     bad.append("check.py")
 folder = tests / "JIT/interpreter"
 code, last = part("files", "files", str(folder))
