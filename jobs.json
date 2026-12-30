@@ -1,4 +1,1 @@
-[{"task":"bytecode-files-release","arch":"x64","os":"windows-2022"},
- {"task":"bytecode-files-checked","arch":"x64","os":"windows-2022"},
- {"task":"bytecode-files-quick","arch":"x64","os":"windows-2022"},
- {"task":"bytecode-files-release","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"p9-9b-edges","arch":"x64","os":"windows-2022"}]

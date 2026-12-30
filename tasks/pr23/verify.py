@@ -286,6 +286,12 @@ if a.edges:
 
     with ThreadPoolExecutor(4) as pool:
         for n, minopts, (jit, now, old), (opt, small, failed, _) in pool.map(edge, [(n, m) for n in ("App0", "App1", "App2", "App3", "fi", "null-calls", "Prep", "Opt", "pf") for m in ("0", "1")]):
+            for title, x in (("jit", jit), ("backend", now), ("mains", old)):
+                (out / f"edges-{n}-{minopts}-{title}.txt").write_bytes(b"\n".join(x[1]) + f"\nexit code {x[0]}\n".encode())
+            before = dict(l.split(b":", 1) for l in old[1] if b":" in l)
+            unlike = [x for x, y in zip(now[1], jit[1]) if x != y and b":" in x and before.get(x.split(b":", 1)[0]) != x.split(b":", 1)[1]]
+            groups = collections.Counter(x.split(b" ")[0].split(b":")[0].decode(errors="replace").split("_")[0] for x, y in zip(now[1], jit[1]) if x != y)
+            say(f"edges {n}, JITMinOpts={minopts}: of the lines that differ from the JIT, NOT as main's interpreter: {len(unlike)} {[x.decode(errors='replace') for x in unlike[:4]]}; by kind of call {dict(groups)}")
             differ = [(x, y) for x, y in zip(now[1], jit[1]) if x != y]
             more = abs(len(now[1]) - len(jit[1]))
             say(f"edges {n}, JITMinOpts={minopts}: exit code {now[0]} (JIT {jit[0]}, main's interpreter {old[0]}), {len(now[1])} lines, different {len(differ) + more}, main's interpreter different {sum(x != y for x, y in zip(old[1], jit[1])) + abs(len(old[1]) - len(jit[1]))}, compiled {opt + small}, failed checks {failed}")
