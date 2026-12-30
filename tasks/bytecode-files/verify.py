@@ -49,7 +49,7 @@ if code:  # it crashed on Windows once: the native stack
     q = subprocess.run([sys.executable, "-u", str(here.parent / "bytecode-files-crash/verify.py"), "--repo", str(repo), "--phase", "crash", "--out", a.out, "--core-root", str(root), "--tests", str(tests)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     print("##### crash", q.stdout.replace("RESULT:", "PART:"), sep="\n", flush=True)
 code, last = part("check")
-if code or "244 checks, 0 wrong" not in last:
+if code or "269 checks, 0 wrong" not in last:
     bad.append("check.py")
 folder = tests / "JIT/interpreter"
 code, last = part("files", "files", str(folder))
@@ -106,7 +106,7 @@ for test in ("InterpreterGcLifetime", "InterpreterOptimizer_Synchronous", "Inter
 for with_files, without in (("X", "A"), ("ZB", "B")):
     new = sorted(n for (n, s), r in results.items() if s == with_files and r[0] == "Fail" and results[n, without][0] != "Fail")
     say(f"fail with files ({with_files}) and not without ({without}): {new}")
-    if [n for n in new if n not in ("InterpreterCallSites", "InterpreterGcLifetime")]:
+    if [n for n in new if n != "InterpreterCallSites"]:
         bad.append(f"new in {with_files}")
     if not total[f"{with_files} loaded"]:
         bad.append(f"nothing loaded in {with_files}")

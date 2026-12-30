@@ -5,11 +5,14 @@ CORE_ROOT  test folder with corerun, the framework and clrjit_universal_interp_*
 DOTNET     a dotnet with an SDK; it compiles the programs and runs crossgen2 (the .dotnet of the repository)
 CROSSGEN2  the crossgen2 folder of the same build, artifacts/bin/coreclr/<os>.<arch>.<configuration>/crossgen2
 --checked  the runtime is a Checked build (its files are different ones)
-Steps: programs (all folders in programs/), refuse, replace. Without a name: all of them.
+Steps: programs (all folders in programs/), refuse, replace, transitions. Without a name: all of them.
+--clrjit LIBRARY  the JIT for machine code of this platform, only needed if the one in CORE_ROOT can't run here (emulator)
 check.py ... files TREE : makes the files for all DLLs of a folder of built tests, for the quick set (settings in README.md)"""
 import collections, concurrent.futures as cf, glob, hashlib, os, platform, random, re, shutil, struct, subprocess, sys, tempfile, time
 here = os.path.dirname(os.path.abspath(__file__)); a = sys.argv[1:]; jit = None; checked = '--checked' in a
 if '--jit' in a: i = a.index('--jit'); jit = a[i + 1]; del a[i:i + 2]
+clrjit = None
+if '--clrjit' in a: i = a.index('--clrjit'); clrjit = a[i + 1]; del a[i:i + 2]
 a = [x for x in a if x != '--checked']
 if len(a) < 3: sys.exit(__doc__)
 root, dotnet, cg2, only = os.path.abspath(a[0]), a[1], os.path.abspath(a[2]), a[3:]
@@ -40,10 +43,10 @@ def compile(src, out, *more, debug=False):
     rc, o, _ = run([dotnet, csc, '-nologo', '-noconfig', '-nostdlib', '-unsafe', '-deterministic', '-langversion:preview', '-nowarn:CS0162,CS0164,CS0168,CS0219,CS0649,CS1701,CS1702,CS8632,CS8981', '-out:' + out] + (['-debug+', '-o-'] if debug else ['-o+']) + list(more) + ['-r:' + f for f in fx] + [src], tool)
     if rc: say(False, f'{out}: NOT COMPILED: ' + '; '.join(l for l in o.decode(errors='replace').splitlines() if 'error' in l)[:400])
     return rc == 0
-def precompile(dll, layout=True):
-    """NAME.ibc beside NAME.dll; returns what crossgen2 says"""
+def precompile(dll, layout=True, bubble=True):
+    """NAME.ibc beside NAME.dll; returns what crossgen2 says. bubble=False: the DLLs beside it don't belong to the version bubble"""
     d = os.path.dirname(dll); n = os.path.basename(dll)[:-4]; t = tempfile.mkdtemp(prefix='ibc')
-    refs = [x for r in (root, d) for x in ('-r', r + '/*.dll', '--inputbubbleref:' + r + '/*.dll')]
+    refs = [x for r in (root, d) for x in ('-r', r + '/*.dll', '--inputbubbleref:' + r + '/*.dll') if bubble or r == root or x[1] == 'r' or x[0] != '-']
     rc, o, e = run([dotnet, cg2, dll, '-o', f'{t}/{n}.dll'] + refs + ['--inputbubble', '--targetos', tos, '--targetarch', arch, '-O', '--jitpath', jit, '--parallelism', '1'], {**tool, **({'InterpreterLayoutChecks': '1'} if layout else {})}, limit=1800)
     text = (o + e).decode(errors='replace'); made = os.path.exists(f'{t}/{n}.ibc')
     if made: shutil.move(f'{t}/{n}.ibc', f'{d}/{n}.ibc')
@@ -117,6 +120,33 @@ def replace():
         open(ibc, 'wb').write(keep); log = d + f'/log{mode}.txt'; got = run([corerun, dll, ibc], env({**I, **F, 'InterpTieredCompilation': mode, 'InterpPrecompiledCalls': '1', 'InterpPrecompiledLog': log})); c = log_counts(log)
         say(got[:2] == want[:2] and b'overwritten, deleted' in got[2] and c['loaded'] >= 5, f'replace, InterpTieredCompilation={mode}: {c["loaded"]} loaded, {got[2].decode(errors="replace").strip()[-300:]}, exit code {got[0]}, output {"same" if got[1] == want[1] else "DIFFERENT"}')
     shutil.rmtree(d, ignore_errors=True)
+def transitions():
+    """native functions called by bytecode of files and by bytecode of the device. Not with Interpreter=*, the stubs must have machine code"""
+    d = tempfile.mkdtemp(prefix='aot-transitions-')
+    for f in os.listdir(here + '/transitions'): shutil.copy(here + '/transitions/' + f, d)
+    if not c_library(d) or not compile(d + '/Lib.cs', d + '/Lib.dll', '-target:library') or not compile(d + '/Prog.cs', d + '/Prog.dll', '-r:' + d + '/Lib.dll'): return
+    os.mkdir(d + '/r2r'); rc, o, e = run([dotnet, cg2, d + '/Lib.dll', '-o', d + '/r2r/Lib.dll', '-r', root + '/*.dll', '--targetos', tos, '--targetarch', arch, '-O', '--jitpath', clrjit or os.path.join(root, lib('clrjit'))], tool)
+    if rc or not os.path.exists(d + '/r2r/Lib.dll'): say(False, f'transitions: no machine code for Lib: {(o + e).decode(errors="replace")[-400:]}'); return
+    shutil.move(d + '/r2r/Lib.dll', d + '/Lib.dll'); P = {'InterpMode': '1', 'ProfApi_RejitOnAttach': '0'}; S = {'InterpTieredCompilation': '2', 'InterpTieringThreshold': '1'}; want = run([corerun, d + '/Prog.dll'], env({'InterpMode': '0'}), d)
+    if not say(want[0] == 100 and want[1].count(b'\n') == 2, f'transitions, machine code: exit code {want[0]}, {(want[1] + want[2]).decode(errors="replace").strip()[-300:]}'): return
+    for where, bubble in (('', None), (', Lib in the version bubble', True), (', Lib outside', False)):
+        if bubble is not None:
+            rc, made, text = precompile(d + '/Prog.dll', bubble=bubble)
+            if not made: say(False, f'transitions{where}: no file: {text[-400:]}'); continue
+        for mode, e in (('first version', {'InterpTieredCompilation': '0'}), ('optimized', S), ('optimized in the background', {'InterpTieredCompilation': '1', 'InterpTieringThreshold': '2'}), ('optimized again at the second call', {**S, 'InterpPrecompiledCalls': '1'})):
+            if bubble is None and 'again' in mode: continue
+            log = d + '/log.txt'; os.path.exists(log) and os.remove(log); got = run([corerun, d + '/Prog.dll'], env({**P, **e, **(F if bubble is not None else {}), 'InterpPrecompiledLog': log}), d); c = log_counts(log)
+            say(got[:2] == want[:2] and (bubble is None or c['loaded'] >= 5), f'transitions{where or ", without files"}, {mode}: {c["loaded"]} loaded, {c["P/Invoke stub"]} not used because of a stub' + ('' if got[:2] == want[:2] else f'; DIFFERENT: exit code {got[0]}, {(got[1] + got[2]).decode(errors="replace")[-300:]}'))
+    # a native function that the program finds itself, with a profile: the first run writes it, then a background thread uses it
+    os.mkdir(d + '/right'); shutil.copy(d + '/libunm.so', d + '/right/libunm.so')
+    if not compile(d + '/Later.cs', d + '/Later.dll'): return
+    rc, made, text = precompile(d + '/Later.dll')
+    if not made: say(False, f'transitions, library found later: no file: {text[-400:]}'); return
+    for mode, e in (('without files', {}), ('files', F)):
+        for r in ('no profile yet', 'with a profile'):
+            os.makedirs(d + '/' + mode, exist_ok=True); log = d + '/log.txt'; os.path.exists(log) and os.remove(log); got = run([corerun, d + '/Later.dll', d + '/' + mode], env({**I, **e, 'InterpTieredCompilation': '1', 'InterpPrecompiledLog': log}), d); c = log_counts(log); there = os.path.exists(f'{d}/{mode}/later.prof')
+            say(got[0] == 100 and there and (not e or c['loaded'] >= 3), f'transitions, library found later, {mode}, {r}: {c["loaded"]} loaded' + ('' if got[0] == 100 else f'; DIFFERENT: exit code {got[0]}, {(got[1] + got[2]).decode(errors="replace")[-300:]}') + ('' if there else '; no profile written'))
+    shutil.rmtree(d, ignore_errors=True)
 def refuse():
     """a file that doesn't fit is never used, and the program prints the same as without files"""
     d = tempfile.mkdtemp(prefix='aot-refuse-'); rd = lambda p: open(d + '/' + p, 'rb').read()
@@ -130,7 +160,8 @@ def refuse():
     A1, L1, a1, l1 = (rd('v1/' + x) for x in ('App.dll', 'Lib.dll', 'App.ibc', 'Lib.ibc')); A2, L2, a2, l2 = (rd('v2/' + x) for x in ('App.dll', 'Lib.dll', 'App.ibc', 'Lib.ibc')); AD, LD, ad, ld = (rd('debug/' + x) for x in ('App.dll', 'Lib.dll', 'App.ibc', 'Lib.ibc'))
     plain = {}
     def case(files, extra={}, r=None):
-        with tempfile.TemporaryDirectory(prefix='c', dir=d, ignore_cleanup_errors=True) as t:
+        t = tempfile.mkdtemp(prefix='c', dir=d)
+        try:
             for n, c in files.items():
                 if c is None: os.mkdir(t + '/' + n)
                 else:
@@ -138,6 +169,7 @@ def refuse():
             e = {**I, 'InterpTieredCompilation': '2', 'InterpTieringThreshold': '1', 'TieredCompilation': '0'}; key = files['App.dll'], files['Lib.dll'], r; cr = corerun if r is None else os.path.join(r, os.path.basename(corerun)); e2 = {**e, **extra}
             if key not in plain: plain[key] = run([cr, t + '/App.dll'], {**env(e2), 'CORE_ROOT': r or root})[:2]
             got = run([cr, t + '/App.dll'], {**env({**e2, **F, 'InterpPrecompiledLog': t + '/log.txt'}), 'CORE_ROOT': r or root}); c = log_counts(t + '/log.txt'); return got[:2] == plain[key] and got[0] == 100, c, (plain[key], got)
+        finally: shutil.rmtree(t, ignore_errors=True)
     def one(name, files, expect, **k): ok, c, o = case(files, **k); return say(ok and bool(expect(c)), f'refuse, {name}: ' + ', '.join(f'{v} {n}' for n, v in c.most_common()) + ('' if ok else f' {o}'))
     X = lambda A, L, a=None, l=None: {k: v for k, v in (('App.dll', A), ('Lib.dll', L), ('App.ibc', a), ('Lib.ibc', l)) if v is not None}
     one('everything fits', X(A1, L1, a1, l1), lambda c: c['loaded'] >= 17); one('no files', X(A1, L1), lambda c: c['loaded'] == 0); one('only the file of App', X(A1, L1, a1), lambda c: c['loaded'] >= 10)
@@ -203,4 +235,5 @@ with cf.ThreadPoolExecutor(JOBS) as ex:
         for ok, text in r: say(ok, text)
 if not only or 'refuse' in only: refuse()
 if not only or 'replace' in only: replace()
+if not only or 'transitions' in only: transitions()
 print(f'RESULT {total} checks, {bad} wrong' if total else 'NOTHING TESTED'); sys.exit(1 if bad or not total else 0)

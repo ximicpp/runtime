@@ -336,7 +336,7 @@ index b168f7dd36e0ed42da57b0757a299f1d0c7706b4..e08b29684d57e5218cab91d2ef714b96
 +#endif
 +}
 diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
-index b242584e2e45dc3a65baf8efc8c20a4b3c1baa6a..22e46040c4fa50ecb799f82f4f96b61896f5a176 100644
+index b242584e2e45dc3a65baf8efc8c20a4b3c1baa6a..3aa700940818410c2111805d0bbe83594a7cf068 100644
 --- a/src/coreclr/jit/codegeninterp.cpp
 +++ b/src/coreclr/jit/codegeninterp.cpp
 @@ -179,14 +179,54 @@ int32_t InterpCodeGen::NewDataItems(void* first, size_t size)
@@ -585,7 +585,18 @@ index b242584e2e45dc3a65baf8efc8c20a4b3c1baa6a..22e46040c4fa50ecb799f82f4f96b618
  #endif // INTERP_CALL_SHAPES
      return RegisterOperand(operand.slot, operand.size == 4);
  }
-@@ -5040,12 +5106,12 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+@@ -4939,6 +5005,10 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
+     }
+ 
+     CORINFO_METHOD_HANDLE method = call->gtCallMethHnd;
++    // All calls of a P/Invoke method must use the same instruction, see EmitCallPInvoke
++    assert((call->gtCallType != CT_USER_FUNC) || call->IsPInvoke() ||
++           ((m_compiler->info.compCompHnd->getMethodAttribs(method) & CORINFO_FLG_PINVOKE) == 0) ||
++           IsMarshaledPInvoke(method));
+     if (call->IsHelperCall())
+     {
+         if (TryEmitHelper(call, dst))
+@@ -5040,12 +5110,12 @@ void InterpCodeGen::EmitCall(GenTreeCall* call, int32_t dst)
      else if (call->IsDelegateInvoke())
      {
          Emit(isTailCall ? INTOP_CALLDELEGATE_TAIL : INTOP_CALLDELEGATE, dst, m_callArgs,
@@ -600,7 +611,7 @@ index b242584e2e45dc3a65baf8efc8c20a4b3c1baa6a..22e46040c4fa50ecb799f82f4f96b618
          Emit(isTailCall ? INTOP_CALLVIRT_TAIL : INTOP_CALLVIRT, dst, m_callArgs, methodItem, site);
      }
      else if (call->IsVirtual())
-@@ -8132,6 +8198,10 @@ void InterpCodeGen::EmitAll()
+@@ -8132,6 +8202,10 @@ void InterpCodeGen::EmitAll()
          m_blockOffset[i] = -1;
      }
  
@@ -611,7 +622,7 @@ index b242584e2e45dc3a65baf8efc8c20a4b3c1baa6a..22e46040c4fa50ecb799f82f4f96b618
      if (comp->opts.IsOSR())
      {
          EmitOsrEntry();
-@@ -9220,6 +9290,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
+@@ -9220,6 +9294,7 @@ void InterpCodeGen::BuildOutput(void** methodCodePtr, uint32_t* methodCodeSize)
                       comp->opts.IsReversePInvoke() && comp->compHasSecretStubArgument(),
                       /* isOptimized */ true, (int32_t)m_code.size(), /* tierCounter */ 0);
      method->hasCombinedInstructions = m_hasCombinedInstructions;
@@ -619,7 +630,7 @@ index b242584e2e45dc3a65baf8efc8c20a4b3c1baa6a..22e46040c4fa50ecb799f82f4f96b618
      if (!comp->opts.IsOSR())
      {
          method->pollOnEntry    = true;
-@@ -9863,6 +9934,7 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+@@ -9863,6 +9938,7 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
          m_blockPos  = new (comp, CMK_Codegen) int32_t[comp->fgBBNumMax + 1];
      }
  
@@ -5385,10 +5396,10 @@ index a9b05fff0371b6f1eb75264a7f6ca636ccb08269..a96f2f095f814d7a936405bdd19e39f7
  
  #ifdef FEATURE_INLINE_TRACKING
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5f08d499c 100644
+index b9267757059b4c00b9799fe78e533d04977b190f..26e1e9734060af89d63b9394ea65b648a6e7832e 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
-@@ -2595,7 +2595,8 @@ static void SetFirstTarget(void** ppFirstTarget, void* pTarget, size_t* pGuessIL
+@@ -2609,7 +2609,8 @@ static void SetFirstTarget(void** ppFirstTarget, void* pTarget, size_t* pGuessIL
      }
  }
  
@@ -5398,7 +5409,7 @@ index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5
  InterpByteCodeStart* InterpGetCodeForGuesses(MethodDesc* pMD)
  {
      STANDARD_VM_CONTRACT;
-@@ -2618,16 +2619,21 @@ InterpByteCodeStart* InterpGetCodeForGuesses(MethodDesc* pMD)
+@@ -2632,16 +2633,21 @@ InterpByteCodeStart* InterpGetCodeForGuesses(MethodDesc* pMD)
  #endif // FEATURE_METADATA_UPDATER
  
      InterpByteCodeStart* pCode = pMD->GetInterpreterCode();
@@ -5424,7 +5435,7 @@ index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5
  {
      CONTRACTL
      {
-@@ -2637,7 +2643,7 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
+@@ -2651,7 +2657,7 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
      }
      CONTRACTL_END;
  
@@ -5433,7 +5444,7 @@ index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5
      const int32_t* ip = pCode->GetByteCodes();
      const int32_t* end = ip + pCode->Method->codeSize;
      while (ip < end)
-@@ -2647,28 +2653,30 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
+@@ -2661,28 +2667,30 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
          {
              break; // The length of the original instruction isn't known here
          }
@@ -5470,7 +5481,7 @@ index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5
              {
                  // The optimizer can't inline IL stubs, and it passes the target object of the delegate as `this`
                  MethodDesc* pMD = NonVirtualEntry2MethodDesc((PCODE)entryPoint);
-@@ -2676,25 +2684,75 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
+@@ -2690,25 +2698,75 @@ uint32_t InterpGetGuesses(InterpByteCodeStart* pCode, ICorJitInfo::PgoInstrument
              }
          }
  
@@ -5552,7 +5563,7 @@ index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5
  // Lets a call site remember the bytecode of its target, unless there is none yet, or the call has to ask the MethodDesc each time
  static FORCEINLINE_NONDEBUG void RememberInterpreterCode(InterpByteCodeStart** ppCode, InterpByteCodeStart* pTargetIp)
  {
-@@ -2960,6 +3018,12 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
+@@ -2974,6 +3032,12 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
      // Only the bytecode that has suspended an async method knows the layout of its continuation
      bool isResumed = (pFrame->pParent == NULL) && pInterpreterFrame->IsResumingAsyncMethod();
      InterpMethod* pMethod = pFrame->startIp->Method;
@@ -5565,7 +5576,7 @@ index 24bab19196d5438ca913779e22f1363b069cac56..278de0dc50b502faeea8429aaadafad5
      if (!InterpreterTieringManager::OnMethodHot(pMethod, isResumed) || isResumed || (weight != INTERP_TIER_COUNT_CALL))
      {
          return ip;
-@@ -3248,15 +3312,19 @@ SWITCH_OPCODE:
+@@ -3262,15 +3326,19 @@ SWITCH_OPCODE:
                      INTOP_NEXT;
                  INTOP_CASE(INTOP_TIER_COUNT)
                  {
@@ -5661,10 +5672,10 @@ index bc54ddbdeaadfaa442e0ea3ea16073064a263638..0635ed3185be460392b991df91a65782
                      CopyBytes<16>(LOCAL_VAR_ADDR(ip[1], void), (const int32_t*)ip + 2);
 diff --git a/src/coreclr/vm/interpprecompiled.cpp b/src/coreclr/vm/interpprecompiled.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e773662e6
+index 0000000000000000000000000000000000000000..5e2ec9d733620f7f209133f4cfdb7b5fcf912e3d
 --- /dev/null
 +++ b/src/coreclr/vm/interpprecompiled.cpp
-@@ -0,0 +1,1790 @@
+@@ -0,0 +1,1839 @@
 +// Licensed to the .NET Foundation under one or more agreements.
 +// The .NET Foundation licenses this file to you under the MIT license.
 +
@@ -6111,6 +6122,7 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +        , m_pDictionary(NULL)
 +        , m_pComparedModules(NULL)
 +        , m_isAnyModuleChanged(false)
++        , m_hasCallsWithoutStub(false)
 +    {
 +        STANDARD_VM_CONTRACT;
 +        m_modules = new Module*[GetHeader()->moduleCount]();
@@ -6181,6 +6193,7 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +    uint32_t m_moduleSetCount;
 +    LoadedModule* m_pComparedModules; // This one and the ones behind it are unchanged, see AreLoadedModulesUnchanged
 +    bool m_isAnyModuleChanged;
++    bool m_hasCallsWithoutStub; // Whether m_symbols has a P/Invoke method that the compiler calls without its IL stub
 +
 +    static PrecompiledBytecodeFile* s_pFirst;
 +};
@@ -6635,6 +6648,14 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +    return (pDefinition == *ppOwner) ? pField : (*ppOwner)->GetFieldDescByIndex(pDefinition->GetIndexForFieldDesc(pField));
 +}
 +
++// Whether the compiler calls the native function of a P/Invoke method directly, see CEEInfo::pInvokeMarshalingRequired
++static bool IsCalledWithoutStub(MethodDesc* pMD)
++{
++    STANDARD_VM_CONTRACT;
++
++    return pMD->IsPInvoke() && !pMD->IsVarArg() && !((PInvokeMethodDesc*)pMD)->MarshalingRequired();
++}
++
 +void* PrecompiledBytecodeFile::GetSymbol(CEECodeGenInfo* pInfo, uint32_t index)
 +{
 +    STANDARD_VM_CONTRACT;
@@ -6666,7 +6687,14 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +            return ReadType(reader).AsPtr();
 +
 +        case SYMBOL_METHOD:
-+            return ReadMethod(reader);
++        {
++            MethodDesc* const pMD = ReadMethod(reader);
++            if (IsCalledWithoutStub(pMD))
++            {
++                m_hasCallsWithoutStub = true;
++            }
++            return pMD;
++        }
 +
 +        case SYMBOL_FIELD:
 +        {
@@ -6719,13 +6747,17 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +
 +        case SYMBOL_PINVOKE_TARGET:
 +        {
-+            // The compiler gets the target itself if it is known already. It is in the same place then.
 +            MethodDesc* const pMD = ReadMethod(reader);
-+            if (!pMD->IsPInvoke() || PInvoke::MarshalingRequired(pMD))
++            if (!pMD->IsPInvoke() || pInfo->pInvokeMarshalingRequired((CORINFO_METHOD_HANDLE)pMD, NULL))
 +            {
 +                return NULL; // The compiler calls an IL stub then
 +            }
-+            return &reinterpret_cast<PInvokeMethodDesc*>(pMD)->m_pPInvokeTarget;
++            // The compiler gets the target itself if it is known already. It is in the same place then. As for the compiler, this
++            // finds the target of a method with SuppressGCTransition, because the call can't do that. The background thread of
++            // ProfileOptimization doesn't get here: the program may not have set its DllImportResolver yet.
++            void* target;
++            PInvokeMethodDesc::TryGetResolvedPInvokeTarget((PInvokeMethodDesc*)pMD, &target);
++            return &((PInvokeMethodDesc*)pMD)->m_pPInvokeTarget;
 +        }
 +
 +        case SYMBOL_STATIC_FIELD_ADDRESS:
@@ -7040,6 +7072,7 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +    struct Relocation
 +    {
 +        uint32_t offset;
++        uint32_t symbol;
 +        uint8_t* value;
 +    };
 +    CQuickArray<Relocation> relocations;
@@ -7069,7 +7102,34 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +            return (kind < ARRAY_SIZE(s_reasons)) ? s_reasons[kind] : "symbol";
 +        }
 +        relocations[i].offset = position;
++        relocations[i].symbol = symbol;
 +        relocations[i].value = pValue + (((distance & 1) != 0) ? reader.ReadNumber() : 0);
++    }
++
++    // Two kinds of calls of the same native function can't be mixed. The instruction that calls it directly makes it the target of
++    // the method's call stub, and a call of the IL stub would then run it without a GC transition. crossgen2 doesn't always know
++    // that the runtime calls it directly.
++    for (uint32_t i = 0; m_hasCallsWithoutStub && (i < relocationCount); i++)
++    {
++        if (GetSymbolReader(relocations[i].symbol).ReadByte() != SYMBOL_METHOD)
++        {
++            continue;
++        }
++        MethodDesc* const pCallee = (MethodDesc*)GetSymbol(pInfo, relocations[i].symbol);
++        if (!IsCalledWithoutStub(pCallee))
++        {
++            continue;
++        }
++        bool isDirect = false;
++        for (uint32_t j = 0; !isDirect && (j < relocationCount); j++)
++        {
++            isDirect = relocations[j].value == (uint8_t*)&((PInvokeMethodDesc*)pCallee)->m_pPInvokeTarget;
++        }
++        if (!isDirect)
++        {
++            Log("P/Invoke that needs no stub", pCallee);
++            return "P/Invoke stub";
++        }
 +    }
 +
 +    struct Slot
@@ -7457,7 +7517,7 @@ index 0000000000000000000000000000000000000000..4633e98d4eccc0aed03c8f8d2be56d0e
 +#endif // FEATURE_INTERPRETER
 diff --git a/src/coreclr/vm/interpprecompiled.h b/src/coreclr/vm/interpprecompiled.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..55f1f6e8cbddada6e7db5c3dc3aed3606b40fe51
+index 0000000000000000000000000000000000000000..550052f0a871f8d7af9ca61fc67bb295e34a1d13
 --- /dev/null
 +++ b/src/coreclr/vm/interpprecompiled.h
 @@ -0,0 +1,89 @@
@@ -7518,7 +7578,7 @@ index 0000000000000000000000000000000000000000..55f1f6e8cbddada6e7db5c3dc3aed360
 +
 +    // Called for each method that has taken its bytecode from a file. Bytecode that records the targets of its calls is replaced when
 +    // the method runs often, see InterpMethod::recordsTargets. If there is no target to guess, it takes twice as many calls until the
-+    // next check, up to 32 times as many.
++    // next check, see MaxChecksWithoutTarget in interptiering.h.
 +    static void InitializeCounter(InterpMethod* pMethod)
 +    {
 +        LIMITED_METHOD_CONTRACT;
@@ -7551,7 +7611,7 @@ index 0000000000000000000000000000000000000000..55f1f6e8cbddada6e7db5c3dc3aed360
 +
 +#endif // _INTERPPRECOMPILED_H_
 diff --git a/src/coreclr/vm/interptiering.cpp b/src/coreclr/vm/interptiering.cpp
-index 0e642ca65ccdab81203d99f164f4423cc8bb5014..cf90372b44181ba3499999d79927b535c3cdd942 100644
+index 0e642ca65ccdab81203d99f164f4423cc8bb5014..490b9e27eac79b7bae31fcf29d22b904ee9e51fc 100644
 --- a/src/coreclr/vm/interptiering.cpp
 +++ b/src/coreclr/vm/interptiering.cpp
 @@ -7,6 +7,7 @@
@@ -7562,7 +7622,7 @@ index 0e642ca65ccdab81203d99f164f4423cc8bb5014..cf90372b44181ba3499999d79927b535
  #include <minipal/log.h>
  
  #ifdef TARGET_UNIX
-@@ -257,18 +258,32 @@ bool InterpreterTieringManager::OnMethodHot(InterpMethod* pMethod, bool isResume
+@@ -257,18 +258,33 @@ bool InterpreterTieringManager::OnMethodHot(InterpMethod* pMethod, bool isResume
      {
          pMethod->tierCounter = 1; // for the next patchpoint, a loop that often suspends would never get to zero there
      }
@@ -7580,11 +7640,12 @@ index 0e642ca65ccdab81203d99f164f4423cc8bb5014..cf90372b44181ba3499999d79927b535
 +    if (pMethod->recordsTargets && (pMethod->isTierCountReported == 0))
 +    {
 +        InterpByteCodeStart* pCode = pMD->GetInterpreterCode();
-+        if ((pCode == NULL) || (pCode->Method != pMethod) || !InterpHasGuess(pCode))
++        const bool isCurrent = (pCode != NULL) && (pCode->Method == pMethod);
++        if (!isCurrent || ((pMethod->checksWithoutTarget < MaxChecksWithoutTarget) && !InterpHasGuess(pCode)))
 +        {
-+            pMethod->checksWithoutTarget = min((uint8_t)(pMethod->checksWithoutTarget + 1), (uint8_t)5);
++            pMethod->checksWithoutTarget = min((uint8_t)(pMethod->checksWithoutTarget + 1), (uint8_t)MaxChecksWithoutTarget);
 +            PrecompiledBytecode::InitializeCounter(pMethod);
-+            return false; // the bytecode is optimized already, so there is nothing to gain yet
++            return false; // the bytecode is optimized already, so there is little to gain yet
 +        }
 +    }
      if ((s_osrStress != 0) || (InterlockedExchange((LONG*)&pMethod->isTierCountReported, 1) != 0))
@@ -7597,7 +7658,7 @@ index 0e642ca65ccdab81203d99f164f4423cc8bb5014..cf90372b44181ba3499999d79927b535
      {
          GCX_PREEMP();
 diff --git a/src/coreclr/vm/interptiering.h b/src/coreclr/vm/interptiering.h
-index adbd32842ad5bb58b29a41318794d2941dd79def..fb5c4c6bc681069a29c28cf59216a7b8b5ba2b84 100644
+index adbd32842ad5bb58b29a41318794d2941dd79def..3b12b8c38b5cb9056de639d8aa52243bbb202dda 100644
 --- a/src/coreclr/vm/interptiering.h
 +++ b/src/coreclr/vm/interptiering.h
 @@ -46,10 +46,16 @@ public:
@@ -7618,6 +7679,18 @@ index adbd32842ad5bb58b29a41318794d2941dd79def..fb5c4c6bc681069a29c28cf59216a7b8
      }
  
      // Whether the first compilation of the code version should count calls and loop iterations
+@@ -107,6 +113,11 @@ private:
+     // See GetNextCount
+     static const int32_t NextCallCount = 1000 * INTERP_TIER_COUNT_CALL;
+ 
++    // How often a method from a file (see InterpMethod::recordsTargets) goes on counting its calls because no call site has a guess.
++    // Then it is optimized once more in any case, because the new bytecode doesn't count: after 38,100 calls by default. Most methods
++    // are never called that often, and counting costs them less than another compilation.
++    static const uint8_t MaxChecksWithoutTarget = 6;
++
+     // More waiting methods than this, for example when an application starts, get a second worker, the helper. It exits as soon
+     // as no method waits. It must not take a core from the threads of the application, so it has a lower priority and gives up
+     // when it doesn't get a whole core. The next one starts only after the list was empty.
 diff --git a/src/coreclr/vm/jitinterface.cpp b/src/coreclr/vm/jitinterface.cpp
 index 5c6bd4254f9db353483a91944c2fb02effc2597d..08912fde04f6231e2e9b19b74ecfb633bf1b91d8 100644
 --- a/src/coreclr/vm/jitinterface.cpp
@@ -7751,3 +7824,33 @@ index d8258129164060a390fac8e29f0b0072b269c4bf..978a290616ad37bd09590a91aa865a24
  #endif
  
      void GetMVID(GUID *pMvid);
+diff --git a/src/tests/JIT/interpreter/Optimizer/InterpreterGcLifetime.cs b/src/tests/JIT/interpreter/Optimizer/InterpreterGcLifetime.cs
+index d8a8e158563a56f5fd81b3002a7f4f4fc03b724f..e5518a9d65ee8684fc4bef3fcf56f26e6a779153 100644
+--- a/src/tests/JIT/interpreter/Optimizer/InterpreterGcLifetime.cs
++++ b/src/tests/JIT/interpreter/Optimizer/InterpreterGcLifetime.cs
+@@ -787,12 +787,13 @@ public class InterpreterGcLifetime
+ 
+     private sealed class Pair
+     {
++        // Not a field of the test class: it has a static constructor. If that hasn't run yet when the method is compiled, a check
++        // is added, and the references count as used up to its slow path, which lies behind the return.
++        internal static WeakReference<Pair>? s_last;
+         internal int First, Second;
+-        internal Pair() { s_pair = new WeakReference<Pair>(this); }
++        internal Pair() { s_last = new WeakReference<Pair>(this); }
+     }
+ 
+-    private static WeakReference<Pair>? s_pair;
+-
+     [MethodImpl(Inline)]
+     private static int MakePair(int first, int second)
+     {
+@@ -806,7 +807,7 @@ public class InterpreterGcLifetime
+         GC.Collect();
+         GC.WaitForPendingFinalizers();
+         GC.Collect();
+-        return s_pair!.TryGetTarget(out _) ? 1 : 0;
++        return Pair.s_last!.TryGetTarget(out _) ? 1 : 0;
+     }
+ 
+     // The two stores become one instruction when the call is added, so the call starts earlier than the last store ended.

@@ -18919,7 +18919,7 @@ index 0000000000000000000000000000000000000000..f3e8421172d7087ec61e8c257b577937
 +
 +#endif // INTERP_CALL_SHAPES
 diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
-index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b069cac56 100644
+index 362ae35f9b7d702a925363b37950b1e19f653be7..b9267757059b4c00b9799fe78e533d04977b190f 100644
 --- a/src/coreclr/vm/interpexec.cpp
 +++ b/src/coreclr/vm/interpexec.cpp
 @@ -10,16 +10,28 @@
@@ -19113,29 +19113,126 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
              }
          }
      }
-@@ -629,6 +685,10 @@ static FORCEINLINE void InvokeCompiledMethod(MethodDesc *pMD, int8_t *pArgs, int
+@@ -305,7 +361,7 @@ void InvokeManagedMethod(MethodDesc *pMD, int8_t *pArgs, int8_t *pRet, PCODE tar
+ void InvokeUnmanagedMethod(MethodDesc *targetMethod, int8_t *pArgs, int8_t *pRet, PCODE callTarget);
+ void InvokeCalliStub(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArgs, int8_t *pRet, Object** pContinuationRet);
+ void InvokeUnmanagedCalli(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArgs, int8_t *pRet);
+-void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, int8_t *pRet, PCODE target, Object** pContinuationRet);
++void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, int8_t *pRet, PCODE target, InterpreterFrame* pInterpreterFrame);
+ InterpreterCalliCookie GetCookieForCalliSig(MetaSig metaSig, MethodDesc *pContextMD);
+ #ifdef FEATURE_PORTABLE_ENTRYPOINTS
+ InterpreterCalliCookie GetCookieForManagedMethod(MethodDesc *pMD);
+@@ -547,7 +603,8 @@ static CallStubHeader *CreateCallStubForMethod(MethodDesc *pMD, PCODE target)
+     return pResult;
+ }
+ 
+-static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE target)
++// pInterpreterFrame is the frame of the interpreted method whose call instruction needs the stub. It is NULL for other calls.
++static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE target, InterpreterFrame *pInterpreterFrame)
+ {
+     CONTRACTL
      {
-         pHeader = InvokeManagedMethodHelper(pMD, (PCODE)NULL);
+@@ -564,11 +621,22 @@ static NOINLINE CallStubHeader *InvokeManagedMethodHelper(MethodDesc *pMD, PCODE
+         return CreateCallStubForMethod(pMD, target);
      }
+ 
++    if (pInterpreterFrame != NULL)
++    {
++        // The IP of the calling method is already the return address, see PrepareInterpreterCode
++        pInterpreterFrame->SetIsPreparingCall(true);
++    }
++
+     CallStubHeader *pResult;
+     OBJECTREF keepAlive = GetKeepAliveObject(pMD);
+     GCPROTECT_BEGIN(keepAlive);
+     pResult = CreateCallStubForMethod(pMD, target);
+     GCPROTECT_END();
++
++    if (pInterpreterFrame != NULL)
++    {
++        pInterpreterFrame->SetIsPreparingCall(false);
++    }
+     return pResult;
+ }
+ 
+@@ -587,7 +655,7 @@ void InvokeManagedMethod(MethodDesc *pMD, int8_t *pArgs, int8_t *pRet, PCODE tar
+     CallStubHeader *pHeader = pMD->GetCalliCookie();
+     if (pHeader == NULL)
+     {
+-        pHeader = InvokeManagedMethodHelper(pMD, target);
++        pHeader = InvokeManagedMethodHelper(pMD, target, NULL);
+     }
+ 
+     if (target != (PCODE)NULL)
+@@ -627,7 +695,11 @@ static FORCEINLINE void InvokeCompiledMethod(MethodDesc *pMD, int8_t *pArgs, int
+     CallStubHeader *pHeader = pMD->GetCalliCookie();
+     if (UNLIKELY(pHeader == NULL))
+     {
+-        pHeader = InvokeManagedMethodHelper(pMD, (PCODE)NULL);
++        pHeader = InvokeManagedMethodHelper(pMD, (PCODE)NULL, pInterpreterFrame);
++    }
 +    if (pHeader->TryInvokeShape(pHeader->GetTarget(), pArgs, pRet))
 +    {
 +        return;
-+    }
+     }
  
      Object** pContinuationRet = pHeader->HasContinuationRet ? (Object**)pInterpreterFrame->GetContinuationPtr() : &pThreadContext->unusedContinuation;
-     pHeader->Invoke(pHeader->Routines, pArgs, pRet, pHeader->TotalStackSize, pContinuationRet);
-@@ -673,6 +733,10 @@ void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, in
+@@ -639,7 +711,7 @@ void InvokeUnmanagedMethod(MethodDesc *targetMethod, int8_t *pArgs, int8_t *pRet
+     InvokeManagedMethod(targetMethod, pArgs, pRet, callTarget, NULL);
+ }
+ 
+-static NOINLINE CallStubHeader *InvokeDelegateInvokeMethodHelper(MethodDesc *pMDDelegateInvoke)
++static NOINLINE CallStubHeader *InvokeDelegateInvokeMethodHelper(MethodDesc *pMDDelegateInvoke, InterpreterFrame *pInterpreterFrame)
+ {
+     CONTRACTL
      {
-         stubHeaderTemplate = InvokeDelegateInvokeMethodHelper(pMDDelegateInvoke);
+@@ -649,14 +721,19 @@ static NOINLINE CallStubHeader *InvokeDelegateInvokeMethodHelper(MethodDesc *pMD
      }
+     CONTRACTL_END
+ 
++    // The IP of the calling method is already the return address, see PrepareInterpreterCode
++    pInterpreterFrame->SetIsPreparingCall(true);
++
+     CallStubHeader *pResult;
+     GCX_PREEMP_REGION_BEGIN();
+     pResult = UpdateCallStubForMethod(pMDDelegateInvoke, (PCODE)pMDDelegateInvoke->GetMultiCallableAddrOfCode(CORINFO_ACCESS_ANY));
+     GCX_PREEMP_REGION_END();
++
++    pInterpreterFrame->SetIsPreparingCall(false);
+     return pResult;
+ }
+ 
+-void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, int8_t *pRet, PCODE target, Object** pContinuationRet)
++void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, int8_t *pRet, PCODE target, InterpreterFrame* pInterpreterFrame)
+ {
+     CONTRACTL
+     {
+@@ -671,7 +748,11 @@ void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, in
+     CallStubHeader *stubHeaderTemplate = pMDDelegateInvoke->GetCalliCookie();
+     if (stubHeaderTemplate == NULL)
+     {
+-        stubHeaderTemplate = InvokeDelegateInvokeMethodHelper(pMDDelegateInvoke);
++        stubHeaderTemplate = InvokeDelegateInvokeMethodHelper(pMDDelegateInvoke, pInterpreterFrame);
++    }
 +    if (stubHeaderTemplate->TryInvokeShape(target, pArgs, pRet))
 +    {
 +        return;
-+    }
+     }
  
      // CallStubHeaders encode their destination addresses in the Routines array, so they need to be
-     // copied to a local buffer before we can actually set their target address.
-@@ -726,9 +790,14 @@ void InvokeCalliStub(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArgs, in
+@@ -683,10 +764,7 @@ void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, in
+     pHeader->SetTarget(target); // The method to call
+ 
+     Object* continuationUnused = NULL;
+-    if (!pHeader->HasContinuationRet)
+-    {
+-        pContinuationRet = &continuationUnused;
+-    }
++    Object** pContinuationRet = pHeader->HasContinuationRet ? (Object**)pInterpreterFrame->GetContinuationPtr() : &continuationUnused;
+ 
+     pHeader->Invoke(pHeader->Routines, pArgs, pRet, pHeader->TotalStackSize, pContinuationRet);
+ }
+@@ -726,9 +804,14 @@ void InvokeCalliStub(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArgs, in
      }
      CONTRACTL_END
  
@@ -19151,7 +19248,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      size_t templateSize = stubHeaderTemplate->GetSize();
      uint8_t* actualCallStub = (uint8_t*)alloca(templateSize);
      memcpy(actualCallStub, stubHeaderTemplate, templateSize);
-@@ -1072,7 +1141,7 @@ static NOINLINE void InterpBreakpoint(const int32_t *ip, const InterpMethodConte
+@@ -1072,7 +1155,7 @@ static NOINLINE void InterpBreakpoint(const int32_t *ip, const InterpMethodConte
              // ResumeAfterCatchException.
              if ((GetIP(&ctx) != (PCODE)ip) || (GetSP(&ctx) != (DWORD64)pFrame))
              {
@@ -19160,7 +19257,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
              }
  
              // No SetIP change — restore the bypass so the original opcode runs once.
-@@ -1083,8 +1152,34 @@ static NOINLINE void InterpBreakpoint(const int32_t *ip, const InterpMethodConte
+@@ -1083,8 +1166,34 @@ static NOINLINE void InterpBreakpoint(const int32_t *ip, const InterpMethodConte
  }
  #endif // DEBUGGING_SUPPORTED
  
@@ -19196,7 +19293,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
  // Object references in interpreter stack slots are reported to the GC through the interpreter's GC
  // info and are copied, overwritten and reused without the native OBJECTREF lifecycle. The checked
-@@ -1211,40 +1306,136 @@ static_assert(USE_INSTRUCTION_CLASSES || !USE_HANDLER_FUNCTIONS, "Combinations n
+@@ -1211,40 +1320,136 @@ static_assert(USE_INSTRUCTION_CLASSES || !USE_HANDLER_FUNCTIONS, "Combinations n
  #define INTOP_DISPATCH(op) opcode = (uint32_t)(op); goto SWITCH_OPCODE
  #endif // USE_COMPUTED_GOTO
  #define INTOP_NEXT INTOP_DISPATCH(ip[0])
@@ -19340,7 +19437,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
              INTOP_NEXT; \
          } \
      } while (0)
-@@ -1256,23 +1447,43 @@ static_assert(USE_INSTRUCTION_CLASSES || !USE_HANDLER_FUNCTIONS, "Combinations n
+@@ -1256,23 +1461,43 @@ static_assert(USE_INSTRUCTION_CLASSES || !USE_HANDLER_FUNCTIONS, "Combinations n
  #define INTOP_EXIT_FRAME_NO_LOCALLOC \
      do \
      { \
@@ -19391,7 +19488,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  static OBJECTREF CreateMultiDimArray(MethodTable* arrayClass, int8_t* stack, int32_t dimsOffset, int numArgs)
  {
      int32_t* dims = (int32_t*)alloca(numArgs * sizeof(int32_t));
-@@ -1285,25 +1496,26 @@ static OBJECTREF CreateMultiDimArray(MethodTable* arrayClass, int8_t* stack, int
+@@ -1285,25 +1510,26 @@ static OBJECTREF CreateMultiDimArray(MethodTable* arrayClass, int8_t* stack, int
      return AllocateArrayEx(arrayClass, dims, numArgs);
  }
  
@@ -19432,7 +19529,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      }
  
  #ifdef FEATURE_PORTABLE_ENTRYPOINTS
-@@ -1319,6 +1531,342 @@ template <typename THelper> static THelper GetPossiblyIndirectHelper(const Inter
+@@ -1319,6 +1545,342 @@ template <typename THelper> static THelper GetPossiblyIndirectHelper(const Inter
      return (THelper)addr;
  }
  
@@ -19775,7 +19872,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  // Floating-point to integer conversions saturate at the destination type's range. NaN maps to 0.
  template <typename TResult, typename TIntermediate> static FORCEINLINE TResult ConvertFloatingPoint(double src)
  {
-@@ -1582,17 +2130,23 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1582,17 +2144,23 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
  
      // This construct ensures that the InterpreterFrame is always stored at a higher address than the
      // InterpMethodContextFrame. This is important for the stack walking code.
@@ -19802,7 +19899,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
      CONTINUATIONREF contRef = (CONTINUATIONREF)ObjectToOBJECTREF(cont);
      if (contRef == NULL)
-@@ -1606,6 +2160,7 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1606,6 +2174,7 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
      // All the incoming args and locals should be zeroed out, except for the continuation argument
      InterpMethod *pMethod = pSuspendData->methodStartIP->Method;
  
@@ -19810,7 +19907,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      frames.interpMethodContextFrame.startIp = pSuspendData->methodStartIP;
      frames.interpMethodContextFrame.pStack = sp;
  
-@@ -1636,10 +2191,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1636,10 +2205,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
  
      frames.interpMethodContextFrame.pRetVal = (int8_t*)returnValueLocation;
  
@@ -19821,7 +19918,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      InterpExecMethod(&frames.interpreterFrame, &frames.interpMethodContextFrame, threadContext);
  
      if (frames.interpreterFrame.GetContinuation() == NULL)
-@@ -1665,8 +2216,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
+@@ -1665,8 +2230,6 @@ extern "C" ContinuationObject* AsyncHelpers_ResumeInterpreterContinuationWorker(
          }
      }
  
@@ -19830,7 +19927,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      contRef = (CONTINUATIONREF)frames.interpreterFrame.GetContinuation();
      frames.interpreterFrame.Pop();
  
-@@ -1767,15 +2316,30 @@ static MethodDesc* ResolveOpenVirtualDelegateTarget(DELEGATEREF delegateObj, Obj
+@@ -1767,15 +2330,30 @@ static MethodDesc* ResolveOpenVirtualDelegateTarget(DELEGATEREF delegateObj, Obj
      return ResolveVirtualCallTarget(pDeclMD, pThisObj, pThisObj->GetMethodTable());
  }
  
@@ -19863,7 +19960,16 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      // Reuse current stack frame. We discard the call insn's returnOffset because it's not important and tail calls are
      //  required to be followed by a ret, so we know nothing is going to read from stack[returnOffset] after the call.
      pFrame->ReInit(pFrame->pParent, targetIp, pFrame->pRetVal, pFrame->pStack);
-@@ -1930,15 +2494,28 @@ static const char* s_firstHandler; // the one with the lowest address
+@@ -1867,7 +2445,7 @@ static NOINLINE void PrepareCall(MethodDesc* targetMethod, InterpMethodContextFr
+ #ifndef TARGET_WASMARCH
+     if (targetMethod->GetCalliCookie() == NULL)
+     {
+-        InvokeManagedMethodHelper(targetMethod, (PCODE)NULL);
++        InvokeManagedMethodHelper(targetMethod, (PCODE)NULL, pInterpreterFrame);
+     }
+ #endif // !TARGET_WASMARCH
+ }
+@@ -1930,15 +2508,28 @@ static const char* s_firstHandler; // the one with the lowest address
  static int32_t s_opcodeSlots[INTOP_LAST];
  
  static void InitializeOpcodeSlots();
@@ -19892,7 +19998,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  }
  
  int32_t InterpEncodeOpcode(InterpOpcode opcode)
-@@ -1959,6 +2536,12 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
+@@ -1959,6 +2550,12 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
  {
      LIMITED_METHOD_CONTRACT;
  
@@ -19905,7 +20011,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  #if USE_HANDLER_FUNCTIONS || defined(_DEBUG)
      // Otherwise, the optimizer comes from a build with other optimization settings, see INTERP_USE_HANDLER_FUNCTIONS
      _ASSERTE(USE_HANDLER_FUNCTIONS || !pCode->Method->hasCombinedInstructions);
-@@ -1969,14 +2552,271 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
+@@ -1969,14 +2566,271 @@ void InterpEncodeOpcodes(InterpByteCodeStart* pCode)
      {
          InterpOpcode opcode = (InterpOpcode)*ip;
          _ASSERTE((uint32_t)opcode < INTOP_LAST);
@@ -20177,7 +20283,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
  {
      LIMITED_METHOD_CONTRACT;
-@@ -1988,6 +2828,16 @@ static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
+@@ -1988,6 +2842,16 @@ static InterpOpcode GetFirstInstruction(InterpOpcode opcode)
              return INTOP_ ## first;
  #include "interpcombinations.def"
  #undef INTERP_COMBINATION
@@ -20194,7 +20300,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
          default:
              return opcode;
      }
-@@ -2005,21 +2855,26 @@ void InterpSeparateInstructions(InterpByteCodeStart* pCode)
+@@ -2005,21 +2869,26 @@ void InterpSeparateInstructions(InterpByteCodeStart* pCode)
      }
  
      // Only the first opcode of a combination differs from the separate instructions, and both ways do the same. So it
@@ -20232,7 +20338,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      pCode->Method->hasCombinedInstructions = false;
  #else
      _ASSERTE(!pCode->Method->hasCombinedInstructions);
-@@ -2102,8 +2957,10 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
+@@ -2102,8 +2971,10 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
      WRAPPER_NO_CONTRACT;
  
      pFrame->ip = ip;
@@ -20244,10 +20350,19 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      {
          return ip;
      }
-@@ -2128,18 +2985,62 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
-     return ip;
- }
- 
+@@ -2121,25 +2992,69 @@ static NOINLINE const int32_t* OnMethodHot(InterpreterFrame* pInterpreterFrame,
+     int8_t* pFrameEnd = pFrame->pStack + pNewCode->Method->allocaSize;
+     if (UNLIKELY(!pThreadContext->EnsureStack(pFrameEnd)))
+     {
+-        HandleInterpreterStackOverflow(pInterpreterFrame);
+-        UNREACHABLE();
++        HandleInterpreterStackOverflow(pInterpreterFrame);
++        UNREACHABLE();
++    }
++    pThreadContext->pStackPointer = pFrameEnd;
++    return ip;
++}
++
 +// Called when a patchpoint finds that the method runs its loops often. If there is optimized bytecode for an entry at this
 +// loop, the frame continues with it (on-stack replacement). Returns the address of the instruction that follows.
 +static NOINLINE const int32_t* OnLoopHot(InterpMethodContextFrame* pFrame, InterpThreadContext* pThreadContext, const int32_t* ip)
@@ -20286,9 +20401,11 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
 +        memset(pFrame->pStack + pMethod->entryZeroStart, 0, pMethod->entryZeroSize);
 +        pFrame->ip = ip;
 +        InterpHandleThreadTrap();
-+    }
-+}
-+
+     }
+-    pThreadContext->pStackPointer = pFrameEnd;
+-    return ip;
+ }
+ 
  static FORCEINLINE void ZeroSlots(int8_t* start, int32_t count)
  {
      LIMITED_METHOD_CONTRACT;
@@ -20313,7 +20430,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  }
  
  static FORCEINLINE float FloatFromBits(int32_t bits)
-@@ -2192,6 +3093,11 @@ static const int32_t* StartFirstFrame(InterpreterFrame* pInterpreterFrame, Inter
+@@ -2192,6 +3107,11 @@ static const int32_t* StartFirstFrame(InterpreterFrame* pInterpreterFrame, Inter
          // so that GC doesn't pick garbage in variables that were not yet written to.
          memset(pFrame->pStack, 0, pMethod->allocaSize);
      }
@@ -20325,7 +20442,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      return ip;
  }
  
-@@ -2237,7 +3143,7 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
+@@ -2237,7 +3157,7 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
  
      ip = StartFirstFrame(pInterpreterFrame, pFrame, pThreadContext, pExceptionClauseArgs);
      stack = pFrame->pStack;
@@ -20334,7 +20451,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
      // Calls from a frame at or below this address start another InterpExecMethod. It depends on the calling frame only, not on
      // whether that already has a next one: INTOP_CALL_FINALLY can add a frame here too. A P/Invoke method is the exception,
-@@ -2256,6 +3162,9 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
+@@ -2256,6 +3176,9 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
      bool frameNeedsTailcallUpdate;
      bool isGenericContinuation;
      MethodDesc* targetMethod;
@@ -20344,7 +20461,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
      uint32_t opcode;
  
  MAIN_LOOP:
-@@ -2331,7 +3240,7 @@ SWITCH_OPCODE:
+@@ -2331,7 +3254,7 @@ SWITCH_OPCODE:
                      INTOP_NEXT;
  #endif // DEBUGGING_SUPPORTED
                  INTOP_CASE(INTOP_INITLOCALS)
@@ -20353,7 +20470,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      ip += 3;
                      INTOP_NEXT;
                  INTOP_CASE(INTOP_NOP) // only the optimizing compiler leaves these in the bytecode
-@@ -2340,20 +3249,41 @@ SWITCH_OPCODE:
+@@ -2340,20 +3263,41 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_TIER_COUNT)
                  {
                      int32_t weight = ip[1];
@@ -20398,7 +20515,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  #ifndef FEATURE_PORTABLE_ENTRYPOINTS
                  INTOP_CASE(INTOP_STORESTUBCONTEXT)
                  {
-@@ -2373,38 +3303,53 @@ SWITCH_OPCODE:
+@@ -2373,38 +3317,53 @@ SWITCH_OPCODE:
                      ip += 4;
                      INTOP_NEXT;
                  INTOP_CASE(INTOP_LDPTR)
@@ -20471,7 +20588,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      INTOP_EXIT_FRAME;
                  INTOP_CASE(INTOP_RET_VOID_LOCALLOC)
                      INTOP_EXIT_FRAME;
-@@ -2419,7 +3364,7 @@ SWITCH_OPCODE:
+@@ -2419,7 +3378,7 @@ SWITCH_OPCODE:
                      INTOP_NEXT;
  
                  INTOP_CASE(INTOP_MOV_VT)
@@ -20480,7 +20597,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      ip += 4;
                      INTOP_NEXT;
  
-@@ -2729,7 +3674,7 @@ SWITCH_OPCODE:
+@@ -2729,7 +3688,7 @@ SWITCH_OPCODE:
  
                      uint32_t* flag = reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(static_cast<uint32_t>(ip[1])));
                      if (flag != nullptr && VolatileLoad(flag) != 0)
@@ -20489,7 +20606,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      ip += 2;
                      INTOP_NEXT;
                  }
-@@ -2759,19 +3704,19 @@ SWITCH_OPCODE:
+@@ -2759,19 +3718,19 @@ SWITCH_OPCODE:
  
  #if defined(TARGET_BROWSER) && defined(PERFTRACING_DISABLE_THREADS)
                  INTOP_CASE(INTOP_PROF_ENTER)
@@ -20512,7 +20629,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      ip += 2;
                      INTOP_NEXT;
  
-@@ -3013,7 +3958,7 @@ SWITCH_OPCODE:
+@@ -3013,7 +3972,7 @@ SWITCH_OPCODE:
                  {
                      char *src = LOCAL_VAR(ip[2], char*);
                      NULL_CHECK_SMALL(src);
@@ -20521,7 +20638,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      ip += 5;
                      INTOP_NEXT;
                  }
-@@ -3022,13 +3967,13 @@ SWITCH_OPCODE:
+@@ -3022,13 +3981,13 @@ SWITCH_OPCODE:
                  {
                      char *dest = LOCAL_VAR(ip[1], char*);
                      NULL_CHECK_SMALL(dest);
@@ -20537,7 +20654,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      char *dest = LOCAL_VAR(ip[1], char*);
                      NULL_CHECK_SMALL(dest);
                      CopyValueClassUnchecked(dest + ip[3], LOCAL_VAR_ADDR(ip[2], void), pMT);
-@@ -3045,14 +3990,14 @@ SWITCH_OPCODE:
+@@ -3045,14 +4004,14 @@ SWITCH_OPCODE:
                  }
                  INTOP_CASE(INTOP_CALL_HELPER_P_P)
                  {
@@ -20555,7 +20672,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass argument to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg;
-@@ -3078,11 +4023,11 @@ SWITCH_OPCODE:
+@@ -3078,11 +4037,11 @@ SWITCH_OPCODE:
                      void* helperArg = LOCAL_VAR(ip[2], void*);
  
                      MethodDesc *pILTargetMethod = NULL;
@@ -20569,7 +20686,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass argument to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg;
-@@ -3126,15 +4071,15 @@ SWITCH_OPCODE:
+@@ -3126,15 +4085,15 @@ SWITCH_OPCODE:
  
                  INTOP_CASE(INTOP_CALL_HELPER_P_PS)
                  {
@@ -20588,7 +20705,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3156,14 +4101,14 @@ SWITCH_OPCODE:
+@@ -3156,14 +4115,14 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_CALL_HELPER_P_SP)
                  {
                      void* helperArg1 = LOCAL_VAR(ip[2], void*);
@@ -20606,7 +20723,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3187,15 +4132,15 @@ SWITCH_OPCODE:
+@@ -3187,15 +4146,15 @@ SWITCH_OPCODE:
                      // DoGenericLookup can throw and trigger a GC. Its exceptions mark this frame faulting, so for them
                      // the ip is not adjusted and has to be the start of this instruction.
                      pFrame->ip = ip;
@@ -20625,7 +20742,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass argument to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg;
-@@ -3216,16 +4161,16 @@ SWITCH_OPCODE:
+@@ -3216,16 +4175,16 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_CALL_HELPER_P_GS)
                  {
                      pFrame->ip = ip;
@@ -20645,7 +20762,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3247,16 +4192,16 @@ SWITCH_OPCODE:
+@@ -3247,16 +4206,16 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_CALL_HELPER_P_GA)
                  {
                      pFrame->ip = ip;
@@ -20665,7 +20782,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3277,15 +4222,15 @@ SWITCH_OPCODE:
+@@ -3277,15 +4236,15 @@ SWITCH_OPCODE:
  
                  INTOP_CASE(INTOP_CALL_HELPER_P_PA)
                  {
@@ -20684,7 +20801,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3306,17 +4251,17 @@ SWITCH_OPCODE:
+@@ -3306,17 +4265,17 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_CALL_HELPER_V_AGS)
                  {
                      pFrame->ip = ip;
@@ -20705,7 +20822,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3338,15 +4283,15 @@ SWITCH_OPCODE:
+@@ -3338,15 +4297,15 @@ SWITCH_OPCODE:
                  INTOP_CASE(INTOP_CALL_HELPER_V_APS)
                  {
                      void* helperArg1 = LOCAL_VAR_ADDR(ip[1], void*);
@@ -20724,7 +20841,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3371,11 +4316,11 @@ SWITCH_OPCODE:
+@@ -3371,11 +4330,11 @@ SWITCH_OPCODE:
                      void* helperArg2 = LOCAL_VAR_ADDR(ip[2], void*);
  
                      MethodDesc *pILTargetMethod = NULL;
@@ -20738,7 +20855,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3397,11 +4342,11 @@ SWITCH_OPCODE:
+@@ -3397,11 +4356,11 @@ SWITCH_OPCODE:
                      void* helperArg1 = LOCAL_VAR(ip[1], void*);
                      void* helperArg2 = LOCAL_VAR(ip[2], void*);
                      MethodDesc *pILTargetMethod = NULL;
@@ -20753,7 +20870,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3425,11 +4370,11 @@ SWITCH_OPCODE:
+@@ -3425,11 +4384,11 @@ SWITCH_OPCODE:
                      void* helperArg2 = LOCAL_VAR(ip[2], void*);
                      void* helperArg3 = LOCAL_VAR(ip[3], void*);
                      MethodDesc *pILTargetMethod = NULL;
@@ -20768,7 +20885,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass arguments to the target method
                          LOCAL_VAR(callArgsOffset, void*) = helperArg1;
-@@ -3453,18 +4398,60 @@ SWITCH_OPCODE:
+@@ -3453,18 +4412,60 @@ SWITCH_OPCODE:
                      INTOP_GOTO(CALLVIRT_OR_TAIL);
                  INTOP_CASE(INTOP_CALLVIRT)
                  {
@@ -20833,7 +20950,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                              ip += 5;
                              INTOP_GOTO(CALL_INTERP_METHOD);
                          }
-@@ -3479,7 +4466,7 @@ INTOP_LABEL(CALLVIRT_OR_TAIL)
+@@ -3479,7 +4480,7 @@ INTOP_LABEL(CALLVIRT_OR_TAIL)
                      callArgsOffset = ip[2];
                      methodSlot = ip[3];
  
@@ -20842,7 +20959,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      Object *pThisObj = LOCAL_VAR(callArgsOffset, Object*);
                      NULL_CHECK(pThisObj);
-@@ -3488,18 +4475,21 @@ INTOP_LABEL(CALLVIRT_OR_TAIL)
+@@ -3488,18 +4489,21 @@ INTOP_LABEL(CALLVIRT_OR_TAIL)
  
                      // Interpreter-FIXME: It would be nice to have these caches initialized at compile time instead
                      // Obtain the cached dispatch token or initialize it
@@ -20869,7 +20986,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      }
  
                      // Try cache lookup first
-@@ -3549,7 +4539,7 @@ INTOP_LABEL(CALLI_OR_TAIL)
+@@ -3549,7 +4553,7 @@ INTOP_LABEL(CALLI_OR_TAIL)
                      int32_t calliCookie = ip[4];
                      int32_t flags = ip[5];
  
@@ -20878,7 +20995,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      ip += 6;
  
                      // Save current execution state for when we return from called method
-@@ -3558,6 +4548,17 @@ INTOP_LABEL(CALLI_OR_TAIL)
+@@ -3558,6 +4562,17 @@ INTOP_LABEL(CALLI_OR_TAIL)
                      PCODE calliFunctionPointer = LOCAL_VAR(calliFunctionPointerVar, PCODE);
                      _ASSERTE(calliFunctionPointer);
  
@@ -20896,7 +21013,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      if (flags & (int32_t)CalliFlags::PInvoke)
                      {
                          if (flags & (int32_t)CalliFlags::SuppressGCTransition)
-@@ -3579,7 +4580,7 @@ INTOP_LABEL(CALLI_OR_TAIL)
+@@ -3579,7 +4594,7 @@ INTOP_LABEL(CALLI_OR_TAIL)
  
                          // The shuffle thunk's 'this' is the delegate.
                          DELEGATEREF delegateObj = (DELEGATEREF)LOCAL_VAR_OBJREF(0);
@@ -20905,7 +21022,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          _ASSERTE(delegateObj != NULL && delegateObj->GetMethodPtrAux() == calliFunctionPointer);
                          Object *pThisObj = *(Object**)callArgsAddress;
                          NULL_CHECK(pThisObj);
-@@ -3650,10 +4651,10 @@ INTOP_LABEL(CALLI_OR_TAIL)
+@@ -3650,14 +4665,22 @@ INTOP_LABEL(CALLI_OR_TAIL)
                      int32_t flags = ip[5];
  
                      ip += 6;
@@ -20919,7 +21036,19 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      // Save current execution state for when we return from called method
                      pFrame->ip = ip;
-@@ -3676,18 +4677,102 @@ INTOP_LABEL(CALLI_OR_TAIL)
+ 
++#ifndef TARGET_WASMARCH
++                    if (UNLIKELY(targetMethod->GetCalliCookie() == NULL))
++                    {
++                        // Creating the call stub can throw. The exception belongs to the call instruction of this frame.
++                        InvokeManagedMethodHelper(targetMethod, callTarget, pInterpreterFrame);
++                    }
++#endif // !TARGET_WASMARCH
++
+                     if (flags & (int32_t)PInvokeCallFlags::SuppressGCTransition)
+                     {
+                         InvokeUnmanagedMethod(targetMethod, callArgsAddress, returnValueAddress, callTarget);
+@@ -3676,18 +4699,102 @@ INTOP_LABEL(CALLI_OR_TAIL)
                  INTOP_CASE(INTOP_CALLDELEGATE)
                  {
  #ifndef FEATURE_PORTABLE_ENTRYPOINTS
@@ -21023,7 +21152,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                              LOCAL_VAR(callArgsOffset, Object*) = OBJECTREFToObject(pDelegate->GetTarget());
                              ip += 5;
                              INTOP_GOTO(CALL_INTERP_METHOD);
-@@ -3715,9 +4800,13 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3715,9 +4822,13 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                      NULL_CHECK(delegateObj);
                      PCODE targetAddress = delegateObj->GetMethodPtr();
                      DelegateEEClass *pDelClass = (DelegateEEClass*)delegateObj->GetMethodTable()->GetClass();
@@ -21039,7 +21168,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          // This implies that we're using a delegate shuffle thunk to strip off the first parameter to the method
                          // and call the actual underlying method. We allow for tail-calls to work and for greater efficiency in the
                          // interpreter by skipping the shuffle thunk and calling the actual target method directly.
-@@ -3725,16 +4814,25 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3725,16 +4836,25 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
  
                          // Detect open virtual dispatch scenario
                          bool isOpenVirtual = false;
@@ -21073,7 +21202,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          if (isOpenVirtual)
                          {
-@@ -3744,21 +4842,21 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3744,21 +4864,21 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                          }
                          else
                          {
@@ -21102,7 +21231,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          // Compiled code is called through the shuffle thunk below, and so is an interpreted method when the frames
                          // take INTERP_FRAME_LIST_SIZE. The caller reports the arguments at their old places until the call returns,
                          // so they must not move.
-@@ -3779,17 +4877,29 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3779,39 +4899,63 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                      OBJECTREF targetMethodObj = LOCAL_VAR(callArgsOffset, DelegateObject*)->GetTarget();
                      SET_LOCAL_VAR_OBJREF(callArgsOffset, targetMethodObj);
  
@@ -21138,7 +21267,11 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      int8_t* callArgsAddress = LOCAL_VAR_ADDR(callArgsOffset, int8_t);
  
                      // Save current execution state for when we return from called method
-@@ -3800,18 +4910,30 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+                     pFrame->ip = ip;
+ 
+-                    InvokeDelegateInvokeMethod(targetMethod, callArgsAddress, returnValueAddress, targetAddress, pInterpreterFrame->GetContinuationPtr());
++                    InvokeDelegateInvokeMethod(targetMethod, callArgsAddress, returnValueAddress, targetAddress, pInterpreterFrame);
+                     INTOP_NEXT;
                  }
  
                  INTOP_CASE(INTOP_CALL)
@@ -21171,7 +21304,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          INTOP_ENTER_METHOD(pTargetIp, LOCAL_VAR_ADDR(callArgsOffset, int8_t), LOCAL_VAR_ADDR(returnOffset, int8_t));
                      }
                      INTOP_GOTO(PREPARE_AND_CALL_METHOD);
-@@ -3819,26 +4941,17 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
+@@ -3819,26 +4963,17 @@ INTOP_LABEL(CALLDELEGATE_OR_TAIL)
                  INTOP_CASE(INTOP_CALL_TAIL)
                      returnOffset = ip[1];
                      callArgsOffset = ip[2];
@@ -21201,7 +21334,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  INTOP_LABEL(CALL_OR_TAILCALL_INTERP_METHOD)
                  {
                      InterpByteCodeStart* pTargetIp = targetMethod->GetInterpreterCodeOrPoison();
-@@ -3860,6 +4973,14 @@ INTOP_LABEL(CALL_COMPILED_METHOD)
+@@ -3860,6 +4995,14 @@ INTOP_LABEL(CALL_COMPILED_METHOD)
                      InvokeCompiledMethod(targetMethod, LOCAL_VAR_ADDR(callArgsOffset, int8_t), LOCAL_VAR_ADDR(returnOffset, int8_t), pInterpreterFrame, pThreadContext);
                      INTOP_NEXT;
                  }
@@ -21216,7 +21349,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  #if !USE_HANDLER_FUNCTIONS
  PREPARE_AND_CALL_METHOD:
                      frameNeedsTailcallUpdate = false;
-@@ -3885,9 +5006,9 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3885,9 +5028,9 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                      if (UNLIKELY(frameNeedsTailcallUpdate))
                      {
  #if defined(TARGET_BROWSER) && defined(PERFTRACING_DISABLE_THREADS)
@@ -21228,7 +21361,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          UpdateFrameForTailCall(pFrame, targetIp, callArgsAddress);
                      }
                      else
-@@ -3908,18 +5029,19 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3908,18 +5051,19 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                      }
  
                      // Set execution state for the new frame
@@ -21252,7 +21385,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      INTOP_NEXT;
                  }
                  INTOP_CASE(INTOP_NEWOBJ_GENERIC)
-@@ -3928,7 +5050,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3928,7 +5072,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                      returnOffset = ip[1];
                      callArgsOffset = ip[2];
                      methodSlot = ip[4];
@@ -21261,7 +21394,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      MethodTable *pMTNewObj = (MethodTable*)DoGenericLookup(LOCAL_VAR(ip[3], void*), pLookup);
  
                      OBJECTREF objRef = AllocateObject(pMTNewObj);
-@@ -3948,7 +5070,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3948,7 +5092,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                      callArgsOffset = ip[2];
                      methodSlot = ip[3];
  
@@ -21270,7 +21403,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      // This is return value
                      SET_LOCAL_VAR_OBJREF(returnOffset, objRef);
-@@ -3961,14 +5083,14 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3961,14 +5105,14 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                  INTOP_CASE(INTOP_NEWMDARR)
                  {
                      pFrame->ip = ip;
@@ -21287,7 +21420,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      MethodTable *pMTArray = (MethodTable*)DoGenericLookup(LOCAL_VAR(ip[3], void*), pLookup);
  
                      SET_LOCAL_VAR_OBJREF(ip[1], CreateMultiDimArray(pMTArray, stack, ip[2], ip[5]));
-@@ -3996,7 +5118,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -3996,7 +5140,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                  {
                      void* dst = LOCAL_VAR(ip[1], void*);
                      NULL_CHECK_SMALL(dst);
@@ -21296,7 +21429,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      ip += 3;
                      INTOP_NEXT;
                  }
-@@ -4036,7 +5158,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -4036,7 +5180,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                          {
                              INTERP_THROW(kOutOfMemoryException);
                          }
@@ -21305,7 +21438,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          {
                              memset(pMemory, 0, len);
                          }
-@@ -4083,14 +5205,14 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -4083,14 +5227,14 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                  {
                      int dreg = ip[1];
                      int sreg = ip[2];
@@ -21323,7 +21456,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          returnOffset = dreg;
  
                          // Pass arguments to the target method
-@@ -4111,7 +5233,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -4111,7 +5255,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                  }
                  INTOP_CASE(INTOP_UNBOX_END)
                  {
@@ -21332,7 +21465,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      void *dest = LOCAL_VAR_ADDR(ip[1], void);
                      void *src = LOCAL_VAR(ip[2], void*);
                      NULL_CHECK(dest);
-@@ -4125,16 +5247,16 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -4125,16 +5269,16 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                      pFrame->ip = ip;
                      int dreg = ip[1];
                      int sreg = ip[3];
@@ -21352,7 +21485,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                          returnOffset = dreg;
  
                          // Pass arguments to the target method
-@@ -4156,7 +5278,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -4156,7 +5300,7 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                  INTOP_CASE(INTOP_UNBOX_END_GENERIC)
                  {
                      pFrame->ip = ip;
@@ -21361,7 +21494,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      MethodTable *pMT = (MethodTable*)DoGenericLookup(LOCAL_VAR(ip[2], void*), pLookup);
                      void *dest = LOCAL_VAR_ADDR(ip[1], void);
                      void *src = LOCAL_VAR(ip[3], void*);
-@@ -4171,8 +5293,8 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -4171,8 +5315,8 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                      pFrame->ip = ip;
                      int32_t length = LOCAL_VAR(ip[2], int32_t);
  
@@ -21372,7 +21505,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      Object* arr = Call_HELPER_FTN_NEWARR(helper, arrayClsHnd, (intptr_t)length);
                      LOCAL_VAR(ip[1], Object*) = arr;
-@@ -4185,10 +5307,10 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
+@@ -4185,10 +5329,10 @@ INTOP_LABEL(PREPARE_AND_CALL_OR_TAILCALL_METHOD)
                      pFrame->ip = ip;
                      int32_t length = LOCAL_VAR(ip[3], int32_t);
  
@@ -21385,7 +21518,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      Object* arr = Call_HELPER_FTN_NEWARR(helper, arrayClsHnd, (intptr_t)length);
                      LOCAL_VAR(ip[1], Object*) = arr;
-@@ -4400,7 +5522,7 @@ do {                                                                           \
+@@ -4400,7 +5544,7 @@ do {                                                                           \
                      uint8_t* pData = arr->GetDataPtr();
                      size_t elemSize = ip[4];
                      void* elemAddr = pData + idx * elemSize;
@@ -21394,7 +21527,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      CopyValueClassUnchecked(elemAddr, LOCAL_VAR_ADDR(ip[3], void), pMT);
                      ip += 6;
-@@ -4460,7 +5582,7 @@ do {                                                                           \
+@@ -4460,7 +5604,7 @@ do {                                                                           \
                      void* elemAddr = pData + idx * sizeof(void*);
  
                      MethodTable* arrayElemMT = arr->GetArrayElementTypeHandle().AsMethodTable();
@@ -21403,7 +21536,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      if (arrayElemMT != expectedMT)
                      {
                          INTERP_THROW(kArrayTypeMismatchException);
-@@ -4487,7 +5609,7 @@ do {                                                                           \
+@@ -4487,7 +5631,7 @@ do {                                                                           \
                      void* elemAddr = pData + idx * sizeof(void*);
  
                      MethodTable* arrayElemMT = arr->GetArrayElementTypeHandle().AsMethodTable();
@@ -21412,7 +21545,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      MethodTable* expectedMT = (MethodTable*)DoGenericLookup(LOCAL_VAR(ip[4], void*), pLookup);
                      if (arrayElemMT != expectedMT)
                      {
-@@ -4516,7 +5638,7 @@ do {                                                                           \
+@@ -4516,7 +5660,7 @@ do {                                                                           \
                  {
                      pFrame->ip = ip;
                      int dreg = ip[1];
@@ -21421,7 +21554,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      void* result = DoGenericLookup(LOCAL_VAR(ip[2], void*), pLookup);
                      LOCAL_VAR(dreg, void*) = result;
                      ip += 4;
-@@ -4773,7 +5895,7 @@ do                                                                      \
+@@ -4773,7 +5917,7 @@ do                                                                      \
                      INTOP_NEXT;
                  }
                  INTOP_CASE(INTOP_LEAVE_FILTER)
@@ -21430,7 +21563,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      INTOP_EXIT_FRAME_NO_LOCALLOC;
                  INTOP_CASE(INTOP_LEAVE_CATCH)
                      *(const int32_t**)pFrame->pRetVal = ip + ip[1];
-@@ -4794,7 +5916,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -4794,7 +5938,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                      int32_t helperOffset = isGenericContinuation ? 4 : 3;
                      int32_t ipAdjust = isGenericContinuation ? 5 : 4;
                      int32_t suspendDataOffset = isGenericContinuation ? 3 : 2;
@@ -21439,7 +21572,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      // Zero out locals that need zeroing
                      InterpIntervalMapEntry *pZeroLocalsEntry = pAsyncSuspendData->zeroedLocalsIntervals;
-@@ -4818,18 +5940,18 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -4818,18 +5962,18 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                      HELPER_FTN_P_PPIP helperFtnGeneric = NULL;
                      if (isGenericContinuation)
                      {
@@ -21461,7 +21594,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass argument to the target method
                          SET_LOCAL_VAR_OBJREF(callArgsOffset, pInterpreterFrame->GetContinuation());
-@@ -4878,7 +6000,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -4878,7 +6022,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                          INTOP_NEXT;
                      }
  
@@ -21470,7 +21603,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      OBJECTREF executionContext;
                      {
-@@ -4914,7 +6036,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -4914,7 +6058,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                          int32_t *flagsAddress = continuation->GetFlagsAddress();
  
                          returnOffset = ip[1];
@@ -21479,7 +21612,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Pass argument to the target method
                          LOCAL_VAR(callArgsOffset, void*) = pContinuationContext;
-@@ -4944,7 +6066,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -4944,7 +6088,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                          INTOP_NEXT;
                      }
  
@@ -21488,7 +21621,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      MethodDesc *restoreContextsMethod = pAsyncSuspendData->restoreContextsOnSuspensionMethod;
                      PrepareCall(restoreContextsMethod, pFrame, pInterpreterFrame, ip + 6);
  
-@@ -4952,7 +6074,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -4952,7 +6096,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                      OBJECTREF syncContext = LOCAL_VAR_OBJREF(ip[4] + INTERP_STACK_SLOT_SIZE);
  
                      returnOffset = ip[1];
@@ -21497,7 +21630,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      // Pass argument to the target method
                      LOCAL_VAR(callArgsOffset, int32_t) = resumed;
                      SET_LOCAL_VAR_OBJREF(callArgsOffset + INTERP_STACK_SLOT_SIZE, executionContext);
-@@ -4987,7 +6109,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -4987,7 +6131,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                  INTOP_CASE(INTOP_HANDLE_CONTINUATION_SUSPEND)
                  {
                      pFrame->ip = ip;
@@ -21506,7 +21639,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      CONTINUATIONREF continuation = (CONTINUATIONREF)LOCAL_VAR_OBJREF(ip[1]);
  
                      if (continuation == NULL)
-@@ -5028,17 +6150,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5028,17 +6172,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                              returnValueSize = sizeof(OBJECTREF);
                      }
  
@@ -21525,7 +21658,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                      continuation->SetState(pAsyncSuspendData->suspensionPointIndex);
                      _ASSERTE(pAsyncSuspendData->methodStartIP != 0);
-@@ -5063,7 +6175,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5063,7 +6197,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                  INTOP_CASE(INTOP_HANDLE_CONTINUATION_RESUME)
                  {
                      pFrame->ip = ip;
@@ -21534,7 +21667,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      CONTINUATIONREF continuation = (CONTINUATIONREF)ObjectToOBJECTREF(*(Object**)(stack + pAsyncSuspendData->continuationArgOffset));
                      _ASSERTE(pInterpreterFrame->GetContinuation() == NULL);
  
-@@ -5112,9 +6224,9 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5112,9 +6246,9 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                      {
                          // State is the suspension-point index; map it to the resume IP.
                          int32_t state = continuation->GetState();
@@ -21547,7 +21680,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
                          // Now we have an IP to where we should resume execution. This should be an INTOP_HANDLE_CONTINUATION_RESUME opcode
                          // And before it should be an INTOP_HANDLE_CONTINUATION_SUSPEND opcode
-@@ -5133,15 +6245,18 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5133,15 +6267,18 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                  // Runs one or two instructions of interpexecinstructions.h. Only a switch takes the next ip from `end`: Clang 23 keeps `next`
                  // and `taken` in one register, so the next instruction would have to wait for the result of a comparison.
  #define RUN_INSTRUCTIONS(opcode, ...) \
@@ -21568,7 +21701,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                      if (UNLIKELY(end.exception != kNoException)) \
                      { \
                          ip += end.next; \
-@@ -5164,7 +6279,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5164,7 +6301,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                          INTOP_EXIT_FRAME_NO_LOCALLOC; \
                      } \
                      ip += (Instructions::Last::Length != 0) ? Instructions::LastPosition + Instructions::Last::Length : end.next; \
@@ -21577,7 +21710,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
                  }
  #define INTERP_INSTRUCTION(name) RUN_INSTRUCTIONS(INTOP_ ## name, SingleInstruction<Instruction_ ## name>)
  #include "interpinstructions.def"
-@@ -5174,7 +6289,45 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5174,7 +6311,45 @@ INTOP_LABEL(HANDLE_CONTINUATION)
                      CombinedInstructions<Instruction_ ## first, INTERP_LINK_ ## link, Instruction_ ## second>)
  #include "interpcombinations.def"
  #undef INTERP_COMBINATION
@@ -21623,7 +21756,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  #else // USE_INSTRUCTION_CLASSES
  #define INSTRUCTION_OF_KIND(kind, name, check, ...) \
                  INTOP_CASE(INTOP_ ## name) \
-@@ -5194,6 +6347,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5194,6 +6369,7 @@ INTOP_LABEL(HANDLE_CONTINUATION)
  #define INSTRUCTION_END_Loop INSTRUCTION_END_Other
  #define INSTRUCTION_END_Return INTOP_EXIT_FRAME_NO_LOCALLOC;
  #define VAR(operand, type) LOCAL_VAR(ip[operand], type)
@@ -21631,7 +21764,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  #define LOCAL_SLOT(operand) LOCAL_VAR_ADDR(ip[operand], int8_t)
  #define IMM(operand) ip[operand]
  #define METHOD_FRAME pFrame
-@@ -5250,6 +6404,33 @@ INTOP_LABEL(HANDLE_CONTINUATION)
+@@ -5250,6 +6426,33 @@ INTOP_LABEL(HANDLE_CONTINUATION)
  #if USE_HANDLER_FUNCTIONS
  }
  
@@ -21665,7 +21798,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  static void InitializeOpcodeSlots()
  {
      static Handler* const handlers[] = {
-@@ -5264,20 +6445,103 @@ static void InitializeOpcodeSlots()
+@@ -5264,20 +6467,103 @@ static void InitializeOpcodeSlots()
      {
          first = min(first, (const char*)handlers[i]);
      }
@@ -21776,7 +21909,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  {
      CONTRACTL
      {
-@@ -5286,62 +6550,186 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
+@@ -5286,62 +6572,186 @@ void InterpExecMethod(InterpreterFrame *pInterpreterFrame, InterpMethodContextFr
      }
      CONTRACTL_END;
  
@@ -22004,7 +22137,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
  #else // USE_HANDLER_FUNCTIONS
  #if !USE_COMPUTED_GOTO
-@@ -5356,7 +6744,6 @@ MAIN_LOOP:
+@@ -5356,7 +6766,6 @@ MAIN_LOOP:
      {
          ex.GetResumeContext(&resumeSP, &resumeIP);
      }
@@ -22012,7 +22145,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
  RESUME_AFTER_CATCH:
      {
-@@ -5369,10 +6756,8 @@ RESUME_AFTER_CATCH:
+@@ -5369,10 +6778,8 @@ RESUME_AFTER_CATCH:
  
          // Set the current interpreter context to the resume one and continue execution from there
          ip = (int32_t*)resumeIP;
@@ -22024,7 +22157,7 @@ index 362ae35f9b7d702a925363b37950b1e19f653be7..24bab19196d5438ca913779e22f1363b
  
          // If the thread is being aborted, the abort has to be raised again now that the catch handler is done, like
          // EECodeManager::ResumeAfterCatch does for compiled code.
-@@ -5404,17 +6789,21 @@ RESUME_AFTER_CATCH:
+@@ -5404,17 +6811,21 @@ RESUME_AFTER_CATCH:
  
      UNREACHABLE();
  
@@ -26739,6 +26872,19 @@ index 654f460b8cb7e9c7d727b41a264508efd0402720..c5b73f26a1072b2add55a0d2bf870909
  }
  
  #ifdef FEATURE_PORTABLE_ENTRYPOINTS
+diff --git a/src/coreclr/vm/wasm/helpers.cpp b/src/coreclr/vm/wasm/helpers.cpp
+index a817ff4447ac5ff67fbee779431f4b3fcdbc52f7..a3a576b999183d25b0adbce400f457cb13bccf02 100644
+--- a/src/coreclr/vm/wasm/helpers.cpp
++++ b/src/coreclr/vm/wasm/helpers.cpp
+@@ -754,7 +754,7 @@ void InvokeUnmanagedCalli(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArg
+     (cookie)(ftn, pArgs, pRet);
+ }
+ 
+-void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, int8_t *pRet, PCODE target, Object** pContinuationRet)
++void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, int8_t *pRet, PCODE target, InterpreterFrame* pInterpreterFrame)
+ {
+     PORTABILITY_ASSERT("Attempted to execute non-interpreter code from interpreter on wasm, this is not yet implemented");
+ }
 diff --git a/src/coreclr/vm/wks/CMakeLists.txt b/src/coreclr/vm/wks/CMakeLists.txt
 index 1c981aaf2947ca82e16d785206ea64467b151bc5..91e48822f39d69531684998ffbd6d37feeddd84a 100644
 --- a/src/coreclr/vm/wks/CMakeLists.txt
@@ -41392,6 +41538,87 @@ index a25ed4c93f8a8e940084d29456767a25d21d9965..ffa111a578e715569a767432878fdd8c
          ldc.i4.s 100
          ret
      }
+diff --git a/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.cs b/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.cs
+index fa60c66b641390ee9d6f173b0ea9aeb0113f1672..bba6521c82863c1acaba2798eacaa5c60fc684e3 100644
+--- a/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.cs
++++ b/src/tests/JIT/interpreter/SwiftCalls/SwiftCalls.cs
+@@ -85,6 +85,58 @@ public unsafe class SwiftCalls
+     static extern nuint GetSavedFramePointerOfCaller(
+         double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7, FourFloats s, long x);
+ 
++    // The runtime rejects these signatures when it prepares the first call
++    [DllImport("pinvoke", EntryPoint = "getSavedFramePointerOfCaller")]
++    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvSwift) })]
++    static extern void TwoSelfArguments(SwiftSelf self1, SwiftSelf self2);
++
++    [DllImport("pinvoke", EntryPoint = "getSavedFramePointerOfCaller")]
++    [SuppressGCTransition]
++    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvSwift) })]
++    static extern void TwoSelfArgumentsNoTransition(SwiftSelf self1, SwiftSelf self2);
++
++    // The call is the last instruction of the try region
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static int CatchInvalidCall(SwiftSelf self)
++    {
++        try
++        {
++            TwoSelfArguments(self, self);
++        }
++        catch (InvalidProgramException)
++        {
++            return 100;
++        }
++        return 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static int CatchInvalidCallNoTransition(SwiftSelf self)
++    {
++        try
++        {
++            TwoSelfArgumentsNoTransition(self, self);
++        }
++        catch (InvalidProgramException)
++        {
++            return 100;
++        }
++        return 1;
++    }
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    static void InvalidCallInTryFinally(SwiftSelf self, ref int count)
++    {
++        try
++        {
++            TwoSelfArguments(self, self);
++        }
++        finally
++        {
++            count++;
++        }
++    }
++
+     [Fact]
+     public static void TestReturnValues()
+     {
+@@ -108,4 +160,17 @@ public unsafe class SwiftCalls
+             Assert.Equal((nuint)0, framePointer % 16);
+         }
+     }
++
++    [Fact]
++    public static void TestInvalidSignatures()
++    {
++        int count = 0;
++        for (int i = 0; i < 50; i++)
++        {
++            Assert.Equal(100, CatchInvalidCall(default));
++            Assert.Equal(100, CatchInvalidCallNoTransition(default));
++            Assert.Throws<InvalidProgramException>(() => InvalidCallInTryFinally(default, ref count));
++        }
++        Assert.Equal(50, count);
++    }
+ }
 diff --git a/src/tests/JIT/interpreter/TailCallLocalloc/TailCallLocalloc.il b/src/tests/JIT/interpreter/TailCallLocalloc/TailCallLocalloc.il
 new file mode 100644
 index 0000000000000000000000000000000000000000..c90029f37fb8176f1d6125fc023c6a9160b37f61
