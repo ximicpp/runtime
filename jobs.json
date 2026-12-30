@@ -1,12 +1,2 @@
-[{"task":"p9-7-release","arch":"x64","os":"windows-2022"},
- {"task":"p9-7-checked","arch":"x64","os":"windows-2022"},
- {"task":"p9-7-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"p9-7-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"p9-7-measure","arch":"x64","os":"windows-2022"},
- {"task":"p9-7-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"p9-7-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"p9-7-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"p9-5-measure","arch":"x64","os":"windows-2022"},
- {"task":"p9-5-plain-checked-x64","arch":"x64","os":"windows-2022"},
- {"task":"p9-5-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
- {"task":"p9-5-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"bytecode-files-checked","arch":"x64","os":"windows-2022"},
+ {"task":"bytecode-files-quick","arch":"x64","os":"windows-2022"}]
