@@ -24,6 +24,7 @@ p.add_argument("--frame", action="store_true", help="the stack frame of the inte
 p.add_argument("--tiered", action="store_true", help="the library is the second tier of the interpreter, not its replacement")
 p.add_argument("--variants", help="what takes stack in the interpreter loop, for the source as built and with the patches in this folder")
 p.add_argument("--ends", action="store_true", help="with --frame: how the process ends when calls through native code go too deep")
+p.add_argument("--torn", action="store_true", help="torn values: torn/, and the instructions that the interpreter loop copies structs with")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
@@ -311,6 +312,55 @@ if a.frame:
     for title, env in (("JIT", {}), ("main's interpreter", {"DOTNET_InterpMode": "1"}), ("backend, optimized", BACKEND), ("backend, not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
         codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(work / "ucx.dll"), "ok"], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place) + os.pathsep + clean["PATH"], **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=900).returncode for _ in range(3))
         say(f"ucx ok, {title}, 3 times: exit codes {dict(codes)}")
+
+if a.torn:
+    product = repo / f"artifacts/bin/coreclr/windows.{arch}.{flavor}"
+    place = work / "torn"
+    (place / "pre").mkdir(parents=True)
+    dotnet, rsp = str(repo / ".dotnet/dotnet.exe"), f"@{work / 'refs.rsp'}"
+    for n, more in (("tornlib", ["-target:library"]), ("tornmain", [f"-r:{place / 'tornlib.dll'}"]), ("torncopy", [])):
+        q = subprocess.run([dotnet, "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{place / n}.dll", *more, rsp, str(here / f"torn/{n}.cs")], capture_output=True, text=True)
+        if q.returncode:
+            wrong.append(f"{n}.cs doesn't compile")
+            print(q.stdout[-2000:], flush=True)
+    # The library with the callees has machine code
+    tool = next((f for f in (product / "crossgen2").glob("crossgen2*") if f.name in ("crossgen2.exe", "crossgen2.dll")), None)
+    if tool:
+        q = subprocess.run([*([dotnet, "exec"] if tool.suffix == ".dll" else []), str(tool), str(place / "tornlib.dll"), "-o", str(place / "pre/tornlib.dll"), "-r", str(root / "*.dll"), "--targetos", "windows", "--targetarch", arch, "-O"], capture_output=True, text=True, errors="replace")
+        print("crossgen2:", q.returncode, (q.stdout + q.stderr)[-800:], flush=True)
+        if not q.returncode:
+            shutil.copy2(place / "pre/tornlib.dll", place)
+    say(f"torn: the library with the callees is {'precompiled' if (place / 'pre/tornlib.dll').exists() else 'NOT precompiled'}")
+    for title, env in (("JIT", {}), ("first version", {"DOTNET_InterpMode": "1", "DOTNET_InterpTieredCompilation": "0"}), ("optimized", BACKEND)):
+        for n, arguments in (("tornmain", ["20000"]), ("torncopy", ["300"])):
+            log = place / f"{n}-{title}.txt".replace(" ", "-")
+            try:
+                q = subprocess.run([str(root / "corerun.exe"), str(place / f"{n}.dll"), *arguments], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", **env, "DOTNET_JitStdOutFile": str(log), "DOTNET_JitDisasmSummary": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=2400)
+                code, lines = q.returncode, q.stdout.splitlines() or ["nothing"]
+            except subprocess.TimeoutExpired:
+                code, lines = "timeout", ["nothing"]
+            made = len(re.findall(r"\[Tier1", log.read_text(errors="replace"))) if log.exists() else 0
+            say(f"{n}, {title}: exit code {code}, {lines[-1][:200]}; methods of the optimizer: {made}")
+            print(f"=== {n}, {title}", *lines[-24:], "=== END", sep="\n", flush=True)
+            if code != 100 or title == "optimized" and not made:
+                wrong.append(f"{n} {title}")
+    cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{arch}/cdb.exe")), None)
+    if cdb:
+        q = subprocess.run([str(cdb), "-z", str(product / "coreclr.dll"), "-y", str(product / "PDB"), "-c", "uf coreclr!InterpExecMethod; q"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        code = [l for l in q.stdout.splitlines() if re.match(r"\S*[0-9a-f`]{12,}\s", l)]
+        (out / "InterpExecMethod.txt").write_text("\n".join(code))
+        kinds = collections.Counter()
+        for l in code:
+            t = l.split(None, 2)[2] if len(l.split(None, 2)) > 2 else ""
+            if m := re.match(r"(ld1|st1)\s+\{?v?\d*\S*?\.(\w+)", t):
+                kinds[f"{m[1]} .{m[2]}"] += 1
+            elif m := re.match(r"(ldr|str|ldur|stur|ldp|stp)\s+(q)\d", t):
+                kinds[f"{m[1]} q"] += 1
+        say(f"InterpExecMethod: {len(code)} instructions, vector loads and stores: {dict(kinds)}")
+        stack = [l for l in code[:60] if re.search(r"\bsp,\s*sp|\[sp,#-|chkstk|x15", l)]
+        print("=== START", *code[:40], "=== STACK", *stack, "=== VECTOR COPIES", *[f"{x}\n    {y}" for x, y in zip(code, code[1:]) if re.search(r"\s(ld1|ldr\s+q|ldp\s+q)", x)][:40], "=== END", sep="\n", flush=True)
+        if any(re.search(r"16b|8b|\.b\b", k) for k in kinds):
+            wrong.append("vector copies by bytes")
 
 if a.variants:
     file = repo / "src/coreclr/vm/interpexec.cpp"
