@@ -5,6 +5,7 @@ import argparse, collections, os, pathlib, platform, re, shutil, subprocess, sys
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--framework", action="store_true")
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -32,6 +33,18 @@ for title, env in (("B, without files", B), ("ZB, optimized again at the second 
     codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(test)], cwd=test.parent, env={**clean, **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for _ in range(20))
     lines.append(f"- Runtime_100437, {title}, 20 times one after the other: exit codes {dict(codes)}")
     print(lines[-1], flush=True)
+if "--framework" in sys.argv:
+    # In the quick set the framework had files too, and there the test failed four times of four
+    q = subprocess.run([*command, "files", str(root)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    lines.append(f"- files of the framework: {(q.stdout.strip().splitlines() or ['nothing'])[-1]}, {len(list(root.glob('System*.ibc')))} System*.ibc")
+    for title, env in (("B, without files", B), ("ZB, optimized again at the second call", {**Z, "DOTNET_InterpPrecompiledCalls": "1"}), ("with files, never optimized again", {**Z, "DOTNET_InterpPrecompiledCalls": "0"}), ("X, optimized on the calling thread", {**Z, "DOTNET_InterpTieredCompilation": "2"})):
+        ends = [subprocess.run([str(root / "corerun.exe"), str(test)], cwd=test.parent, env={**clean, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=600) for _ in range(20)]
+        lines.append(f"- Runtime_100437, THE FRAMEWORK HAS FILES TOO, {title}, 20 times: exit codes {dict(collections.Counter(e.returncode for e in ends))}")
+        print(lines[-1], next((e.stdout[-600:] for e in ends if e.returncode != 100), ""), flush=True)
+    q = subprocess.run([*command, "unload"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    lines += [f"- the framework has files too: {l}" for l in q.stdout.splitlines()]
+    if q.returncode or "0 wrong" not in q.stdout or "NOT COLLECTED" in q.stdout:
+        bad.append("unload with files of the framework")
 result = f"RESULT: {'all right' if not bad else f'NOT all right: {bad}'}"
 (out / "summary.md").write_text("\n".join([*lines, "", result]) + "\n", encoding="utf-8")
 print("\n".join([*lines, result]))

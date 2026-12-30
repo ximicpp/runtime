@@ -1,2 +1,1 @@
-[{"task":"bytecode-files-unload","arch":"x64","os":"windows-2022"},
- {"task":"bytecode-files-unload","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"bytecode-files-unload-2","arch":"x64","os":"windows-2022"}]

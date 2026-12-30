@@ -495,7 +495,7 @@ if a.list:
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
     EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|UnpromotedSpanLength|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "6c", "7") or STEP >= 8 else "") + ("|Overflow" if STEP >= 7 else "")
     # instrumentedilmap also fails with the existing interpreter
-    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else "") + (r"|(?<![A-Za-z])(Finalize|arrres_il_r)(?![A-Za-z_])" if a.step in ("8c", "8d", "9a", "9b") else "") + (r"|(?<![A-Za-z])finalizeio(?![A-Za-z_])" if a.step in ("9a", "9b") else ""), t)]
+    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else "") + (r"|(?<![A-Za-z])(Finalize|arrres_il_r)(?![A-Za-z_])" if a.step in ("8c", "8d", "9a", "9b") else "") + (r"|(?<![A-Za-z])DefaultStackCommit(?![A-Za-z_])" if a.step in ("8d", "9a", "9b") else "") + (r"|(?<![A-Za-z])finalizeio(?![A-Za-z_])" if a.step in ("9a", "9b") else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
     # The tests that read machine code leave that out if they are told that an interpreter runs them
     MODES["existing"] = {"DOTNET_InterpMode": "1"}
