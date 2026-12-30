@@ -1,0 +1,16 @@
+diff --git a/src/native/libs/CMakeLists.txt b/src/native/libs/CMakeLists.txt
+index de1e6c634c4..19d0b7b4266 100644
+--- a/src/native/libs/CMakeLists.txt
++++ b/src/native/libs/CMakeLists.txt
+@@ -9,8 +9,9 @@ if ("${CMAKE_CURRENT_SOURCE_DIR}" STREQUAL "${CMAKE_SOURCE_DIR}")
+     include(../../../eng/native/configurepaths.cmake)
+     include(${CLR_ENG_NATIVE_DIR}/configurecompiler.cmake)
+ 
+-    if (CLR_CMAKE_HOST_OSX)
+-        # The static libraries have to work with the toolchain of the user, and share the object files with the shared libraries.
++    if (NOT CLR_CMAKE_TARGET_WIN32)
++        # The static libraries built here ship, so they have to work with the toolchain of the user.
++        # On Windows, the ones that ship come from the CoreCLR build.
+         set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+     endif ()
+ 

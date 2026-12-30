@@ -77,14 +77,17 @@ def native(name):
     return folder
 
 
-before = native("with LTO")
-run("git", "apply", here / "patch/lto-all.patch")
-after = native("without LTO")
+SIZE = len(sys.argv) > 4  # only the libraries of the head as it is and with the patch of this name
+before = native("the head" if SIZE else "with LTO")
+run("git", "apply", here / f"patch/{sys.argv[4] if SIZE else 'lto-all.patch'}")
+after = native("with the patch" if SIZE else "without LTO")
 for n in NAMES:
     (s1, t1, e1), (s2, t2, e2) = facts(before / f"{n}.dll"), facts(after / f"{n}.dll")
     say(f"{n}.dll: {s1:,} -> {s2:,} bytes ({(s2 / s1 - 1) * 100:+.1f} %), .text {t1:,} -> {t2:,} ({(t2 / t1 - 1) * 100:+.1f} %), exports {len(e1)} and {len(e2)}, {'the same' if e1 == e2 else 'DIFFERENT: ' + str(sorted(set(e1) ^ set(e2))[:10])}")
     if e1 != e2 or not e1:
         bad.append(f"exports of {n}")
+if SIZE:
+    finish(f"RESULT: {'complete' if not bad else f'NOT complete: {bad}'}", bool(bad))
 # The tests need a whole runtime. It is built from the changed sources
 run("cmd", "/d", "/c", "build.cmd", "clr+libs", "-rc", "Release", "-lc", "Release", "-arch", arch)
 host = next((repo / "artifacts/bin/testhost").glob("net*Release*"))
