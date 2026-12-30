@@ -16,6 +16,7 @@ p.add_argument("--measure", action="store_true", help="compile time and size of 
 p.add_argument("--ilmap", action="store_true", help="profiler/instrumentedilmap with the JIT, the backend and the existing interpreter")
 p.add_argument("--step", default="3", help="from 4 on also the programs in step4, from 5 on those in step7")
 p.add_argument("--stress", action="store_true", help="the programs with references and GCStress=3, Checked")
+p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
@@ -57,12 +58,12 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
 wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.txt").read_text().splitlines() if l.strip()}
 STEP = int(a.step[0])
-NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 250 if a.step == "6b" else 251
+NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 250 if a.step == "6b" else 254 if a.step == "8c" else 251
 more = {}
 if STEP >= 4 and (a.programs or a.stress):
     with tarfile.open(here / "step4/random.tar.xz") as t:
         t.extractall(work / "random4", filter="data")
-    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 else []), *sorted((work / "random4").glob("*.cs"))]}
+    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 else []), *(sorted((here / "step8").glob("*.cs")) if a.step == "8c" else []), *sorted((work / "random4").glob("*.cs"))]}
 if a.programs or a.measure:  # ctl.dll compiles methods of the random programs
     with tarfile.open(here / "random.tar.xz") as t:
         t.extractall(work / "random", filter="data")
@@ -176,6 +177,39 @@ if a.stress:
                 differ.append(f"nr {mode}")
     if differ or failed or len(names) != 61 or not opt or not small:
         wrong.append(f"GCStress: {differ}, {len(names)} programs")
+
+if a.native:
+    place = work / "native"
+    shutil.copytree(here / "native", place)
+    (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD nat.c || exit /b 1\ncl /nologo /O1 /LD nat2.c || exit /b 1\n')
+    q = subprocess.run(["cmd", "/d", "/c", str(place / "build.cmd")], cwd=place, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print(q.stdout[-1500:], flush=True)
+    for name in ("nat", "nat2"):
+        # The program lies beside its library, both can't be called nat.dll
+        sources[f"{name}prog"] = place / f"{name}.cs"
+        (place / name).mkdir()
+        shutil.move(place / f"{name}.dll", place / name / f"{name}.dll")
+        if not compiled(f"{name}prog"):
+            wrong.append(f"{name}.cs doesn't compile")
+            continue
+        ends = {}
+        for mode, env in (("jit", {}), ("optimized", BACKEND), ("not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"}), ("existing interpreter", {"DOTNET_InterpMode": "1"})):
+            stat = place / f"{name}-{mode}.stat"
+            try:
+                q = subprocess.run([str(root / "corerun.exe"), str(work / f"{name}prog.dll")], cwd=place / name, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place / name) + os.pathsep + clean["PATH"], **env, "BACKENDSTAT": str(stat)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+                ends[mode] = q.returncode, q.stdout.decode(errors="replace").splitlines()
+            except subprocess.TimeoutExpired as e:
+                ends[mode] = "timeout", (e.stdout or b"").decode(errors="replace").splitlines()
+            code, lines = ends[mode]
+            differ = [(k, x, y) for k, (x, y) in enumerate(zip(lines, ends["jit"][1])) if x != y]
+            opt, small, failed, _ = counted(stat)
+            say(f"{name}, {mode}: exit code {code}, {len(lines)} lines, {len(differ) + abs(len(lines) - len(ends['jit'][1]))} different; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}")
+            for k, x, y in differ[:20]:
+                print(f"  line {k}: now {x[:200]!r}, JIT {y[:200]!r}", flush=True)
+            if mode != "existing interpreter" and (differ or len(lines) != len(ends["jit"][1]) or code != (100 if name == "nat" else 0) or failed or mode != "jit" and not opt + small):
+                wrong.append(f"{name} {mode}")
+                print(f"=== {name} {mode}", *lines[-60:], "=== END", sep="\n", flush=True)
+        print(f"=== {name}, JIT", *ends["jit"][1][:40], "=== END", sep="\n", flush=True)
 
 if a.sweep:
     env = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_ReadyToRun": "0", "DOTNET_ContinueOnAssert": "1", **BACKEND}
@@ -325,7 +359,7 @@ if a.list:
     say(f"compiled by the backend: {opt} optimized, {small} not optimized, of {methods} lines in the log; failed checks: {failed}")
     print("refused for", refused.most_common(20))
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
-    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|UnpromotedSpanLength|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "6c", "7") else "") + ("|Overflow" if a.step == "7" else "")
+    EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|UnpromotedSpanLength|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "6c", "7", "8a", "8b", "8c") else "") + ("|Overflow" if STEP >= 7 else "")
     # instrumentedilmap also fails with the existing interpreter
     known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")

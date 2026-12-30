@@ -1,0 +1,206 @@
+diff --git a/src/coreclr/jit/codegeninterp.cpp b/src/coreclr/jit/codegeninterp.cpp
+index 276dad0819ead926e84e4afcd64b0cd481fee824..20bf3dcbfa2a20ecb9be7eb46dab6208ce8ba4e2 100644
+--- a/src/coreclr/jit/codegeninterp.cpp
++++ b/src/coreclr/jit/codegeninterp.cpp
+@@ -1491,7 +1491,7 @@ void InterpCodeGen::EmitCallArg(int32_t argOffset, CallArg& arg)
+ //   The arguments are copied right before the call, because the nodes that produce them can contain other calls.
+ //   TODO-Interp: produce a value directly in the place of the argument if there is no other call between, as
+ //   InterpCompiler::AllocOffsets does.
+-//   TODO-Interp: native methods, tail calls, async calls.
++//   TODO-Interp: calls through a pointer, native methods, tail calls, async calls, hidden arguments.
+ //
+ void InterpCodeGen::EmitCall(GenTreeCall* call)
+ {
+@@ -1530,23 +1530,12 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+             return;
+         }
+     }
+-    else if (((call->gtControlExpr != nullptr) && (call->gtCallType != CT_INDIRECT)) || call->IsUnmanaged() ||
++    else if ((call->gtCallType != CT_USER_FUNC) || (call->gtControlExpr != nullptr) || call->IsUnmanaged() ||
+              call->IsPInvoke() || call->IsVarargs() || call->IsTailCall() || call->IsAsync())
+     {
+         Bailout("unsupported kind of call");
+     }
+ 
+-    void* cookie = nullptr;
+-    if (call->gtCallType == CT_INDIRECT)
+-    {
+-        // The interpreter calls machine code with a stub for the signature, the cookie stands for it.
+-        if (call->callSig == nullptr)
+-        {
+-            Bailout("indirect call without a signature");
+-        }
+-        cookie = m_compiler->info.compCompHnd->GetCookieForInterpreterCalliSig(call->callSig);
+-    }
+-
+     int      firstArg = m_references.Height();
+     CallArg* retBuf   = nullptr;
+     for (CallArg& arg : call->gtArgs.Args())
+@@ -1556,15 +1545,9 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+             retBuf = &arg;
+             continue;
+         }
+-        switch (arg.GetWellKnownArg())
++        if ((arg.GetWellKnownArg() != WellKnownArg::None) && (arg.GetWellKnownArg() != WellKnownArg::ThisPointer))
+         {
+-            case WellKnownArg::None:
+-            case WellKnownArg::ThisPointer:
+-            case WellKnownArg::InstParam:
+-            case WellKnownArg::RuntimeMethodHandle:
+-                break;
+-            default:
+-                Bailout("hidden argument");
++            Bailout("hidden argument");
+         }
+ 
+         int32_t argOffset = (int32_t)arg.AbiInfo.Segment(0).GetStackOffset();
+@@ -1634,27 +1617,11 @@ void InterpCodeGen::EmitCall(GenTreeCall* call)
+         op = INTOP_CALL_NULLCHECK;
+     }
+ 
+-    int32_t targetOffset = 0;
+-    if (cookie != nullptr)
+-    {
+-        op           = INTOP_CALLI;
+-        targetOffset = UseValue(call->gtControlExpr, TYP_I_IMPL);
+-    }
+-
+     m_callArgRelocs.Push(CurInstrOffset() + 2);
+     Emit(op);
+     Emit(dstOffset);
+     Emit(0);
+-    if (op == INTOP_CALLI)
+-    {
+-        Emit(targetOffset);
+-        Emit(GetDataItemIndex(cookie));
+-        Emit(0);
+-    }
+-    else
+-    {
+-        Emit(GetDataItemIndex(method));
+-    }
++    Emit(GetDataItemIndex(method));
+     if (op == INTOP_CALLDELEGATE)
+     {
+         EmitDelegateArgSizes(call);
+@@ -2338,16 +2305,6 @@ void InterpCodeGen::BuildGCInfo()
+     gcInfoEncoder->DefineInterruptibleRange(0, codeLength);
+     gcInfoEncoder->SetSizeOfStackOutgoingAndScratchArea(0);
+ 
+-    if (comp->info.compTypeCtxtArg != BAD_VAR_NUM)
+-    {
+-        // The VM reads the generic context there, for example for a stack trace. A context that comes from "this" needs
+-        // nothing, its slot is the first one.
+-        const bool fromMethod = (comp->info.compMethodInfo->options & CORINFO_GENERICS_CTXT_FROM_METHODDESC) != 0;
+-        gcInfoEncoder->SetPrologSize(sizeof(int32_t));
+-        gcInfoEncoder->SetGenericsInstContextStackSlot((int32_t)m_varOffsetMap[comp->info.compTypeCtxtArg],
+-                                                       fromMethod ? GENERIC_CONTEXTPARAM_MD : GENERIC_CONTEXTPARAM_MT);
+-    }
+-
+     // The slot of a local holds a valid reference during the whole method.
+     // TODO-Interp: use the liveness information of the JIT, so that objects don't live longer than necessary.
+     for (unsigned lclNum = 0; lclNum < comp->lvaCount; lclNum++)
+@@ -2442,11 +2399,14 @@ void InterpCodeGen::CompileMethod(void** methodCodePtr, uint32_t* methodCodeSize
+         // An explicit tail call through helpers that change the return address of a native frame.
+         Bailout("tail call");
+     }
++    if ((m_compiler->info.compCompHnd->getMethodAttribs(m_compiler->info.compMethodHnd) & CORINFO_FLG_SHAREDINST) != 0)
++    {
++        Bailout("shared generic code");
++    }
+ 
+-    // Only the parameters of the IL signature and the generic context have a slot at the entry.
+-    const unsigned retBufCount  = (m_compiler->info.compRetBuffArg != BAD_VAR_NUM) ? 1 : 0;
+-    const unsigned contextCount = (m_compiler->info.compTypeCtxtArg != BAD_VAR_NUM) ? 1 : 0;
+-    if ((m_compiler->info.compArgsCount != m_compiler->info.compILargsCount + retBufCount + contextCount) ||
++    // Only the parameters of the IL signature have a slot at the entry.
++    const unsigned retBufCount = (m_compiler->info.compRetBuffArg != BAD_VAR_NUM) ? 1 : 0;
++    if ((m_compiler->info.compArgsCount != m_compiler->info.compILargsCount + retBufCount) ||
+         m_compiler->compHasSecretStubArgument())
+     {
+         Bailout("hidden parameter");
+diff --git a/src/coreclr/jit/gentree.h b/src/coreclr/jit/gentree.h
+index db929252d3a30b37c36f59509cef4f727d86f028..877faec412b1475d13bd040b39ae63cea9609d9b 100644
+--- a/src/coreclr/jit/gentree.h
++++ b/src/coreclr/jit/gentree.h
+@@ -5087,7 +5087,7 @@ struct GenTreeCall final : public GenTree
+ {
+     CallArgs gtArgs;
+ 
+-#if defined(DEBUG) || defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
++#if defined(DEBUG) || defined(TARGET_WASMARCH)
+     // Used to register callsites with the EE
+     CORINFO_SIG_INFO* callSig;
+ #endif
+diff --git a/src/coreclr/jit/importercalls.cpp b/src/coreclr/jit/importercalls.cpp
+index f8cf2ef378f99f2550b8423a00a88d7bde218b53..69a3d0cb6817fc3f19b9627efa266bce6c086dc9 100644
+--- a/src/coreclr/jit/importercalls.cpp
++++ b/src/coreclr/jit/importercalls.cpp
+@@ -1275,10 +1275,10 @@ DEVIRT:
+ 
+ DONE:
+ 
+-#if defined(DEBUG) || defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
++#if defined(DEBUG) || defined(TARGET_WASMARCH)
+     // In debug we want to be able to register callsites with the EE.
+     assert(call->AsCall()->callSig == nullptr);
+-#if defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
++#ifdef TARGET_WASMARCH
+     call->AsCall()->callSig = new (this, CMK_ASTNode) CORINFO_SIG_INFO;
+ #else
+     call->AsCall()->callSig = new (this, CMK_DebugOnly) CORINFO_SIG_INFO;
+diff --git a/src/coreclr/jit/jit.h b/src/coreclr/jit/jit.h
+index 7c13e54a7690f74709a38cd3bd92bcb9fa17b20f..f6f83dcbe91a8dbcb0b98288fbcad11fcfa2dca4 100644
+--- a/src/coreclr/jit/jit.h
++++ b/src/coreclr/jit/jit.h
+@@ -369,7 +369,7 @@ void* __cdecl operator new[](std::size_t size, std::align_val_t alignment, const
+ #define DEBUGARG(x)
+ #endif
+ 
+-#if defined(DEBUG) || defined(TARGET_WASMARCH) || defined(TARGET_INTERP)
++#if defined(DEBUG) || defined(TARGET_WASMARCH)
+ #define INDEBUG_OR_WASM(x) x
+ #else
+ #define INDEBUG_OR_WASM(x)
+diff --git a/src/coreclr/jit/morph.cpp b/src/coreclr/jit/morph.cpp
+index d945dc96e1c39b5ec883885bbb98fda981a22d6d..701c485e654d9bd531c1217a221d3a8b896d29fb 100644
+--- a/src/coreclr/jit/morph.cpp
++++ b/src/coreclr/jit/morph.cpp
+@@ -194,9 +194,9 @@ GenTree* Compiler::fgMorphIntoHelperCall(GenTree* tree, int helper, bool morphAr
+ #if DEBUG
+     // Helper calls are never candidates.
+     call->gtInlineObservation = InlineObservation::CALLSITE_IS_CALL_TO_HELPER;
+-#endif // DEBUG
+ 
+-    INDEBUG_OR_WASM(call->callSig = nullptr);
++    call->callSig = nullptr;
++#endif // DEBUG
+ 
+ #ifdef FEATURE_READYTORUN
+     call->gtEntryPoint.addr       = nullptr;
+diff --git a/src/coreclr/jit/targetinterp.cpp b/src/coreclr/jit/targetinterp.cpp
+index ca3ce2b336d6d7ab7c8063dd5c52383b1ec55f8e..8d9169504db03768852ba576c6ca36dde44aa534 100644
+--- a/src/coreclr/jit/targetinterp.cpp
++++ b/src/coreclr/jit/targetinterp.cpp
+@@ -9,7 +9,7 @@
+ #include "interpmethod.h"
+ 
+ const char*            Target::g_tgtCPUName           = "interp";
+-const Target::ArgOrder Target::g_tgtArgOrder          = ARG_ORDER_R2L;
++const Target::ArgOrder Target::g_tgtArgOrder          = ARG_ORDER_L2R;
+ const Target::ArgOrder Target::g_tgtUnmanagedArgOrder = ARG_ORDER_L2R;
+ 
+ //-----------------------------------------------------------------------------
+diff --git a/src/coreclr/jit/targetinterp.h b/src/coreclr/jit/targetinterp.h
+index 5a3cf19b2473b539b4633c8d46e1f28968d9f4df..adaacf21742c2b9b548d0c0aaf26faf5ac258830 100644
+--- a/src/coreclr/jit/targetinterp.h
++++ b/src/coreclr/jit/targetinterp.h
+@@ -47,7 +47,7 @@
+                                          // This is also the maximum number of registers for a MultiReg node.
+ 
+ #define NOGC_WRITE_BARRIERS      0       // No specialized WriteBarrier JIT Helpers
+-#define USER_ARGS_COME_LAST      1
++#define USER_ARGS_COME_LAST      0
+ #ifdef TARGET_64BIT
+ #define TARGET_POINTER_SIZE      8       // equal to sizeof(void*) and the managed pointer size in bytes for this target
+ #else
