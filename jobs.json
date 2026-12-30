@@ -1,6 +1,2 @@
-[{"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-1"},
- {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-2"},
- {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-3"},
- {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-4"},
- {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-5"},
- {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-6"}]
+[{"task":"p14-dc-first-release","arch":"x64","os":"windows-2022"},
+ {"task":"p14-dc-first-checked","arch":"x64","os":"windows-2022"}]

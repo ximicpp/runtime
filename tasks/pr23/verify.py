@@ -288,6 +288,9 @@ if a.frame:
                     moved[offset] = subprocess.run([str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode
                 say(f"2000 levels, the stack moved by 0 to 3968 bytes: {dict(collections.Counter(hex(c) for c in moved.values()))}")
                 say(f"access violations at these offsets: {[o for o, c in moved.items() if c == 0xC0000005]}")
+                # The runtime reserves 4 pages for the handling of an overflow in Release. With 16 pages:
+                larger = [subprocess.run([str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(offset)], cwd=place, env={**phase_env, "DOTNET_ThreadGuardPages": "10"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for offset in range(0, 4096, 128)]
+                say(f"the same with DOTNET_ThreadGuardPages=10: {dict(collections.Counter(hex(c) for c in larger))}")
                 shutil.copy2(place / "phaselib.dll", work)
             cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{arch}/cdb.exe")), None)
             if cdb:
