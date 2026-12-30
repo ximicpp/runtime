@@ -347,8 +347,13 @@ if a.torn:
                 wrong.append(f"{n} {title}")
     cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{arch}/cdb.exe")), None)
     if cdb:
-        q = subprocess.run([str(cdb), "-z", str(product / "coreclr.dll"), "-y", str(product / "PDB"), "-c", "uf coreclr!InterpExecMethod; q"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-        code = [l for l in q.stdout.splitlines() if re.match(r"\S*[0-9a-f`]{12,}\s", l)]
+        q = subprocess.run([str(cdb), "-z", str(product / "coreclr.dll"), "-y", str(product / "PDB"), "-c", "u coreclr!InterpExecMethod L30000; q"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        code, inside = [], False
+        for l in q.stdout.splitlines():  # a line with a name comes before each function
+            if m := re.match(r"(coreclr!.+?)(\+0x[0-9a-f]+)?( \[.*\])?:$", l):
+                inside = m[1] == "coreclr!InterpExecMethod"
+            elif inside and re.match(r"\S*[0-9a-f`]{12,}\s", l):
+                code.append(l)
         (out / "InterpExecMethod.txt").write_text("\n".join(code))
         kinds = collections.Counter()
         for l in code:
@@ -360,6 +365,8 @@ if a.torn:
         say(f"InterpExecMethod: {len(code)} instructions, vector loads and stores: {dict(kinds)}")
         stack = [l for l in code[:60] if re.search(r"\bsp,\s*sp|\[sp,#-|chkstk|x15", l)]
         print("=== START", *code[:40], "=== STACK", *stack, "=== VECTOR COPIES", *[f"{x}\n    {y}" for x, y in zip(code, code[1:]) if re.search(r"\s(ld1|ldr\s+q|ldp\s+q)", x)][:40], "=== END", sep="\n", flush=True)
+        if len(code) < 5000 or not kinds:
+            wrong.append(f"only {len(code)} instructions of the interpreter loop were read, {len(kinds)} kinds of vector copies")
         if any(re.search(r"16b|8b|\.b\b", k) for k in kinds):
             wrong.append("vector copies by bytes")
 
