@@ -1,2 +1,9 @@
-[{"task":"p10-dc-slots-release","arch":"x64","os":"windows-2022"},
- {"task":"p10-dc-slots-checked","arch":"x64","os":"windows-2022"}]
+[{"task":"p10-dc-release","arch":"x64","os":"windows-2022"},
+ {"task":"p10-dc-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"p10-dc-checked","arch":"x64","os":"windows-2022"},
+ {"task":"p10-dc-checked","arch":"arm64","os":"windows-11-arm"},
+ {"task":"p10-dc-list-1","arch":"x64","os":"windows-2022"},
+ {"task":"p10-dc-list-2","arch":"x64","os":"windows-2022"},
+ {"task":"p10-dc-plain-checked-x64","arch":"x64","os":"windows-2022"},
+ {"task":"p10-dc-plain-release-arm64","arch":"arm64","os":"windows-11-arm"},
+ {"task":"p10-dc-plain-checked-arm64","arch":"arm64","os":"windows-11-arm"}]
