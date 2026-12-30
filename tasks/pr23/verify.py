@@ -20,6 +20,7 @@ p.add_argument("--all", action="store_true", help="the 272 programs of the packa
 p.add_argument("--small", action="store_true", help="small structs that interpreted methods return to compiled code, and methods that native code calls")
 p.add_argument("--edges", action="store_true", help="exceptions at the edges of protected regions, edges/")
 p.add_argument("--slots", action="store_true", help="4,500 calls of machine code with random arguments, slots/slotargs.py")
+p.add_argument("--frame", action="store_true", help="the stack frame of the interpreter loop, and how deep calls through native code can go")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
@@ -223,6 +224,40 @@ if a.stress:
                 differ.append(f"nr {mode}")
     if differ or failed or len(names) != 61 or not opt or not small:
         wrong.append(f"GCStress: {differ}, {len(names)} programs")
+
+if a.frame:
+    dll = repo / f"artifacts/bin/coreclr/windows.{arch}.{flavor}/coreclr.dll"
+    script = work / "unwind.cmd"
+    script.write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch} >nul\n@dumpbin /nologo /unwindinfo "{dll}"\n')
+    text = subprocess.run(["cmd", "/d", "/c", str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace").stdout
+    entries = re.split(r"(?m)^(?=  [0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{8})", text)
+    mine = [e for e in entries if re.search(r"InterpExecMethod|ExecuteInterpretedMethod|ExecuteInterpretedMethodBody|InvokeUnmanagedMethod", e.split("\n")[0])]
+    say(f"unwind info: {len(entries)} entries, {len(mine)} of the interpreter's functions")
+    for e in mine:
+        head = e.split("\n")[0].split()
+        allocated = [int(x, 16) for x in re.findall(r"ALLOC_(?:LARGE|SMALL), size=0x([0-9A-F]+)", e)]
+        if allocated:
+            say(f"frame of {' '.join(head[4:])[:120]}: {sum(allocated)} bytes, {(int(head[2], 16) - int(head[1], 16))} bytes of code in this part")
+    print("=== first entries", *entries[1:3], "=== END", sep="\n", flush=True)
+    sources["depth"] = here / "native/depth.cs"
+    if not compiled("depth"):
+        wrong.append("depth.cs doesn't compile")
+    for title, env in (("JIT", {}), ("main's interpreter", {"DOTNET_InterpMode": "1"}), ("backend, optimized", BACKEND), ("backend, not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
+        ends = {}
+
+        def good(n):
+            q = subprocess.run([str(root / "corerun.exe"), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
+            ends[q.returncode] = ends.get(q.returncode, 0) + 1
+            return q.returncode == 100
+
+        low, high = 1, 65536
+        if not good(low):
+            wrong.append(f"depth {title}")
+            continue
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (middle, high) if good(middle) else (low, middle)
+        say(f"calls through native code, {title}: {low} levels deep, exit codes {ends}")
 
 if a.native:
     place = work / "native"
