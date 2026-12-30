@@ -132,6 +132,7 @@ if a.slots:
                     print(f"=== slots a{seed} {methods} {minopts}", *lines[-40:], "=== END", sep="\n", flush=True)
                     code, lines, _ = slots({**env, "NOSLOTARGS": "1"})
                     say(f"slots, a{seed} {methods} MinOpts={minopts} WITHOUT THE NEW CALLS (NOSLOTARGS=1): exit {code}, {lines[-1]}")
+    (work / "slots.stat").unlink(missing_ok=True)  # it must not count for the 272 programs
 if a.programs:
     if len(built) != NUMBER:
         wrong.append(f"{len(built)} instead of {NUMBER} programs")
@@ -325,7 +326,7 @@ if a.native:
             say(f"ucx {case}, {title}: exit code {x[0]} (JIT {jit[0]}, main's interpreter {old[0]}), {'as the JIT' if x == jit else 'NOT as the JIT'}, {'as' if x == old else 'NOT as'} main's interpreter")
             if x != jit:
                 print(f"=== ucx {case}, {title}", *x[1][-20:], "--- JIT", *jit[1][-20:], "--- main's interpreter", *old[1][-20:], "=== END", sep="\n", flush=True)
-            if x not in (jit, old) and not title.startswith("only"):
+            if (x not in (jit, old) or x != jit and case in ("ok", "threads")) and not title.startswith("only"):
                 wrong.append(f"ucx {case} {title}")
     jit = ends_of("pinvokeforms", [], {})
     for title, env in (("JIT", {}), ("optimized", BACKEND), ("not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
