@@ -21,6 +21,7 @@ old = re.search(r'(\S*[\\/]vm[\\/]interpexec\.cpp)"?\s*$', c.strip()) or re.sear
 c = c.replace(old.group(1).strip('"'), source)
 c = re.sub(r'(?<=\s)[/-]GL(?=\s)', ' ', c); c = re.sub(r'(?<=\s)[/-]WX(?=\s)', ' ', c); c = re.sub(r'(?<=\s)[/-]showIncludes(?=\s)', ' ', c); c = re.sub(r'(?<=\s)[/-]MP\d*(?=\s)', ' ', c)
 c = re.sub(r'(?<=\s)[/-]Fo\S+', lambda m: f'/Fo"{name}.obj"', c); c = re.sub(r'(?<=\s)[/-]Fd\S+', lambda m: f'/Fd"{name}.pdb"', c)
+c = re.sub(r'(?<=\s)"?[/-](Yu|Fp)\S+', ' ', c)  # without the precompiled header, which only works with the options and the pdb it was made with; /FI still includes its source
 c += f' /FAs /Fa"{name}.asm" /I"{os.path.dirname(old.group(1).strip(chr(34)))}"'
 r = subprocess.run(c, shell=True, cwd=objdir, capture_output=True, text=True, errors='replace')
 if r.returncode or not os.path.exists(name + '.asm'): print(c[:3000]); print(r.stdout[-3000:], r.stderr[-1500:]); sys.exit(1)
