@@ -1,0 +1,58 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index cb3c5e3e5e0..1401e529d2e 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -3847,11 +3847,6 @@ CALL_WITH_ARGS:
+                     callArgsOffset = ip[2];
+                     // The frame reports the outgoing arguments to the GC, so they are always stored there
+                     int64_t* args = LOCAL_VAR_ADDR(callArgsOffset, int64_t);
+-                    for (int32_t i = 0; i < argCount; i++)
+-                    {
+-                        args[i] = LOCAL_VAR(ip[3 + i], int64_t);
+-                    }
+-                    ip += 5 + argCount;
+ 
+                     InterpByteCodeStart* pCallTargetIp;
+                     CallStubHeader* pHeader;
+@@ -3859,26 +3854,34 @@ CALL_WITH_ARGS:
+                         UNLIKELY((pHeader = targetMethod->GetCalliCookie()) == NULL))
+                     {
+                         // The first call of a method, or a method with interpreter code
++                        for (int32_t i = 0; i < argCount; i++)
++                        {
++                            args[i] = LOCAL_VAR(ip[3 + i], int64_t);
++                        }
++                        ip += 5 + argCount;
+                         goto CALL_INTERP_METHOD;
+                     }
+ 
+                     // Call the compiled code without the call stub
+                     _ASSERTE(!pHeader->HasContinuationRet && !pHeader->HasSwiftError && !pHeader->HasSwiftReturnLowering);
+-                    pFrame->ip = ip;
++                    pFrame->ip = ip + 5 + argCount;
+                     typedef int64_t Arg;
+                     PCODE code = pHeader->GetTarget();
+                     int64_t result;
++#define ARG(i) (args[i] = LOCAL_VAR(ip[3 + (i)], int64_t))
+                     switch (argCount)
+                     {
+                         case 0: result = ((int64_t (*)())code)(); break;
+-                        case 1: result = ((int64_t (*)(Arg))code)(args[0]); break;
+-                        case 2: result = ((int64_t (*)(Arg, Arg))code)(args[0], args[1]); break;
+-                        case 3: result = ((int64_t (*)(Arg, Arg, Arg))code)(args[0], args[1], args[2]); break;
+-                        case 4: result = ((int64_t (*)(Arg, Arg, Arg, Arg))code)(args[0], args[1], args[2], args[3]); break;
+-                        case 5: result = ((int64_t (*)(Arg, Arg, Arg, Arg, Arg))code)(args[0], args[1], args[2], args[3], args[4]); break;
+-                        case 6: result = ((int64_t (*)(Arg, Arg, Arg, Arg, Arg, Arg))code)(args[0], args[1], args[2], args[3], args[4], args[5]); break;
++                        case 1: result = ((int64_t (*)(Arg))code)(ARG(0)); break;
++                        case 2: result = ((int64_t (*)(Arg, Arg))code)(ARG(0), ARG(1)); break;
++                        case 3: result = ((int64_t (*)(Arg, Arg, Arg))code)(ARG(0), ARG(1), ARG(2)); break;
++                        case 4: result = ((int64_t (*)(Arg, Arg, Arg, Arg))code)(ARG(0), ARG(1), ARG(2), ARG(3)); break;
++                        case 5: result = ((int64_t (*)(Arg, Arg, Arg, Arg, Arg))code)(ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)); break;
++                        case 6: result = ((int64_t (*)(Arg, Arg, Arg, Arg, Arg, Arg))code)(ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5)); break;
+                         default: UNREACHABLE();
+                     }
++#undef ARG
++                    ip += 5 + argCount;
+                     LOCAL_VAR(returnOffset, int64_t) = result;
+                     INTOP_NEXT;
+                 }
