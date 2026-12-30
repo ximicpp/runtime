@@ -1,0 +1,149 @@
+diff --git a/src/coreclr/vm/interpexec.cpp b/src/coreclr/vm/interpexec.cpp
+index 9b622a675..767629b95 100644
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -3703,11 +3703,17 @@ SWITCH_OPCODE:
+                             pThreadContext->pStackPointer = stack + pMethod->allocaSize;
+                             INTOP_NEXT;
+                         }
+-                        else if (isOpenVirtual)
++                        else if (isOpenVirtual && targetArgsSize == sizeOfArgsUpto16ByteAlignment)
+                         {
+-                            ShiftDelegateCallArgs(stack, callArgsOffset, sizeOfArgsUpto16ByteAlignment, targetArgsSize);
+-
+-                            goto CALL_INTERP_METHOD;
++                            // The target is compiled code, its arguments start right after the delegate. Don't move them:
++                            // the GC still uses their places in this frame, and compiled code can get the address of a
++                            // struct there. 16-byte aligned arguments would have to move, so the shuffle thunk below
++                            // handles them.
++                            int8_t* callArgsAddress = LOCAL_VAR_ADDR(callArgsOffset + INTERP_STACK_SLOT_SIZE, int8_t);
++                            pFrame->ip = ip;
++                            frameNeedsTailcallUpdate = false;
++                            InvokeManagedMethod(targetMethod, callArgsAddress, returnValueAddress, (PCODE)NULL, pInterpreterFrame->GetContinuationPtr());
++                            INTOP_NEXT;
+                         }
+                     }
+ 
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+new file mode 100644
+index 000000000..22f426443
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.cs
+@@ -0,0 +1,41 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++using Xunit;
++
++public class OpenVirtualDelegateGC
++{
++    private static object s_garbage;
++    private static object s_object;
++
++    [Fact]
++    public static void TestEntryPoint()
++    {
++        GetObjectDelegate getObject = typeof(TargetBase).GetMethod(nameof(TargetBase.GetObject)).CreateDelegate<GetObjectDelegate>();
++        for (int i = 0; i < 10; i++)
++        {
++            object result = CallTarget(getObject, new Target(), CreateStruct());
++            Assert.Same(s_object, result);
++        }
++    }
++
++    // DOTNET_Interpreter in the project names this method
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static object CallTarget(GetObjectDelegate getObject, TargetBase target, LargeStruct largeStruct) =>
++        getObject(target, 1, largeStruct);
++
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    private static LargeStruct CreateStruct()
++    {
++        // The GC moves the object to the place of the garbage before it
++        for (int i = 0; i < 100; i++)
++        {
++            s_garbage = new byte[100];
++        }
++
++        s_object = new byte[100];
++        return new LargeStruct { Object = s_object };
++    }
++}
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+new file mode 100644
+index 000000000..346fd52a7
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGC.csproj
+@@ -0,0 +1,18 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <!-- Needed for CLRTestEnvironmentVariable -->
++    <RequiresProcessIsolation>true</RequiresProcessIsolation>
++    <Optimize>true</Optimize>
++    <!-- Interpreter is CoreCLR-VM specific -->
++    <NativeAotIncompatible>true</NativeAotIncompatible>
++  </PropertyGroup>
++  <ItemGroup>
++    <CLRTestEnvironmentVariable Include="DOTNET_Interpreter" Value="CallTarget" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGC.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="OpenVirtualDelegateGCTarget.csproj" />
++  </ItemGroup>
++</Project>
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+new file mode 100644
+index 000000000..6226f4a38
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.cs
+@@ -0,0 +1,31 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System;
++using System.Runtime.CompilerServices;
++
++// In its own assembly, because DOTNET_Interpreter applies to the whole assembly that has the method.
++// On Arm64 and Windows x64, compiled code gets the address of the struct in the frame of the interpreter.
++public struct LargeStruct
++{
++    public long Value1;
++    public long Value2;
++    public object Object;
++}
++
++public delegate object GetObjectDelegate(TargetBase target, int value, LargeStruct largeStruct);
++
++public abstract class TargetBase
++{
++    public abstract object GetObject(int value, LargeStruct largeStruct);
++}
++
++public class Target : TargetBase
++{
++    [MethodImpl(MethodImplOptions.NoInlining)]
++    public override object GetObject(int value, LargeStruct largeStruct)
++    {
++        GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
++        return largeStruct.Object;
++    }
++}
+diff --git a/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+new file mode 100644
+index 000000000..1f67d1cfa
+--- /dev/null
++++ b/src/tests/baseservices/delegates/OpenVirtualDelegateGC/OpenVirtualDelegateGCTarget.csproj
+@@ -0,0 +1,9 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <OutputType>Library</OutputType>
++    <Optimize>true</Optimize>
++  </PropertyGroup>
++  <ItemGroup>
++    <Compile Include="OpenVirtualDelegateGCTarget.cs" />
++  </ItemGroup>
++</Project>

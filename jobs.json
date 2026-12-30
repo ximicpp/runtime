@@ -1,3 +1,3 @@
-[{"task":"generic-catch","arch":"x64","os":"windows-2022"},
- {"task":"generic-catch","arch":"arm64","os":"windows-11-arm"}]
-
+[{"task":"numbers-44-31","arch":"x64","os":"windows-2022"},
+ {"task":"numbers-44-31","arch":"arm64","os":"windows-11-arm"},
+ {"task":"numbers-44-31","arch":"arm64","os":"ubuntu-24.04-arm"}]

@@ -3274,6 +3274,26 @@ index a14b0e264c104d6021003f7cd2fb884ef5860da9..75bcce6d26c84040398af3c75a6c8d39
  }
  
  //------------------------------------------------------------------------------
+diff --git a/src/coreclr/jit/objectalloc.cpp b/src/coreclr/jit/objectalloc.cpp
+index 4a56e2f51ec5c421a2d3c973b222b07675ee5cf1..e79cc86a8b5bb55df9c18ca9eeaa61345be4d91d 100644
+--- a/src/coreclr/jit/objectalloc.cpp
++++ b/src/coreclr/jit/objectalloc.cpp
+@@ -2402,7 +2402,6 @@ void ObjectAllocator::AnalyzeParentStack(ArrayStack<GenTree*>* parentStack, unsi
+                     canLclVarEscapeViaParentStack =
+                         m_compiler->info.compCompHnd->canValueClassInstancePointerEscape(call->gtCallMethHnd);
+                 }
+-#ifndef TARGET_INTERP // The interpreter's instruction for this call needs an object on the heap.
+                 else if (call->IsDelegateInvoke())
+                 {
+                     // Explicit tail calls may use helpers that need the delegate after this frame returns.
+@@ -2412,7 +2411,6 @@ void ObjectAllocator::AnalyzeParentStack(ArrayStack<GenTree*>* parentStack, unsi
+                         canLclVarEscapeViaParentStack = false;
+                     }
+                 }
+-#endif // !TARGET_INTERP
+ 
+                 // Note there is nothing special here about the parent being a call. We could move all this processing
+                 // up to the caller and handle any sort of tree that could lead to escapes this way.
 diff --git a/src/coreclr/jit/optcse.cpp b/src/coreclr/jit/optcse.cpp
 index ac72b0c2af96b7ae1d5b60d3717ad689e4ce879a..844fb57a385a1781feb02a6ca6a466a83b77d2eb 100644
 --- a/src/coreclr/jit/optcse.cpp

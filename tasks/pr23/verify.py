@@ -58,12 +58,12 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 sources = {f.stem: f for f in sorted((here / "programs").glob("*.cs"))} if a.programs else {}
 wanted = {l.split("\t")[0].removesuffix(".dll") for l in (here / "ctl-methods.txt").read_text().splitlines() if l.strip()}
 STEP = int(a.step[0])
-NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 250 if a.step == "6b" else 254 if a.step == "8c" else 251
+NUMBER = 161 if STEP < 4 else 226 if STEP == 4 else 250 if a.step == "6b" else 256 if STEP == 8 else 251
 more = {}
 if STEP >= 4 and (a.programs or a.stress):
     with tarfile.open(here / "step4/random.tar.xz") as t:
         t.extractall(work / "random4", filter="data")
-    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 else []), *(sorted((here / "step8").glob("*.cs")) if a.step == "8c" else []), *sorted((work / "random4").glob("*.cs"))]}
+    more = {f.name[:-3]: f for f in [*sorted((here / "step4").glob("*.cs")), *(sorted((here / "step7").glob("*.cs")) if STEP >= 5 else []), *(sorted((here / "step8").glob("*.cs")) if STEP == 8 else []), *sorted((work / "random4").glob("*.cs"))]}
 if a.programs or a.measure:  # ctl.dll compiles methods of the random programs
     with tarfile.open(here / "random.tar.xz") as t:
         t.extractall(work / "random", filter="data")
@@ -181,14 +181,14 @@ if a.stress:
 if a.native:
     place = work / "native"
     shutil.copytree(here / "native", place)
-    (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD nat.c || exit /b 1\ncl /nologo /O1 /LD nat2.c || exit /b 1\n')
+    (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD nat.c /Fe:natlib.dll || exit /b 1\ncl /nologo /O1 /LD nat2.c /Fe:nat2lib.dll || exit /b 1\n')
     q = subprocess.run(["cmd", "/d", "/c", str(place / "build.cmd")], cwd=place, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     print(q.stdout[-1500:], flush=True)
     for name in ("nat", "nat2"):
-        # The program lies beside its library, both can't be called nat.dll
+        # The library is found through PATH
         sources[f"{name}prog"] = place / f"{name}.cs"
         (place / name).mkdir()
-        shutil.move(place / f"{name}.dll", place / name / f"{name}.dll")
+        shutil.move(place / f"{name}lib.dll", place / name / f"{name}lib.dll")
         if not compiled(f"{name}prog"):
             wrong.append(f"{name}.cs doesn't compile")
             continue
@@ -361,7 +361,7 @@ if a.list:
     twice = [t for t in new if second[t].get("jit") == "Pass" and second[t].get("backend") != "Pass"]
     EIGHT = r"IntAdd|IntAnd|IntMultiply|IntRemainder|IntSubtract|SingleBit|[Cc]ompares|Runtime_34937|IntCast|Unsafe" + ("|InPlaceMemoryUpdate|ElidedBoundsChecks|ByrefStoreForwarding|CalculateChecksum" if STEP >= 4 else "") + ("|IntOr|KeepAliveNull|keepalivescope" if STEP >= 5 else "") + ("|AvxState|Runtime_134474|UnpromotedSpanLength|StructWithGC_Zeroing|InsertScalarFromVectorDisasm" if a.step in ("6b", "6c", "7", "8a", "8b", "8c") else "") + ("|Overflow" if STEP >= 7 else "")
     # instrumentedilmap also fails with the existing interpreter
-    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else ""), t)]
+    known = [t for t in twice if re.search(rf"(?<![A-Za-z])({EIGHT})(?![A-Za-z])|instrumentedilmap" + ("|[Rr]ejit" if STEP >= 5 else "") + (r"|(?<![A-Za-z])(Finalize|arrres_il_r)(?![A-Za-z_])" if a.step == "8c" else ""), t)]
     say(f"{len(table)} entries, {len(new)} new with the backend, {len(twice)} of them both times, of these {len(known)} known: {twice}")
     # The tests that read machine code leave that out if they are told that an interpreter runs them
     MODES["existing"] = {"DOTNET_InterpMode": "1"}

@@ -3,7 +3,7 @@ struct S8 { public int a, b; } struct S16 { public long a, b; } struct D2 { publ
 [StructLayout(LayoutKind.Sequential)] class Obj { public int x; public string s = "x"; }
 static unsafe class P
 {
-    const string L = "nat";
+    const string L = "natlib";
     [DllImport(L)] static extern int n_add(int a, int b);
     [DllImport(L, EntryPoint = "n_add"), SuppressGCTransition] static extern int n_adds(int a, int b);
     [DllImport(L)] static extern long n_mix(sbyte a, byte b, short c, ushort d, int e, uint f, long g, ulong h, float i, double j, sbyte k, long l);

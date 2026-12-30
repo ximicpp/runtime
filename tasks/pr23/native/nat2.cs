@@ -1,11 +1,11 @@
 using System; using System.Reflection; using System.Reflection.Emit; using System.Runtime.CompilerServices; using System.Runtime.InteropServices; using System.Threading;
 enum E8 : byte { A = 3, B = 200 }
-static unsafe class WithCctor { static readonly string s_x; static WithCctor() { Console.WriteLine("cctor"); s_x = "x"; } [DllImport("nat2")] public static extern int add(int a, int b); }
-static unsafe class CctorThrows { static CctorThrows() { throw new InvalidOperationException("cctor"); } [DllImport("nat2")] public static extern int add(int a, int b); }
+static unsafe class WithCctor { static readonly string s_x; static WithCctor() { Console.WriteLine("cctor"); s_x = "x"; } [DllImport("nat2lib")] public static extern int add(int a, int b); }
+static unsafe class CctorThrows { static CctorThrows() { throw new InvalidOperationException("cctor"); } [DllImport("nat2lib")] public static extern int add(int a, int b); }
 unsafe struct Table { public delegate* unmanaged<int, int, int> add; public delegate* unmanaged<byte, int> ident; }
 class Fields { public byte b = 200; public sbyte sb = -5; public short s = -3000; public ushort us = 60000; public bool f = true; public E8 e = E8.B; }
 unsafe class P {
-  const MethodImplOptions NI = MethodImplOptions.NoInlining; const string L = "nat2";
+  const MethodImplOptions NI = MethodImplOptions.NoInlining; const string L = "nat2lib";
   [DllImport(L, EntryPoint = "ident")] public static extern int iu1(byte v); [DllImport(L, EntryPoint = "ident")] public static extern int ii1(sbyte v); [DllImport(L, EntryPoint = "ident")] public static extern int iu2(ushort v); [DllImport(L, EntryPoint = "ident")] public static extern int ii2(short v); [DllImport(L, EntryPoint = "ident")] public static extern int ie(E8 v);
   [DllImport(L, EntryPoint = "ident"), SuppressGCTransition] public static extern int iu1s(byte v);
   [DllImport(L)] public static extern long many(byte a, sbyte b, short c, ushort d, byte e, sbyte f, short g, ushort h); [DllImport(L)] public static extern int add(int a, int b); [DllImport(L)] public static extern double fadd(float a, double b); [DllImport(L)] public static extern void* ptr(void* p, int n);
