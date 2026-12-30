@@ -195,7 +195,10 @@ class Evidence:
                 shown = self.short(call("sudo", "gdb", "-batch", "-ex", "set pagination off", "-ex", "bt 80", "-ex", "info registers", "-ex", "x/16i $pc-32", "-ex", "thread apply all bt 60", program, f, limit=600))
             lines += [f"--- report {i + 1}: {f.name}", *shown]
             if MAC or self.may_dump():
-                shutil.copy2(f, self.out / f"{stem}-{i}{'.ips' if MAC else '.dmp' if WINDOWS else '.core'}")
+                try:
+                    shutil.copy2(f, self.out / f"{stem}-{i}{'.ips' if MAC else '.dmp' if WINDOWS else '.core'}")
+                except OSError as e:  # the dump of another test that ran beside this one can be gone already
+                    print("not copied:", f, e, flush=True)
         self.pack(stem)
         if not MAC:
             for f in new:
