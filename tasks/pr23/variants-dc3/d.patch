@@ -1,0 +1,80 @@
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -27,7 +27,6 @@
+ #include <limits>
+ #include <functional>
+ #include <atomic>
+-#include <utility>
+ 
+ // Compiler reordering barrier. Prevents the compiler from moving memory accesses across this
+ // point. It emits no instructions and provides no CPU or cross-thread ordering; use it only to
+@@ -1527,19 +1526,14 @@
+ }
+ 
+ #ifndef FEATURE_PORTABLE_ENTRYPOINTS
+-template <size_t>
+-using SlotArg = int64_t;
+-
+ // Calls a method with the arguments that INTOP_CALL_ARGS_* or INTOP_CALLVIRT_ARGS_* names, if it has compiled code and was
+ // called before. Arguments and result are integers, references or structs in integer registers. The arguments are also
+ // stored where the frame reports its outgoing arguments. Only x64 and Arm64 code has these instructions: on other
+ // architectures the call stub does more than loading the registers, for example it extends integers on RISC-V.
+-template <size_t... Index>
+-static FORCEINLINE bool TryCallCompiledCode(MethodDesc* pTarget, InterpMethodContextFrame* pFrame, int8_t* stack, const int32_t* ip, std::index_sequence<Index...>)
++static FORCEINLINE bool TryCallCompiledCode(MethodDesc* pTarget, InterpMethodContextFrame* pFrame, int8_t* stack, const int32_t* ip, int32_t numArgs, InterpByteCodeStart*& pTargetIp)
+ {
+     WRAPPER_NO_CONTRACT;
+ 
+-    InterpByteCodeStart* pTargetIp;
+     CallStubHeader* pHeader;
+     if (UNLIKELY(!pTarget->IsInterpreterCodeInitialized(pTargetIp)) || (pTargetIp != NULL) ||
+         UNLIKELY((pHeader = pTarget->GetCalliCookie()) == NULL))
+@@ -1548,10 +1542,27 @@
+     }
+     _ASSERTE(!pHeader->HasContinuationRet && !pHeader->HasSwiftError && !pHeader->HasSwiftReturnLowering);
+ 
+-    pFrame->ip = ip + 5 + sizeof...(Index);
+-    int64_t* pCallArgs = LOCAL_VAR_ADDR(ip[2], int64_t);
+-    ((pCallArgs[Index] = LOCAL_VAR(ip[3 + Index], int64_t)), ...);
+-    LOCAL_VAR(ip[1], int64_t) = ((int64_t (*)(SlotArg<Index>...))pHeader->GetTarget())(pCallArgs[Index]...);
++    pFrame->ip = ip + 5 + numArgs;
++    int64_t* a = LOCAL_VAR_ADDR(ip[2], int64_t);
++    for (int32_t i = 0; i < numArgs; i++)
++    {
++        a[i] = LOCAL_VAR(ip[3 + i], int64_t);
++    }
++
++    typedef int64_t A;
++    PCODE target = pHeader->GetTarget();
++    int64_t result;
++    switch (numArgs)
++    {
++        case 0: result = ((int64_t (*)())target)(); break;
++        case 1: result = ((int64_t (*)(A))target)(a[0]); break;
++        case 2: result = ((int64_t (*)(A, A))target)(a[0], a[1]); break;
++        case 3: result = ((int64_t (*)(A, A, A))target)(a[0], a[1], a[2]); break;
++        case 4: result = ((int64_t (*)(A, A, A, A))target)(a[0], a[1], a[2], a[3]); break;
++        case 5: result = ((int64_t (*)(A, A, A, A, A))target)(a[0], a[1], a[2], a[3], a[4]); break;
++        default: result = ((int64_t (*)(A, A, A, A, A, A))target)(a[0], a[1], a[2], a[3], a[4], a[5]); break;
++    }
++    LOCAL_VAR(ip[1], int64_t) = result;
+     return true;
+ }
+ #endif // !FEATURE_PORTABLE_ENTRYPOINTS
+@@ -1700,6 +1711,7 @@
+     int32_t returnOffset, callArgsOffset, methodSlot;
+ #ifndef FEATURE_PORTABLE_ENTRYPOINTS
+     int32_t slotCount;
++    InterpByteCodeStart* pCompiledTargetIp;
+ #endif // !FEATURE_PORTABLE_ENTRYPOINTS
+     bool frameNeedsTailcallUpdate = false;
+     MethodDesc* targetMethod;
+@@ -3843,7 +3855,7 @@
+                 }
+ #ifndef FEATURE_PORTABLE_ENTRYPOINTS
+ #define CALL_ARGS(numArgs)                                                                                          \
+-                    if (TryCallCompiledCode(targetMethod, pFrame, stack, ip, std::make_index_sequence<numArgs>()))  \
++                    if (TryCallCompiledCode(targetMethod, pFrame, stack, ip, numArgs, pCompiledTargetIp))  \
+                     {                                                                                               \
+                         ip += 5 + numArgs;                                                                          \
+                         INTOP_NEXT;                                                                                 \

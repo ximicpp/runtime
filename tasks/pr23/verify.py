@@ -22,7 +22,8 @@ p.add_argument("--edges", action="store_true", help="exceptions at the edges of 
 p.add_argument("--slots", action="store_true", help="4,500 calls of machine code with random arguments, slots/slotargs.py")
 p.add_argument("--frame", action="store_true", help="the stack frame of the interpreter loop, and how deep calls through native code can go")
 p.add_argument("--tiered", action="store_true", help="the library is the second tier of the interpreter, not its replacement")
-p.add_argument("--variants", action="store_true", help="what takes stack in the interpreter loop, for the source as built and with the patches in variants20/")
+p.add_argument("--variants", help="what takes stack in the interpreter loop, for the source as built and with the patches in this folder")
+p.add_argument("--ends", action="store_true", help="with --frame: how the process ends when calls through native code go too deep")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
 p.add_argument("--timeout", type=int, default=900)
@@ -263,6 +264,43 @@ if a.frame:
             middle = (low + high) // 2
             low, high = (middle, high) if good(middle) else (low, middle)
         say(f"calls through native code, {title}: {low} levels deep, exit codes {ends}")
+        if a.ends and title == "main's interpreter":
+            table, strange = {}, None
+            for n in (low + 1, low + 2, low + 5, low + 20, low + 50, 2 * low, 3 * low, 5000, 10000, 32768):
+                codes = [subprocess.run([str(root / "corerun.exe"), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for _ in range(4)]
+                table[n] = [hex(c) for c in codes]
+                strange = strange or (n if 0xC0000005 in codes else None)
+            say(f"too deep, {title}: {table}")
+            # The same with another start of the stack: is an access violation only a question of the position?
+            place = work / "phase"
+            place.mkdir()
+            shutil.copy2(here / "native/phase.c", place)
+            (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD phase.c /Fe:phaselib.dll || exit /b 1\n')
+            subprocess.run(["cmd", "/d", "/c", str(place / "build.cmd")], cwd=place, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            sources["phase"] = here / "native/phase.cs"
+            phase_env = {**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place) + os.pathsep + clean["PATH"], **env}
+            moved = {}
+            if not (place / "phaselib.dll").exists() or not compiled("phase"):
+                wrong.append("phase doesn't compile")
+            else:
+                for offset in range(0, 4096, 128):
+                    moved[offset] = subprocess.run([str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode
+                say(f"2000 levels, the stack moved by 0 to 3968 bytes: {dict(collections.Counter(hex(c) for c in moved.values()))}")
+                say(f"access violations at these offsets: {[o for o, c in moved.items() if c == 0xC0000005]}")
+                shutil.copy2(place / "phaselib.dll", work)
+            cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{arch}/cdb.exe")), None)
+            if cdb:
+                show = ".lastevent; .exr -1; r; !teb; !address @rsp; ub @rip L6; u @rip L3; kn 14; lm m coreclr" if arch == "x64" else ".lastevent; .exr -1; r; !teb; !address @sp; ub @pc L6; u @pc L3; kn 14; lm m coreclr"
+                (work / "cdb.txt").write_text(f'sxe -c "{show}; q" av\nsxe -c "{show}; q" sov\ng\nq\n')
+                bad_offset = next((o for o, c in moved.items() if c == 0xC0000005), None)
+                if bad_offset is not None:
+                    q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(bad_offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
+                    print(f"=== DEBUGGER, phase.dll 2000 {bad_offset}", *[l for l in q.stdout.splitlines() if not l.startswith("ModLoad")][-90:], "=== END", sep="\n", flush=True)
+                for n in dict.fromkeys(x for x in (strange, low + 1) if x):
+                    q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / "corerun.exe"), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
+                    print(f"=== DEBUGGER, {n} levels", *[l for l in q.stdout.splitlines() if not l.startswith("ModLoad")][-90:], "=== END", sep="\n", flush=True)
+            else:
+                say("no cdb.exe on this machine")
     place = work / "frame"
     shutil.copytree(here / "native", place)
     (place / "build.cmd").write_text(f'@call "{repo}\\eng\\native\\init-vs-env.cmd" {arch}\ncl /nologo /O1 /LD natx.c /Fe:natxlib.dll || exit /b 1\n')
@@ -277,10 +315,11 @@ if a.frame:
 if a.variants:
     file = repo / "src/coreclr/vm/interpexec.cpp"
     built, objects = file.read_bytes(), next(f for f in (repo / "artifacts/obj/coreclr").glob(f"windows.{arch}.{flavor}*") if (f / "build.ninja").exists())
-    for n in ("b", "a", "c", "d"):  # b is the source as built
+    folder = here / a.variants
+    for n in ("built", *sorted(p.stem for p in folder.glob("*.patch"))):
         source = work / f"interpexec-{n}.cpp"
-        if n != "b":
-            q = subprocess.run(["git", "apply", str(here / f"variants20/{n}.patch")], cwd=repo, capture_output=True, text=True)
+        if n != "built":
+            q = subprocess.run(["git", "apply", str(folder / f"{n}.patch")], cwd=repo, capture_output=True, text=True)
             if q.returncode:
                 wrong.append(f"variant {n}: {q.stderr[:300]}")
                 continue

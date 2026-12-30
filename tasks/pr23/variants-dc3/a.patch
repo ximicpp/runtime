@@ -1,0 +1,227 @@
+--- a/src/coreclr/vm/interpexec.cpp
++++ b/src/coreclr/vm/interpexec.cpp
+@@ -27,7 +27,6 @@
+ #include <limits>
+ #include <functional>
+ #include <atomic>
+-#include <utility>
+ 
+ // Compiler reordering barrier. Prevents the compiler from moving memory accesses across this
+ // point. It emits no instructions and provides no CPU or cross-thread ordering; use it only to
+@@ -1459,103 +1458,9 @@
+             return pTarget;
+         });
+     GCPROTECT_END();
+-    return pTarget;
+-}
+-
+-// The rare part of GetVirtualCallTarget. It isn't inlined, because that would make the stack frame of InterpExecMethod larger.
+-static NOINLINE MethodDesc* ResolveAndCacheVirtualCallTarget(InterpMethod* pMethod, int32_t methodSlot, int32_t tokenSlot, Object** ppThisObj)
+-{
+-    CONTRACTL
+-    {
+-        THROWS;
+-        GC_TRIGGERS;
+-        MODE_COOPERATIVE;
+-    }
+-    CONTRACTL_END;
+-
+-    MethodDesc* pMD = (MethodDesc*)pMethod->pDataItems[methodSlot];
+-    MethodTable* pObjMT = (*ppThisObj)->GetMethodTable();
+-
+-    // Interpreter-FIXME: It would be nice to have these caches initialized at compile time instead
+-    // Obtain the cached dispatch token or initialize it
+-    size_t dispatchToken = (size_t)VolatileLoadWithoutBarrier(&pMethod->pDataItems[tokenSlot]);
+-    if (dispatchToken == 0)
+-    {
+-        dispatchToken = CreateDispatchTokenForMethod(pMD);
+-        VolatileStoreWithoutBarrier(&pMethod->pDataItems[tokenSlot], (void*)dispatchToken);
+-    }
+-    // The token hash is cached in the data item immediately following the dispatchToken
+-    size_t dispatchTokenHash = (size_t)VolatileLoadWithoutBarrier(&pMethod->pDataItems[tokenSlot + 1]);
+-    if (dispatchTokenHash == 0)
+-    {
+-        dispatchTokenHash = DispatchToken::From_SIZE_T(dispatchToken).GetHash();
+-        VolatileStoreWithoutBarrier(&pMethod->pDataItems[tokenSlot + 1], (void*)dispatchTokenHash);
+-    }
+-
+-    // Another call can have cached the target
+-    MethodDesc* pTarget = g_InterpDispatchCache.Lookup(dispatchToken, pObjMT, (uint16_t)dispatchTokenHash);
+-    if (pTarget == NULL)
+-    {
+-        // miss, resolve the virtual method and cache it. The receiver is re-read from its slot:
+-        // CreateDispatchTokenForMethod above can trigger a GC.
+-        pTarget = ResolveVirtualCallTarget(pMD, *ppThisObj, pObjMT);
+-        g_InterpDispatchCache.Insert(dispatchToken, pObjMT, pTarget, (uint16_t)dispatchTokenHash);
+-    }
+     return pTarget;
+ }
+ 
+-// Finds the target of a virtual call with the dispatch token and its hash, which are cached in two data items of the caller.
+-// The receiver is in an interpreter stack slot and is not null.
+-static FORCEINLINE MethodDesc* GetVirtualCallTarget(InterpMethod* pMethod, int32_t methodSlot, int32_t tokenSlot, Object** ppThisObj)
+-{
+-    WRAPPER_NO_CONTRACT;
+-
+-    size_t dispatchToken = (size_t)VolatileLoadWithoutBarrier(&pMethod->pDataItems[tokenSlot]);
+-    // 0 means that the token isn't set yet. It must not be looked up: Object.Finalize has type ID 0 and slot 0, so its entry
+-    // would be found.
+-    if (dispatchToken != 0)
+-    {
+-        // Another thread may have stored the token and not the hash yet. The lookup fails then.
+-        size_t dispatchTokenHash = (size_t)VolatileLoadWithoutBarrier(&pMethod->pDataItems[tokenSlot + 1]);
+-        MethodDesc* pTarget = g_InterpDispatchCache.Lookup(dispatchToken, (*ppThisObj)->GetMethodTable(), (uint16_t)dispatchTokenHash);
+-        if (pTarget != NULL)
+-        {
+-            return pTarget;
+-        }
+-    }
+-    return ResolveAndCacheVirtualCallTarget(pMethod, methodSlot, tokenSlot, ppThisObj);
+-}
+-
+-#ifndef FEATURE_PORTABLE_ENTRYPOINTS
+-template <size_t>
+-using SlotArg = int64_t;
+-
+-// Calls a method with the arguments that INTOP_CALL_ARGS_* or INTOP_CALLVIRT_ARGS_* names, if it has compiled code and was
+-// called before. Arguments and result are integers, references or structs in integer registers. The arguments are also
+-// stored where the frame reports its outgoing arguments. Only x64 and Arm64 code has these instructions: on other
+-// architectures the call stub does more than loading the registers, for example it extends integers on RISC-V.
+-template <size_t... Index>
+-static FORCEINLINE bool TryCallCompiledCode(MethodDesc* pTarget, InterpMethodContextFrame* pFrame, int8_t* stack, const int32_t* ip, std::index_sequence<Index...>)
+-{
+-    WRAPPER_NO_CONTRACT;
+-
+-    InterpByteCodeStart* pTargetIp;
+-    CallStubHeader* pHeader;
+-    if (UNLIKELY(!pTarget->IsInterpreterCodeInitialized(pTargetIp)) || (pTargetIp != NULL) ||
+-        UNLIKELY((pHeader = pTarget->GetCalliCookie()) == NULL))
+-    {
+-        return false;
+-    }
+-    _ASSERTE(!pHeader->HasContinuationRet && !pHeader->HasSwiftError && !pHeader->HasSwiftReturnLowering);
+-
+-    pFrame->ip = ip + 5 + sizeof...(Index);
+-    int64_t* pCallArgs = LOCAL_VAR_ADDR(ip[2], int64_t);
+-    ((pCallArgs[Index] = LOCAL_VAR(ip[3 + Index], int64_t)), ...);
+-    LOCAL_VAR(ip[1], int64_t) = ((int64_t (*)(SlotArg<Index>...))pHeader->GetTarget())(pCallArgs[Index]...);
+-    return true;
+-}
+-#endif // !FEATURE_PORTABLE_ENTRYPOINTS
+-
+ // Resolves the target of an open virtual delegate for the given 'this' object, read from an interpreter
+ // stack slot (see ResolveVirtualCallTarget for the protection of the receiver).
+ static MethodDesc* ResolveOpenVirtualDelegateTarget(DELEGATEREF delegateObj, Object* pThisObj)
+@@ -1698,9 +1603,6 @@
+     }
+ 
+     int32_t returnOffset, callArgsOffset, methodSlot;
+-#ifndef FEATURE_PORTABLE_ENTRYPOINTS
+-    int32_t slotCount;
+-#endif // !FEATURE_PORTABLE_ENTRYPOINTS
+     bool frameNeedsTailcallUpdate = false;
+     MethodDesc* targetMethod;
+     uint32_t opcode;
+@@ -3537,8 +3439,40 @@
+                     callArgsOffset = ip[2];
+                     methodSlot = ip[3];
+ 
+-                    NULL_CHECK(LOCAL_VAR(callArgsOffset, Object*));
+-                    targetMethod = GetVirtualCallTarget(pMethod, methodSlot, ip[4], LOCAL_VAR_ADDR(callArgsOffset, Object*));
++                    MethodDesc *pMD = (MethodDesc*)pMethod->pDataItems[methodSlot];
++
++                    Object *pThisObj = LOCAL_VAR(callArgsOffset, Object*);
++                    NULL_CHECK(pThisObj);
++
++                    MethodTable *pObjMT = pThisObj->GetMethodTable();
++
++                    // Interpreter-FIXME: It would be nice to have these caches initialized at compile time instead
++                    // Obtain the cached dispatch token or initialize it
++                    size_t dispatchToken = (size_t)VolatileLoadWithoutBarrier(&pMethod->pDataItems[ip[4]]);
++                    if (dispatchToken == 0)
++                    {
++                        dispatchToken = CreateDispatchTokenForMethod(pMD);
++                        VolatileStoreWithoutBarrier(&pMethod->pDataItems[ip[4]], (void*)dispatchToken);
++                    }
++                    // The token hash is cached in the data item immediately following the dispatchToken
++                    size_t dispatchTokenHash = (size_t)VolatileLoadWithoutBarrier(&pMethod->pDataItems[ip[4] + 1]);
++                    if (dispatchTokenHash == 0)
++                    {
++                        dispatchTokenHash = DispatchToken::From_SIZE_T(dispatchToken).GetHash();
++                        VolatileStoreWithoutBarrier(&pMethod->pDataItems[ip[4] + 1], (void*)dispatchTokenHash);
++                    }
++
++                    // Try cache lookup first
++                    targetMethod = g_InterpDispatchCache.Lookup(dispatchToken, pObjMT, (uint16_t)dispatchTokenHash);
++
++                    if (targetMethod == NULL)
++                    {
++                        // miss, resolve the virtual method and cache it. The receiver is re-read from its slot:
++                        // CreateDispatchTokenForMethod above can trigger a GC.
++                        targetMethod = ResolveVirtualCallTarget(pMD, LOCAL_VAR(callArgsOffset, Object*), pObjMT);
++                        g_InterpDispatchCache.Insert(dispatchToken, pObjMT, targetMethod, (uint16_t)dispatchTokenHash);
++                    }
++
+                     ip += 5;
+                     goto CALL_INTERP_METHOD;
+                 }
+@@ -3841,59 +3775,6 @@
+                     ip += 4;
+                     goto CALL_INTERP_SLOT;
+                 }
+-#ifndef FEATURE_PORTABLE_ENTRYPOINTS
+-#define CALL_ARGS(numArgs)                                                                                          \
+-                    if (TryCallCompiledCode(targetMethod, pFrame, stack, ip, std::make_index_sequence<numArgs>()))  \
+-                    {                                                                                               \
+-                        ip += 5 + numArgs;                                                                          \
+-                        INTOP_NEXT;                                                                                 \
+-                    }                                                                                               \
+-                    slotCount = numArgs;                                                                            \
+-                    goto CALL_WITH_COPIED_ARGS
+-#define CALLVIRT_ARGS_CASE(numArgs)                                                                                 \
+-                INTOP_CASE(INTOP_CALLVIRT_ARGS_##numArgs)                                                           \
+-                    pFrame->ip = ip;                                                                                \
+-                    NULL_CHECK(LOCAL_VAR(ip[3], Object*));                                                          \
+-                    targetMethod = GetVirtualCallTarget(pMethod, ip[3 + numArgs], ip[4 + numArgs], LOCAL_VAR_ADDR(ip[3], Object*)); \
+-                    CALL_ARGS(numArgs);
+-#define CALL_ARGS_CASE(numArgs)                                                                                     \
+-                INTOP_CASE(INTOP_CALL_ARGS_##numArgs)                                                               \
+-                    if (ip[4 + numArgs] != 0)                                                                       \
+-                    {                                                                                               \
+-                        NULL_CHECK(LOCAL_VAR(ip[3], void*));                                                        \
+-                    }                                                                                               \
+-                    targetMethod = (MethodDesc*)pMethod->pDataItems[ip[3 + numArgs]];                               \
+-                    CALL_ARGS(numArgs);
+-
+-                CALL_ARGS_CASE(0)
+-                CALL_ARGS_CASE(1)
+-                CALL_ARGS_CASE(2)
+-                CALL_ARGS_CASE(3)
+-                CALL_ARGS_CASE(4)
+-                CALL_ARGS_CASE(5)
+-                CALL_ARGS_CASE(6)
+-                CALLVIRT_ARGS_CASE(1)
+-                CALLVIRT_ARGS_CASE(2)
+-                CALLVIRT_ARGS_CASE(3)
+-                CALLVIRT_ARGS_CASE(4)
+-                CALLVIRT_ARGS_CASE(5)
+-                CALLVIRT_ARGS_CASE(6)
+-#undef CALL_ARGS_CASE
+-#undef CALLVIRT_ARGS_CASE
+-#undef CALL_ARGS
+-
+-CALL_WITH_COPIED_ARGS:
+-                    // The first call of a method, or its target is interpreted
+-                    returnOffset = ip[1];
+-                    callArgsOffset = ip[2];
+-                    for (int32_t i = 0; i < slotCount; i++)
+-                    {
+-                        LOCAL_VAR(callArgsOffset + i * INTERP_STACK_SLOT_SIZE, int64_t) = LOCAL_VAR(ip[3 + i], int64_t);
+-                    }
+-                    ip += 5 + slotCount;
+-                    goto CALL_INTERP_METHOD;
+-#endif // !FEATURE_PORTABLE_ENTRYPOINTS
+-
+                 INTOP_CASE(INTOP_CALL_NULLCHECK)
+                     // Check the target this pointer in the call for null
+                     NULL_CHECK(LOCAL_VAR(ip[2], void*));

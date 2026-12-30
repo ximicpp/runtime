@@ -1,5 +1,4 @@
-[{"task":"next20b-frame-release","arch":"x64","os":"windows-2022"},
- {"task":"next20b-frame-release","arch":"arm64","os":"windows-11-arm"},
- {"task":"next20b-frame-checked","arch":"x64","os":"windows-2022"},
- {"task":"next20b-frame-checked","arch":"arm64","os":"windows-11-arm"},
- {"task":"pr3365-frame-release","arch":"x64","os":"windows-2022"}]
+[{"task":"p13-dc3-objects-release","arch":"x64","os":"windows-2022"},
+ {"task":"p13-dc3-objects-checked","arch":"x64","os":"windows-2022"},
+ {"task":"p13-9b-objects-release","arch":"x64","os":"windows-2022"},
+ {"task":"p13-9b-objects-checked","arch":"x64","os":"windows-2022"}]
