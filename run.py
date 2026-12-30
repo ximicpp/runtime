@@ -297,7 +297,11 @@ elif step == "source":
     repo.mkdir()
     if "processor" in settings:
         # The machines differ. On the wrong one, the job ends before it costs anything
-        name = re.search(r"model name\s*: (.*)", pathlib.Path("/proc/cpuinfo").read_text())[1]
+        if UNIX:
+            name = re.search(r"model name\s*: (.*)", pathlib.Path("/proc/cpuinfo").read_text())[1]
+        else:
+            import winreg
+            name = winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"), "ProcessorNameString")[0].strip()
         print("PROCESSOR", name, flush=True)
         if settings["processor"] not in name:
             sys.exit(f"RESULT: not a machine with {settings['processor']}")

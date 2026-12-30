@@ -1,1 +1,6 @@
-[{"task":"next20c-disassembly-release","arch":"arm64","os":"windows-11-arm"}]
+[{"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-1"},
+ {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-2"},
+ {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-3"},
+ {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-4"},
+ {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-5"},
+ {"task":"p13-9b-ends-release-8573C","arch":"x64","os":"windows-2022","n":"-6"}]
