@@ -1,10 +1,2 @@
-[{"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-1"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-2"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-3"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-4"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-5"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-6"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-7"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-8"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-9"},
- {"task":"p14-9b-ends-8573C","arch":"x64","os":"windows-2022","n":"-10"}]
+[{"task":"stack-limit-x86-checked","arch":"x86","os":"windows-2022"},
+ {"task":"stack-limit-x86-release","arch":"x86","os":"windows-2022"}]
