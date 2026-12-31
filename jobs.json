@@ -1,10 +1,1 @@
-[{"task": "p17-ct-list-1", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-jit-checked", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-quick-checked", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-checked-small", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-list-2", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-dc-checked", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-release", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-dc-release", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-plain-checked-x64", "arch": "x64", "os": "windows-2022"},
- {"task": "p17-ct-plain-release-x64", "arch": "x64", "os": "windows-2022"}]
+[{"task":"p17-9b-quick","arch":"arm64","os":"ubuntu-24.04-arm"}]
