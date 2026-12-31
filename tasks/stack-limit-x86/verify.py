@@ -5,6 +5,7 @@ p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
 p.add_argument("--stress", action="store_true", help="the stress settings in which the old failures were")
+p.add_argument("--guard", action="store_true", help="with a larger reserve for the handling of an overflow, DOTNET_ThreadGuardPages is hexadecimal")
 a = p.parse_args()
 repo, root, tests = pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -21,6 +22,8 @@ subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "
 TESTS = ["TestStackOverflowSmallFrameMainThread", "TestStackOverflowLargeFrameMainThread", "TestStackOverflowSmallFrameSecondaryThread", "TestStackOverflowLargeFrameSecondaryThread", "TestStackOverflowDelegateMainThread", "TestStackOverflow3"]
 SETTINGS = {"default settings": {}, "TieredCompilation=0": {"DOTNET_TieredCompilation": "0"}}
 RUNS = 20
+if a.guard:
+    SETTINGS = {"default settings": {}, "ThreadGuardPages=4": {"DOTNET_ThreadGuardPages": "4"}, "ThreadGuardPages=8": {"DOTNET_ThreadGuardPages": "8"}, "ThreadGuardPages=10": {"DOTNET_ThreadGuardPages": "10"}}
 if a.stress:  # src/tests/Common/testenvironment.proj, where TieredCompilation=0 is the default
     RUNS, names = 5, ("normal", "jitstress1_tiered", "jitstress2_tiered", "fullpgo_random_gdv", "fullpgo_random_gdv_edge", "fullpgo_methodprofiling_always_optimized", "syntheticpgo", "jitstress_isas_nohwintrinsic")
     proj, SETTINGS = (repo / "src/tests/Common/testenvironment.proj").read_text(encoding="utf-8"), {}
