@@ -4,6 +4,7 @@ import argparse, collections, hashlib, os, pathlib, platform, re, subprocess, sy
 p = argparse.ArgumentParser()
 for name in ("repo", "phase", "out", "core-root", "tests"):
     p.add_argument(f"--{name}")
+p.add_argument("--stress", action="store_true", help="the stress settings in which the old failures were")
 a = p.parse_args()
 repo, root, tests = pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
@@ -19,6 +20,14 @@ csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-warn:0", f"-out:{out / 'one.dll'}", f"@{out / 'refs.rsp'}", str(pathlib.Path(__file__).resolve().parent / "one.cs")], check=True)
 TESTS = ["TestStackOverflowSmallFrameMainThread", "TestStackOverflowLargeFrameMainThread", "TestStackOverflowSmallFrameSecondaryThread", "TestStackOverflowLargeFrameSecondaryThread", "TestStackOverflowDelegateMainThread", "TestStackOverflow3"]
 SETTINGS = {"default settings": {}, "TieredCompilation=0": {"DOTNET_TieredCompilation": "0"}}
+RUNS = 20
+if a.stress:  # src/tests/Common/testenvironment.proj, where TieredCompilation=0 is the default
+    RUNS, names = 5, ("normal", "jitstress1_tiered", "jitstress2_tiered", "fullpgo_random_gdv", "fullpgo_random_gdv_edge", "fullpgo_methodprofiling_always_optimized", "syntheticpgo", "jitstress_isas_nohwintrinsic")
+    proj, SETTINGS = (repo / "src/tests/Common/testenvironment.proj").read_text(encoding="utf-8"), {}
+    for name in names:
+        found = re.search(rf'<TestEnvironment Include="{name}"([^>]*?)/?>', proj)[1]
+        SETTINGS[name] = {f"DOTNET_{k}": v for k, v in {"TieredCompilation": "0", **dict(re.findall(r'(\w+)="([^"]*)"', found))}.items() if v}
+        lines.append(f"- setting {name}: {SETTINGS[name]}")
 shown = set()
 
 
@@ -56,14 +65,14 @@ for title, env in SETTINGS.items():
         bad.append(f"whole {title}")
     for test in TESTS:
         codes, longest = collections.Counter(), 0
-        for k in range(20):
+        for k in range(RUNS):
             code, text, took = run([str(root / "corerun.exe"), str(out / "one.dll"), str(script.parent / "stackoverflowtester.dll"), "TestStackOverflow.Program", test], env)
             good = code == 100 and "ONE: passed" in text and "Running " in text
             codes["passed" if good else "did nothing" if code == 100 else f"FAILED {code}"] += 1
             longest = max(longest, took)
             if not good:
                 show(f"{test}, {title}", code, text)
-        lines.append(f"- {test}, {title}, 20 times: {dict(codes)}, longest {longest:.1f} s")
+        lines.append(f"- {test}, {title}, {RUNS} times: {dict(codes)}, longest {longest:.1f} s")
         print(lines[-1], flush=True)
         if set(codes) != {"passed"}:
             bad.append(f"{test} {title}")

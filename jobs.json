@@ -1,2 +1,1 @@
-[{"task":"stack-limit-x86-checked","arch":"x86","os":"windows-2022"},
- {"task":"stack-limit-x86-release","arch":"x86","os":"windows-2022"}]
+[{"task":"stack-limit-x86-stress","arch":"x86","os":"windows-2022"}]
