@@ -27,21 +27,27 @@ p.add_argument("--ends", action="store_true", help="with --frame: how the proces
 p.add_argument("--torn", action="store_true", help="torn values: torn/, and the instructions that the interpreter loop copies structs with")
 p.add_argument("--heads", help="folder of the other heads for --measure")
 p.add_argument("--native", action="store_true", help="calls of native code: native/nat.cs and nat2.cs")
+p.add_argument("--consts", action="store_true", help="constants that don't fit a small local: consts/, with the JIT and with the backend")
+p.add_argument("--only-jit", action="store_true", help="with --list: the regular JIT alone, because a change is in shared code")
 p.add_argument("--timeout", type=int, default=900)
 a = p.parse_args()
 here, repo, root, tests = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.repo).resolve(), pathlib.Path(a.core_root).resolve(), pathlib.Path(a.tests).resolve()
 out = pathlib.Path(a.out).resolve() / a.phase
 out.mkdir(parents=True, exist_ok=True)
 arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-LIBRARY = f"clrjit_universal_interp_{arch}.dll"
+WINDOWS = os.name == "nt"
+SYSTEM, EXE, SCRIPT = ("windows", ".exe", ".cmd") if WINDOWS else ("linux", "", ".sh")
+library = lambda name: f"{name}.dll" if WINDOWS else f"lib{name}.so"
+CORERUN = f"corerun{EXE}"
+LIBRARY = library(f"clrjit_universal_interp_{arch}")
 flavor = "Checked" if "Checked" in str(tests) else "Release"
 if not (root / LIBRARY).exists():
-    shutil.copy2(repo / f"artifacts/bin/coreclr/windows.{arch}.{flavor}" / LIBRARY, root / LIBRARY)
+    shutil.copy2(repo / f"artifacts/bin/coreclr/{SYSTEM}.{arch}.{flavor}" / LIBRARY, root / LIBRARY)
     print("copied", LIBRARY, "into Core_Root", flush=True)
 print(platform.platform(), platform.machine(), os.cpu_count(), "CPUs", flavor, flush=True)
-for f in ("coreclr.dll", "clrjit.dll", "clrinterpreter.dll", LIBRARY):
+for f in (*map(library, ("coreclr", "clrjit", "clrinterpreter")), LIBRARY):
     print(f, (root / f).stat().st_size, hashlib.sha256((root / f).read_bytes()).hexdigest()[:16], flush=True)
-print("the library lies in", sorted(str(f.parent.relative_to(repo)) for f in (repo / "artifacts/bin").rglob("clrjit_universal_interp_*.dll")), flush=True)
+print("the library lies in", sorted(str(f.parent.relative_to(repo)) for f in (repo / "artifacts/bin").rglob("*clrjit_universal_interp_*") if f.suffix in (".dll", ".so")), flush=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOTNET_", "COMPLUS_", "BACKEND"))}
 clean.update(CORE_ROOT=str(root), DOTNET_DbgEnableMiniDump="0", PATH=str(repo / ".dotnet") + os.pathsep + clean.get("PATH", os.environ["PATH"]), DOTNET_ROOT=str(repo / ".dotnet"))
 BACKEND = {"DOTNET_Interpreter": "*", "DOTNET_InterpreterName": LIBRARY}
@@ -63,7 +69,7 @@ def counted(stat):
     return kinds["C\topt"], kinds["C\tmin"], sum(l.startswith("X\t") for l in lines), collections.Counter(l.split("\t")[2] for l in lines if l.startswith("S") and l.count("\t") > 2)
 
 
-work = pathlib.Path(r"C:\p1")
+work = pathlib.Path(r"C:\p1") if WINDOWS else pathlib.Path.home() / "p1"
 work.mkdir()
 csc = next((repo / ".dotnet/sdk").glob("*/Roslyn/bincore/csc.dll"))
 (work / "refs.rsp").write_text("\n".join(f'-r:"{f}"' for f in root.glob("System*.dll") if ".Native" not in f.name))
@@ -93,7 +99,7 @@ for name in ("sweep", "poll", "ctl"):
 
 
 def compiled(name):
-    r = subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{work / name}.dll", f"@{work / 'refs.rsp'}", str(sources[name])], capture_output=True, text=True, env=clean)
+    r = subprocess.run([str(repo / f".dotnet/dotnet{EXE}"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{work / name}.dll", f"@{work / 'refs.rsp'}", str(sources[name])], capture_output=True, text=True, env=clean)
     if r.returncode:
         print(f"{name} doesn't compile", r.stdout[-1500:], flush=True)
     return r.returncode == 0
@@ -118,7 +124,7 @@ if a.slots:
             stat = work / "slots.stat"
             stat.unlink(missing_ok=True)
             try:
-                q = subprocess.run([str(root / "corerun.exe"), str(work / f"a{seed}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "BACKENDSTAT": str(stat), **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+                q = subprocess.run([str(root / CORERUN), str(work / f"a{seed}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "BACKENDSTAT": str(stat), **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
                 return q.returncode, q.stdout.decode(errors="replace").splitlines() or ["nothing"], counted(stat)
             except subprocess.TimeoutExpired as e:
                 return "timeout", (e.stdout or b"nothing").decode(errors="replace").splitlines(), counted(stat)
@@ -145,7 +151,7 @@ if a.programs:
         result = {}
         for mode, env in MODES.items():
             try:
-                r = subprocess.run([str(root / "corerun.exe"), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0", **env, **({"BACKENDSTAT": str(work / f"{name}.stat")} if mode in ("opt", "min") else {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+                r = subprocess.run([str(root / CORERUN), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0", **env, **({"BACKENDSTAT": str(work / f"{name}.stat")} if mode in ("opt", "min") else {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
                 result[mode] = r.returncode, r.stdout
             except subprocess.TimeoutExpired as e:
                 result[mode] = "timeout", e.stdout or b""
@@ -199,7 +205,7 @@ if a.stress:
         for mode, env in (("jit", {}), ("optimized", {**BACKEND, "DOTNET_GCStress": "3"}), ("not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1", "DOTNET_GCStress": "3"})):
             stat = {"BACKENDSTAT": str(work / f"{name}.stress")} if mode != "jit" else {}
             try:
-                q = subprocess.run([str(root / "corerun.exe"), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", **env, **stat}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600)
+                q = subprocess.run([str(root / CORERUN), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", **env, **stat}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600)
                 texts[mode] = q.returncode, q.stdout
             except subprocess.TimeoutExpired as e:
                 texts[mode] = "timeout", e.stdout or b""
@@ -211,7 +217,7 @@ if a.stress:
             for mode in ("optimized", "not optimized"):
                 if texts[mode] != texts["jit"] or texts["jit"][0] != 100:
                     # Main's JIT crashes with GCStress=3 in some of these programs on Arm64: then it's no fault of the backend
-                    alone = [subprocess.run([str(root / "corerun.exe"), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "DOTNET_GCStress": "3"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600) for _ in range(2)]
+                    alone = [subprocess.run([str(root / CORERUN), str(work / f"{name}.dll")], env={**clean, "DOTNET_TieredCompilation": "0", "DOTNET_GCStress": "3"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600) for _ in range(2)]
                     fails = [q.returncode for q in alone if (q.returncode, q.stdout) != texts["jit"]]
                     say(f"GCStress=3, {name} {mode}: exit code {texts[mode][0]}; the JIT alone with GCStress=3: {f'fails too, {fails}' if fails else 'passes twice'}")
                     if fails:
@@ -225,7 +231,7 @@ if a.stress:
     say(f"GCStress=3, {len(names)} programs, {len(differ)} wrong {differ}; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}; {time.time() - began:.0f} s")
     if STEP >= 5:
         for mode, env in (("optimized", {}), ("not optimized", {"DOTNET_JITMinOpts": "1"})):
-            codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(work / "nr.dll"), "1"], env={**clean, "DOTNET_TieredCompilation": "0", **BACKEND, "DOTNET_GCStress": "3", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=1800).returncode for _ in range(12))
+            codes = collections.Counter(subprocess.run([str(root / CORERUN), str(work / "nr.dll"), "1"], env={**clean, "DOTNET_TieredCompilation": "0", **BACKEND, "DOTNET_GCStress": "3", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=1800).returncode for _ in range(12))
             say(f"GCStress=3, nr.dll 1, {mode}, 12 times: exit codes {dict(codes)}")
             if set(codes) != {100}:
                 differ.append(f"nr {mode}")
@@ -253,7 +259,7 @@ if a.frame:
         ends = {}
 
         def good(n):
-            q = subprocess.run([str(root / "corerun.exe"), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
+            q = subprocess.run([str(root / CORERUN), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
             ends[q.returncode] = ends.get(q.returncode, 0) + 1
             return q.returncode == 100
 
@@ -268,7 +274,7 @@ if a.frame:
         if a.ends and title == "main's interpreter":
             table, strange = {}, None
             for n in (low + 1, low + 2, low + 5, low + 20, low + 50, 2 * low, 3 * low, 5000, 10000, 32768):
-                codes = [subprocess.run([str(root / "corerun.exe"), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for _ in range(4)]
+                codes = [subprocess.run([str(root / CORERUN), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for _ in range(4)]
                 table[n] = [hex(c) for c in codes]
                 strange = strange or (n if 0xC0000005 in codes else None)
             say(f"too deep, {title}: {table}")
@@ -285,11 +291,11 @@ if a.frame:
                 wrong.append("phase doesn't compile")
             else:
                 for offset in range(0, 4096, 128):
-                    moved[offset] = subprocess.run([str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode
+                    moved[offset] = subprocess.run([str(root / CORERUN), str(work / "phase.dll"), "2000", str(offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode
                 say(f"2000 levels, the stack moved by 0 to 3968 bytes: {dict(collections.Counter(hex(c) for c in moved.values()))}")
                 say(f"access violations at these offsets: {[o for o, c in moved.items() if c == 0xC0000005]}")
                 # The runtime reserves 4 pages for the handling of an overflow in Release. With 16 pages:
-                larger = [subprocess.run([str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(offset)], cwd=place, env={**phase_env, "DOTNET_ThreadGuardPages": "10"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for offset in range(0, 4096, 128)]
+                larger = [subprocess.run([str(root / CORERUN), str(work / "phase.dll"), "2000", str(offset)], cwd=place, env={**phase_env, "DOTNET_ThreadGuardPages": "10"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=600).returncode for offset in range(0, 4096, 128)]
                 say(f"the same with DOTNET_ThreadGuardPages=10: {dict(collections.Counter(hex(c) for c in larger))}")
                 shutil.copy2(place / "phaselib.dll", work)
             cdb = next(iter(pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers").glob(f"{arch}/cdb.exe")), None)
@@ -299,10 +305,10 @@ if a.frame:
                 (work / "cdb.txt").write_text(f'sxe -c "{show}; q" av\nsxe -c "{show}; q" sov\ng\nq\n')
                 bad_offset = next((o for o, c in moved.items() if c == 0xC0000005), None)
                 if bad_offset is not None:
-                    q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / "corerun.exe"), str(work / "phase.dll"), "2000", str(bad_offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
+                    q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / CORERUN), str(work / "phase.dll"), "2000", str(bad_offset)], cwd=place, env=phase_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
                     print(f"=== DEBUGGER, phase.dll 2000 {bad_offset}", *[l for l in q.stdout.splitlines() if not l.startswith(("ModLoad", "NatVis", "Deferred", "OK "))][-110:], "=== END", sep="\n", flush=True)
                 for n in dict.fromkeys(x for x in (strange, low + 1) if x):
-                    q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / "corerun.exe"), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
+                    q = subprocess.run([str(cdb), "-y", str(dll.parent / "PDB"), "-cf", str(work / "cdb.txt"), str(root / CORERUN), str(work / "depth.dll"), str(n)], env={**clean, "DOTNET_TieredCompilation": "0", **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
                     print(f"=== DEBUGGER, {n} levels", *[l for l in q.stdout.splitlines() if not l.startswith(("ModLoad", "NatVis", "Deferred", "OK "))][-110:], "=== END", sep="\n", flush=True)
             else:
                 say("no cdb.exe on this machine")
@@ -314,14 +320,14 @@ if a.frame:
     if not (place / "natxlib.dll").exists() or not compiled("ucx"):
         wrong.append("ucx doesn't compile")
     for title, env in (("JIT", {}), ("main's interpreter", {"DOTNET_InterpMode": "1"}), ("backend, optimized", BACKEND), ("backend, not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
-        codes = collections.Counter(subprocess.run([str(root / "corerun.exe"), str(work / "ucx.dll"), "ok"], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place) + os.pathsep + clean["PATH"], **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=900).returncode for _ in range(3))
+        codes = collections.Counter(subprocess.run([str(root / CORERUN), str(work / "ucx.dll"), "ok"], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place) + os.pathsep + clean["PATH"], **env}, stdin=subprocess.DEVNULL, capture_output=True, timeout=900).returncode for _ in range(3))
         say(f"ucx ok, {title}, 3 times: exit codes {dict(codes)}")
 
 if a.torn:
     product = repo / f"artifacts/bin/coreclr/windows.{arch}.{flavor}"
     place = work / "torn"
     (place / "pre").mkdir(parents=True)
-    dotnet, rsp = str(repo / ".dotnet/dotnet.exe"), f"@{work / 'refs.rsp'}"
+    dotnet, rsp = str(repo / f".dotnet/dotnet{EXE}"), f"@{work / 'refs.rsp'}"
     for n, more in (("tornlib", ["-target:library"]), ("tornmain", [f"-r:{place / 'tornlib.dll'}"]), ("torncopy", [])):
         q = subprocess.run([dotnet, "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{place / n}.dll", *more, rsp, str(here / f"torn/{n}.cs")], capture_output=True, text=True)
         if q.returncode:
@@ -339,7 +345,7 @@ if a.torn:
         for n, arguments in (("tornmain", ["20000"]), ("torncopy", ["300"])):
             log = place / f"{n}-{title}.txt".replace(" ", "-")
             try:
-                q = subprocess.run([str(root / "corerun.exe"), str(place / f"{n}.dll"), *arguments], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", **env, "DOTNET_JitStdOutFile": str(log), "DOTNET_JitDisasmSummary": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=2400)
+                q = subprocess.run([str(root / CORERUN), str(place / f"{n}.dll"), *arguments], cwd=place, env={**clean, "DOTNET_TieredCompilation": "0", **env, "DOTNET_JitStdOutFile": str(log), "DOTNET_JitDisasmSummary": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=2400)
                 code, lines = q.returncode, q.stdout.splitlines() or ["nothing"]
             except subprocess.TimeoutExpired:
                 code, lines = "timeout", ["nothing"]
@@ -418,7 +424,7 @@ if a.native:
         for mode, env in (("jit", {}), ("optimized", BACKEND), ("not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"}), ("existing interpreter", {"DOTNET_InterpMode": "1"})):
             stat = place / f"{name}-{mode}.stat"
             try:
-                q = subprocess.run([str(root / "corerun.exe"), str(work / f"{name}prog.dll")], cwd=place / name, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place / name) + os.pathsep + clean["PATH"], **env, "BACKENDSTAT": str(stat)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+                q = subprocess.run([str(root / CORERUN), str(work / f"{name}prog.dll")], cwd=place / name, env={**clean, "DOTNET_TieredCompilation": "0", "PATH": str(place / name) + os.pathsep + clean["PATH"], **env, "BACKENDSTAT": str(stat)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
                 ends[mode] = q.returncode, q.stdout.decode(errors="replace").splitlines()
             except subprocess.TimeoutExpired as e:
                 ends[mode] = "timeout", (e.stdout or b"").decode(errors="replace").splitlines()
@@ -436,7 +442,7 @@ if a.native:
 
     def ends_of(program, arguments, env):
         try:  # only stdout, the text of an unhandled exception has addresses
-            q = subprocess.run([str(root / "corerun.exe"), str(work / f"{program}.dll"), *arguments], cwd=place, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=900)
+            q = subprocess.run([str(root / CORERUN), str(work / f"{program}.dll"), *arguments], cwd=place, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=900)
             return q.returncode, q.stdout.decode(errors="replace").splitlines()
         except subprocess.TimeoutExpired as e:
             return "timeout", (e.stdout or b"").decode(errors="replace").splitlines()
@@ -464,11 +470,33 @@ if a.native:
             if x[0] != 100 or good != len(x[1]) or good < 25:
                 wrong.append(f"pinvokeforms {title}")
 
+if a.consts:
+    programs = [("nol", []), ("fixed", []), ("modc", []), *((n, [str(seed), "2000"]) for n in ("rnd", "rnd2") for seed in range(41, 46))]
+    for n in ("nol", "fixed", "modc", "rnd", "rnd2"):
+        sources[n] = here / f"consts/{n}.cs"
+        if not compiled(n):
+            wrong.append(f"{n}.cs doesn't compile")
+    for title, env in (("JIT", {}), ("backend", BACKEND), ("backend, not optimized", {**BACKEND, "DOTNET_JITMinOpts": "1"})):
+        for n, arguments in programs:
+            stat = work / f"{n}{'-'.join(arguments)}-{title.replace(', ', '-').replace(' ', '-')}.consts"
+            try:
+                q = subprocess.run([str(root / CORERUN), str(work / f"{n}.dll"), *arguments], cwd=work, env={**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0", **env, "BACKENDSTAT": str(stat)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600)
+                code, lines = q.returncode, q.stdout.decode(errors="replace").splitlines() or ["nothing"]
+            except subprocess.TimeoutExpired as e:
+                code, lines = "timeout", (e.stdout or b"nothing").decode(errors="replace").splitlines()
+            opt, small, failed, _ = counted(stat)
+            good = len(lines) == 7 and all(l.endswith(" ok") for l in lines) if n == "nol" else lines[-1] == "140 checks, 0 wrong" if n == "fixed" else bool(re.search(r"(^|\D)0 (methods )?wrong", lines[-1]))
+            ran = env == {} or opt + small > 0
+            say(f"constants, {title}, {' '.join([n, *arguments])}: exit code {code}, {len(lines)} lines, last {lines[-1][:120]!r}; compiled by the backend: {opt} optimized, {small} not optimized; failed checks: {failed}")
+            if code != 100 or not good or not ran or failed:
+                wrong.append(f"constants {title} {n} {arguments}")
+                print(f"=== constants {title} {n} {arguments}", *lines[:80], "=== END", sep="\n", flush=True)
+
 if a.edges:
     place = work / "edges"
     shutil.copytree(here / "edges", place)
     ilasm = next((repo / "artifacts/bin/coreclr").glob(f"windows.{arch}.*/ilasm.exe"))
-    csc_ = lambda out_, more, *files: subprocess.run([str(repo / ".dotnet/dotnet.exe"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{place / out_}", *more, f"@{work / 'refs.rsp'}", *(str(place / f) for f in files)], capture_output=True, text=True, env=clean)
+    csc_ = lambda out_, more, *files: subprocess.run([str(repo / f".dotnet/dotnet{EXE}"), "exec", str(csc), "-nologo", "-noconfig", "-nostdlib", "-optimize+", "-debug-", "-unsafe+", "-warn:0", "-langversion:preview", f"-out:{place / out_}", *more, f"@{work / 'refs.rsp'}", *(str(place / f) for f in files)], capture_output=True, text=True, env=clean)
     il = lambda file, out_, kind: subprocess.run([str(ilasm), "-nologo", "-quiet", f"-{kind}", f"-output:{place / out_}", str(place / file)], capture_output=True, text=True, cwd=place)
     others = [f"-r:{place / f}" for f in ("Lib.dll", "Miss.dll", "Mod.dll", "BadIL.dll")]
     # The programs are compiled against a Lib.dll with members that the final one doesn't have, and against a Miss.dll that is gone when they run
@@ -488,7 +516,7 @@ if a.edges:
         stat = place / f"{n}-{kind}-{minopts}.stat"
         for title, env in (("jit", {"DOTNET_JITMinOpts": "0"}), ("backend", {**BACKEND, "DOTNET_JITMinOpts": minopts, "BACKENDSTAT": str(stat)}), ("mains", {"DOTNET_InterpMode": "1"})):
             try:
-                q = subprocess.run([str(root / "corerun.exe"), str(place / f"{n}.dll"), *arguments], cwd=place, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1800)
+                q = subprocess.run([str(root / CORERUN), str(place / f"{n}.dll"), *arguments], cwd=place, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1800)
                 ends.append((q.returncode, q.stdout.splitlines()))
             except subprocess.TimeoutExpired as e:
                 ends.append(("timeout", (e.stdout or b"").splitlines()))
@@ -530,14 +558,14 @@ if a.small:
             wrong.append(f"{n}.cs doesn't compile")
             continue
         base = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_EnableArm64Sve": "0"}
-        q = subprocess.run([str(root / "corerun.exe"), str(work / f"{n}.dll")], env=base, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+        q = subprocess.run([str(root / CORERUN), str(work / f"{n}.dll")], env=base, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
         jit = q.returncode, q.stdout.decode(errors="replace").splitlines()
         backend = {**BACKEND, "DOTNET_Interpreter": "Make*" if n == "smallret" else "*"}
         for title, env in (("optimized", {}), ("not optimized", {"DOTNET_JITMinOpts": "1"}), ("ReadyToRun=0", {"DOTNET_ReadyToRun": "0"}), *((("GCStress=3", {"DOTNET_GCStress": "3"}),) if a.stress else ()), ("existing interpreter", {"DOTNET_InterpreterName": "clrinterpreter.dll"})):
             stat = work / f"{n}-{title.replace('=', '').replace(' ', '-')}.small"
             stat.unlink(missing_ok=True)
             try:
-                q = subprocess.run([str(root / "corerun.exe"), str(work / f"{n}.dll")], env={**base, **backend, "BACKENDSTAT": str(stat), **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600)
+                q = subprocess.run([str(root / CORERUN), str(work / f"{n}.dll")], env={**base, **backend, "BACKENDSTAT": str(stat), **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600)
                 code, lines = q.returncode, q.stdout.decode(errors="replace").splitlines()
             except subprocess.TimeoutExpired as e:
                 code, lines = "timeout", (e.stdout or b"").decode(errors="replace").splitlines()
@@ -557,7 +585,7 @@ if a.sweep:
     env = {**clean, "DOTNET_TieredCompilation": "0", "DOTNET_ReadyToRun": "0", "DOTNET_ContinueOnAssert": "1", **BACKEND}
     began, running = time.time(), []
     for part in range(4):
-        running.append(subprocess.Popen([str(root / "corerun.exe"), str(work / "sweep.dll"), str(part), "4"], env=env, stdin=subprocess.DEVNULL, stdout=open(out / f"sweep-{part}.txt", "wb"), stderr=subprocess.STDOUT))
+        running.append(subprocess.Popen([str(root / CORERUN), str(work / "sweep.dll"), str(part), "4"], env=env, stdin=subprocess.DEVNULL, stdout=open(out / f"sweep-{part}.txt", "wb"), stderr=subprocess.STDOUT))
     codes = [q.wait(5400) for q in running]
     texts = [(out / f"sweep-{part}.txt").read_text(errors="replace") for part in range(4)]
     asserts = collections.Counter(re.sub(r".*(Assertion failed .*) in '.*' during ('[^']*').*", r"\1 \2", l)[:300] for text in texts for l in text.splitlines() if "ssertion failed" in l or "ssert failure" in l)
@@ -569,7 +597,7 @@ if a.sweep:
 
 if a.poll:
     for title, more in (("optimized", {}), ("not optimized", {"DOTNET_JITMinOpts": "1"})):
-        r = subprocess.run([str(root / "corerun.exe"), str(work / "poll.dll"), "200000000", "v"], env={**clean, "DOTNET_TieredCompilation": "0", **BACKEND, **more}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=3600)
+        r = subprocess.run([str(root / CORERUN), str(work / "poll.dll"), "200000000", "v"], env={**clean, "DOTNET_TieredCompilation": "0", **BACKEND, **more}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=3600)
         print(f"=== poll, {title}", r.stdout, "=== END", sep="\n", flush=True)
         say(f"poll, {title}: exit code {r.returncode}, {(r.stdout.splitlines() or ['nothing'])[-1]}")
         if r.returncode != 100:
@@ -605,7 +633,7 @@ if a.measure:
             (root / LIBRARY).write_bytes(data)
             for program, arguments in (("ints", ["ct.dll"]), ("four types", ["ctl.dll", "list.txt"])):
                 for kind, env in KINDS.items():
-                    r = subprocess.run([str(root / "corerun.exe"), *arguments], cwd=work, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+                    r = subprocess.run([str(root / CORERUN), *arguments], cwd=work, env={**base, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
                     line = (r.stdout.splitlines() or ["nothing"])[-1]
                     raw.append(f"{turn} {head} {program} {kind}: exit code {r.returncode}, {line}")
                     m = re.search(r"([0-9.]+) ms", line)
@@ -624,16 +652,18 @@ if a.ilmap:
     # Its script skips itself with DOTNET_InterpMode, therefore without it
     test = next(f for f in tests.rglob("instrumentedilmap.dll") if "obj" not in f.relative_to(tests).parts)
     for title, env in (("JIT", {}), ("backend, optimized", BACKEND), ("existing interpreter, InterpMode=1", {"DOTNET_InterpMode": "1"}), ("existing interpreter, Interpreter=*", {"DOTNET_Interpreter": "*"})):
-        r = subprocess.run([str(root / "corerun.exe"), str(test)], cwd=test.parent, env={**clean, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+        r = subprocess.run([str(root / CORERUN), str(test)], cwd=test.parent, env={**clean, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
         print(f"=== instrumentedilmap, {title}", r.stdout[:1500], "...", r.stdout[-2500:], "=== END", sep="\n", flush=True)
         say(f"instrumentedilmap, {title}: exit code {r.returncode}, {r.stdout.count('GetILToNativeMapping failed')} times 'GetILToNativeMapping failed', {re.findall('failures=.*', r.stdout)}")
 
 if a.list:
-    work = pathlib.Path(r"C:\l1")
+    work = pathlib.Path(r"C:\l1") if WINDOWS else pathlib.Path.home() / "l1"
     work.mkdir()
-    scripts = sorted(f for f in tests.rglob("*.cmd") if root not in f.parents and "obj" not in f.relative_to(tests).parts and f.with_suffix(".dll").exists())
+    scripts = sorted(f for f in tests.rglob(f"*{SCRIPT}") if root not in f.parents and "obj" not in f.relative_to(tests).parts and f.with_suffix(".dll").exists())
     print(len(scripts), "scripts", flush=True)
     MODES = {"jit": {}, "backend": {**BACKEND, "BACKENDSTAT": str(work / "list.stat")}}
+    if a.only_jit:
+        del MODES["backend"]
 
     def one(job):
         mode, script, again = job
@@ -641,21 +671,24 @@ if a.list:
         name, began = script.relative_to(tests).with_suffix("").as_posix(), time.time()
         place = work / f"{mode.replace(', ', '-')}{again}{abs(hash(name))}"
         place.mkdir()
-        import _winapi
         links = []
         for f in script.parent.parent.iterdir():
             if f.is_dir() and f != script.parent:
                 links.append(place / f.name)
-                _winapi.CreateJunction(str(f), str(links[-1]))
+                if WINDOWS:
+                    import _winapi
+                    _winapi.CreateJunction(str(f), str(links[-1]))
+                else:
+                    links[-1].symlink_to(f)
         target = place / script.parent.name
         shutil.copytree(script.parent, target, ignore=shutil.ignore_patterns("*.testResults.xml", "*.tempLog.xml", "*.testStats.csv", "*.pdb"))
         log = out / f"{mode}{again}-{re.sub('[^A-Za-z0-9_.]+', '-', name)}.log"
         with open(log, "wb") as f:
-            q = subprocess.Popen(["cmd", "/d", "/c", str(target / script.name)], cwd=target, env={**clean, **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+            q = subprocess.Popen([*(["cmd", "/d", "/c"] if WINDOWS else ["bash"]), str(target / script.name)], cwd=target, start_new_session=not WINDOWS, env={**clean, **MODES[mode]}, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
             try:
                 code = q.wait(a.timeout)
             except subprocess.TimeoutExpired:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True)
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(q.pid)], capture_output=True) if WINDOWS else os.killpg(q.pid, 9)
                 q.wait()
                 code = "timeout"
         text, states, results = log.read_text(errors="replace"), {}, target / f"{script.stem}.testResults.xml"
@@ -666,7 +699,7 @@ if a.list:
             states.setdefault(f"{name} | {test[:200]}", {"Passed": "Pass", "Failed": "Fail"}[word])
         states[name] = "Skip" if code == 0 and re.search("(?i)skipping execution", text) else "Pass" if code in (0, 100) else "Fail"
         for link in links:  # only the links, not what they point to
-            link.rmdir()
+            link.rmdir() if WINDOWS else link.unlink()
         shutil.rmtree(place, ignore_errors=True)
         return mode, name, states, code, log
 
@@ -679,6 +712,27 @@ if a.list:
                 for test, state in states.items():
                     table[test][mode] = state
         say(f"{mode}: {dict(collections.Counter(v.get(mode, 'not run') for v in table.values()))}, {time.time() - began:.0f} s")
+    if a.only_jit:
+        failing, always = sorted(t for t, v in table.items() if v["jit"] == "Fail"), []
+        for k in ("-2", "-3"):
+            again = {}
+            with ThreadPoolExecutor(2) as pool:
+                for _, name, states, code, log in pool.map(one, [("jit", by_name[n], k) for n in sorted({t.split(" | ")[0] for t in failing})]):
+                    again.update(states)
+            always.append({t for t in failing if again.get(t) != "Pass"})
+        always = sorted(always[0] & always[1])
+        for t in always:
+            code, log = logs["jit", t.split(" | ")[0]]
+            text = log.read_text(errors="replace")
+            n = text.find("Failed test: " + t.split(" | ")[-1])
+            print(f"=== FAILS WITH THE JIT {t}, exit code {code}", text[max(0, n - 2500):n + 200] if n >= 0 else text[-3000:], "=== END", sep="\n", flush=True)
+        say(f"{len(table)} entries, {len(failing)} fail with the JIT alone, three times: {always}; not always: {sorted(set(failing) - set(always))}")
+        with open(out / "results.tsv", "w", encoding="utf-8") as f:
+            f.writelines(f"{t}\t{v.get('jit')}\n" for t, v in sorted(table.items()))
+        result = f"RESULT: {'all right' if not always and not wrong and len(table) > 500 else f'NOT as expected: {wrong}, {len(always)} fail with the JIT, {len(table)} entries'}"
+        (out / "summary.md").write_text("\n".join([*summary, "", result]) + "\n", encoding="utf-8")
+        print(result)
+        sys.exit(not result.endswith("all right"))
     new = sorted(t for t, v in table.items() if v.get("jit") == "Pass" and v.get("backend") == "Fail")
     say(f"pass with the JIT, skipped or missing with the backend: {sum(v.get('jit') == 'Pass' and v.get('backend') not in ('Pass', 'Fail') for v in table.values())}")
     # Once more with both, so that tests that fail now and then are not counted as new

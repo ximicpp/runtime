@@ -1,1 +1,15 @@
-[{"task":"stack-limit-x86-release-guard","arch":"x86","os":"windows-2022"}]
+[{"task": "p17-ct-quick-checked", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p17-ct-list-1", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p17-ct-checked-small", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p17-ct-quick-release", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p17-ct-release", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p17-ct-plain-checked-arm64", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p17-ct-plain-release-arm64", "arch": "arm64", "os": "windows-11-arm"},
+ {"task": "p17-ct-checked-stress", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+ {"task": "p17-ct-jit-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+ {"task": "p17-ct-list-1", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+ {"task": "p17-ct-quick-checked", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+ {"task": "p17-ct-quick-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+ {"task": "p17-ct-release", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+ {"task": "p17-ct-plain-checked-arm64", "arch": "arm64", "os": "ubuntu-24.04-arm"},
+ {"task": "p17-ct-plain-release-arm64", "arch": "arm64", "os": "ubuntu-24.04-arm"}]
