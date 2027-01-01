@@ -1,2 +1,10 @@
-[{"task":"p17-9b-list-1","arch":"arm64","os":"windows-11-arm"},
- {"task":"p17-9b-list-1","arch":"arm64","os":"ubuntu-24.04-arm"}]
+[{"task":"small-constants","arch":"arm64","os":"windows-11-arm"},
+ {"task":"small-constants","arch":"arm64","os":"ubuntu-24.04-arm"},
+ {"task":"small-constants","arch":"arm64","os":"macos-26"},
+ {"task":"small-constants","arch":"x64","os":"windows-2022"},
+ {"task":"small-constants","arch":"x86","os":"windows-2022"},
+ {"task":"small-constants-release","arch":"arm64","os":"windows-11-arm"},
+ {"task":"small-constants-release","arch":"arm64","os":"ubuntu-24.04-arm"},
+ {"task":"small-constants-release","arch":"arm64","os":"macos-26"},
+ {"task":"small-constants-release","arch":"x64","os":"windows-2022"},
+ {"task":"small-constants-release","arch":"x86","os":"windows-2022"}]
